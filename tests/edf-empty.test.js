@@ -24,6 +24,13 @@ test('finalized EDF containing samples remains importable',()=>{
 });
 test('unknown count with actual samples is not silently discarded as empty',()=>assert.throws(()=>readEDF(fixture(-1,1),'unfinished.edf'),e=>e.code!=='EDF_NO_DATA'));
 test('truncated declared recording is still an error',()=>assert.throws(()=>readEDF(fixture(1,0),'truncated.edf'),e=>e.code!=='EDF_NO_DATA'));
+test('main-header-only EDF (signal headers never written) is classified as no samples',()=>{
+ const buffer=fixture(-1,0,2).slice(0,256);assert.equal(buffer.byteLength,256);
+ assert.throws(()=>readEDF(buffer,'20261130_145940_EVE.edf'),e=>e.code==='EDF_NO_DATA');
+});
+test('main-header-only EDF declaring records is still an error',()=>{
+ assert.throws(()=>readEDF(fixture(5,0,2).slice(0,256),'truncated.edf'),e=>e.code!=='EDF_NO_DATA');
+});
 test('invalid header dimensions are still an error',()=>{
  const buffer=fixture();new Uint8Array(buffer)[252]=48;
  assert.throws(()=>readEDF(buffer,'invalid.edf'),e=>e.code!=='EDF_NO_DATA');
