@@ -9,9 +9,7 @@ Both branches share the same importers, charts, statistics, Glasgow analysis, an
 versioned archive published through a locally synchronized Proton Drive folder.
 There is no direct Proton account/API connection. See the [portable archive guide](docs/portable-archive.md).
 
-The default is selected by `storage-mode.json`. Keep `web/` and the tests identical
-on both branches when adding analytical or import features. Merge shared changes
-between branches and preserve the destination branch's default storage setting.
+The default is selected by `storage-mode.json`.
 
 A local PAP data explorer with interactive charts, a night journal and exports. Supports **ResMed EDF** recordings and **Philips DreamStation and DreamStation 2 PRS1 family 0/version 6** recordings.
 
