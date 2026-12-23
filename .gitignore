@@ -30,3 +30,6 @@ PROP.BIN
 
 # File di lavoro delle skill
 .superpowers/
+.worktrees/
+worktrees/
+.claude/worktrees/

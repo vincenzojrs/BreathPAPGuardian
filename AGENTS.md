@@ -28,7 +28,7 @@ Stanno in `.agents/skills/<nome>/SKILL.md`. Dove una skill scrive `superpowers:<
 
 | Quando | Skill |
 |---|---|
-| Scelte aperte di una feature | `grill-me` |
+| Scelte aperte di una feature | `grilling` (il proprietario può digitare `/grill-me`) |
 | Alternative di progettazione | `brainstorming` |
 | Piano di un ticket | `writing-plans` |
 | Scrittura di codice | `tdd` e `ponytail` |
@@ -37,15 +37,16 @@ Stanno in `.agents/skills/<nome>/SKILL.md`. Dove una skill scrive `superpowers:<
 | Esecuzione di un piano | `subagent-driven-development`, oppure `executing-plans` se concordato |
 | Prima di dire che è finito | `verification-before-completion` |
 | Revisione | `ponytail-review` |
-| Da piano a issue | `to-tickets` |
+| Da piano a issue | `to-tickets`, avviata dal proprietario con `/to-tickets` |
 
 ## Dove le skill dicono altro
 
-- `subagent-driven-development` ed `executing-plans` chiedono di decidere senza fermarsi e ammettono cinque cicli: valgono le regole su autorità e tre cicli scritte sopra.
+- `subagent-driven-development` ed `executing-plans` chiedono di decidere senza fermarsi: valgono le regole sull'autorità. La prima ammette cinque cicli, la seconda esclude una nuova revisione: valgono tre cicli e la revisione sul commit finale.
 - `finishing-a-development-branch`: scegli sempre l'opzione PR.
-- TDD: segui `tdd`. `test-driven-development` serve ai richiami di Superpowers. Cancellare codice non ancora salvato richiede l'ok del proprietario.
+- TDD: segui `tdd`. I punti di test che chiede di confermare si scrivono nel piano del ticket, approvato dal proprietario. `test-driven-development` serve ai richiami di Superpowers. Cancellare codice non ancora salvato richiede l'ok del proprietario.
 - `brainstorming`, pagina visiva: solo con l'ok del proprietario, senza dati personali, avviata con `SUPERPOWERS_DISABLE_TELEMETRY=1` (altrimenti carica un logo da un sito esterno).
-- `setup-matt-pocock-skills`: scrivi in `AGENTS.md`. Le decisioni stanno in `docs/architecture/decisions/`, non in `docs/adr/`.
+- `find-polluter.sh` richiede `npm test`, che qui non c'è: darebbe un falso esito pulito.
+- `setup-matt-pocock-skills` (la avvia il proprietario): `triage` non è inclusa, quindi prima di `to-tickets` crea l'etichetta `ready-for-agent` con il suo ok. Scrivi in `AGENTS.md`. Le decisioni stanno in `docs/architecture/decisions/`, non in `docs/adr/`.
 - Niente emoji, anche dove il formato di una skill le prevede.
 
 ## Testi e verifiche

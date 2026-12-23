@@ -12,7 +12,7 @@ Copie delle skill richieste dal progetto, con le loro dipendenze. I file sono id
 
 ## Richiami non inclusi
 
-Alcuni testi citano skill che qui non ci sono: `using-superpowers`, `writing-skills`, `code-review`, `triage`, `domain-modeling`, `grill-with-docs`, `improve-codebase-architecture`, `pr`, `wayfinder`, `to-spec`. Sono richiami facoltativi: si prosegue senza.
+Alcuni testi citano skill che qui non ci sono: `using-superpowers`, `writing-skills`, `code-review`, `triage`, `domain-modeling`, `grill-with-docs`, `improve-codebase-architecture`, `pr`, `wayfinder`, `to-spec`. Si prosegue senza. Per l'etichetta che `triage` gestirebbe vedi `AGENTS.md`.
 
 ## Aggiornare
 
