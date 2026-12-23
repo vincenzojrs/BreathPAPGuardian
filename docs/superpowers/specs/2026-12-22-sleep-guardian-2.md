@@ -1,8 +1,8 @@
-# BreathPAPGuardian 2.0 · Specifica di prodotto e architettura
+# Sleep Guardian 2.0 · Specifica di prodotto e architettura
 
-[Indice del piano e dipendenze](../plans/2026-12-22-bpg-2.md) · [Metodo di lavoro e collaudo](../plans/2026-12-22-engineering.md)
+[Indice del piano e dipendenze](../plans/2026-12-22-sleep-guardian-2.md) · [Metodo di lavoro e collaudo](../plans/2026-12-22-engineering.md)
 
-**Stato** — Proposta per la revisione del proprietario. Il documento descrive la versione da costruire. Le scelte tecniche proposte dovranno essere confermate nelle decisioni architetturali (ADR) prima di introdurre dipendenze o cambiare formati persistenti.
+**Stato:** proposta per la revisione del proprietario. Il documento descrive la versione da costruire, che cambia nome da BreathPAPGuardian a Sleep Guardian. Le scelte tecniche proposte dovranno essere confermate nelle decisioni architetturali (ADR) prima di introdurre dipendenze o cambiare formati persistenti.
 
 ## Risultato atteso
 
@@ -12,7 +12,7 @@ La prima versione comprende tutte e tre le modalità di archiviazione. Restano l
 
 ## Cosa conservare e cosa cambiare
 
-Sono stati analizzati [main a ecfa747](https://github.com/vincenzojrs/BreathPAPGuardian/tree/ecfa7473bd3b59183a07f122ba19aa72460f556b) e [il ramo portatile a 0705218](https://github.com/vincenzojrs/BreathPAPGuardian/tree/07052184d57dfdad90d62bb84da152c3b307b7a6). Hanno storie Git distinte e funzionalità divergenti. Recuperare singoli comportamenti con i loro test e attribuzioni. Mantenere i vincoli GPL indicati nelle [note sulle dipendenze](../../../THIRD_PARTY_NOTICES.md).
+Sono stati analizzati [main a ecfa747](https://github.com/vincenzojrs/BreathPAPGuardian/tree/ecfa7473bd3b59183a07f122ba19aa72460f556b) e [il ramo portatile a 0705218](https://github.com/vincenzojrs/BreathPAPGuardian/tree/07052184d57dfdad90d62bb84da152c3b307b7a6). Hanno storie Git distinte. Il ramo portatile contiene tutti i file di main, in versione uguale o più evoluta, ed è il riferimento. La 2.0 è una codebase nuova: porta i lettori ResMed, Philips e Polar e il calcolo Glasgow con i loro test e attribuzioni, e riscrive il resto. La stima del sonno, già disattivata, non viene portata: i risultati salvati si conservano nella migrazione. Mantenere i vincoli GPL indicati nelle [note sulle dipendenze](../../../THIRD_PARTY_NOTICES.md).
 
 | Osservazione | Decisione proposta | Prova di riuscita |
 |---|---|---|
@@ -36,7 +36,20 @@ Sono stati analizzati [main a ecfa747](https://github.com/vincenzojrs/BreathPAPG
 
 ## Componenti e contratti proposti
 
-Evolvere per funzioni successive mantenendo utilizzabile la versione corrente. Usare un unico motore di dominio sul client. I Web Worker gestiscono interpretazione, indicizzazione, statistiche e operazioni onerose. La vista riceve solo i dati necessari e può annullare una richiesta superata. Strumenti candidati per la nuova interfaccia sono TypeScript, React e Vite. Confrontarli con l'evoluzione dei moduli JavaScript attuali prima di approvarne l'introduzione. Nessuna riscrittura preliminare dell'interfaccia.
+Interfaccia in JavaScript senza framework né fase di build, divisa in moduli piccoli. Un unico motore di dominio sul client. I Web Worker gestiscono interpretazione, indicizzazione, statistiche e operazioni onerose. La vista riceve solo i dati necessari e può annullare una richiesta superata.
+
+```
+engine/   lettori, notti, statistiche, Glasgow (JavaScript puro, provato in Node)
+archive/  un contratto unico, tre implementazioni: browser, portatile, server
+app/      interfaccia
+local/    server locale Python, solo libreria standard
+cloud/    servizio UE
+tests/    unità, browser, dati sintetici, confronto con la v1
+```
+
+La 2.0 usa una propria cartella dati e la porta 8766, così convive con la v1 senza toccarne gli archivi. Gli identificativi interni della v1 restano invariati. I dati del browser passano tramite il backup esportato dalla v1.
+
+La cifratura avviene nel client con Web Crypto, uguale per cartella sincronizzata e server, perché la libreria standard di Python non offre AES. Ne segue che la pubblicazione cifrata richiede l'app aperta: da confermare in SG-04.
 
 | Contratto logico | Risultato osservabile |
 |---|---|
@@ -51,7 +64,7 @@ Sono interfacce interne ai dispositivi autorizzati. Sul server remoto circolano 
 
 - Indicizzare per archivio, notte, segnale e intervallo. Per una vista larga scegliere il livello più dettagliato compatibile con i pixel disponibili. Memorizzare estremi e lacune. Limitare la cache per byte. Un confine di blocco fisico non interrompe un tratto continuo.
 - Aggiornare statistiche e indici soltanto per sorgenti, parametri o algoritmi cambiati. Distinguere riepilogo Glasgow e dettaglio per respiro. Il cursore usa un livello separato e il disegno segue i fotogrammi del browser.
-- Durante la transizione introdurre le letture indicizzate accanto alle precedenti, confrontarle sugli stessi input, spostare prima trend e poi dettaglio ed export. Rimuovere i vecchi percorsi solo dopo la parità. Mantenere disponibili i lettori dei formati storici.
+- Confrontare in CI i risultati del motore nuovo con quelli della v1 sugli stessi input. Mantenere disponibili i lettori dei formati storici.
 
 ## Scambio con i sensori
 
@@ -70,9 +83,9 @@ Consentire una o più serie indipendenti. Per un CSV semplice offrire una mappat
 
 | Modalità | Percorso utente | Persistenza proposta |
 |---|---|---|
-| Browser | Consultazione leggera indipendente, con indicazione della quota ed export | IndexedDB, eventuale Dexie dopo ADR. Verificare spazio e possibilità di salvataggio prima dell'import |
+| Browser | Consultazione leggera indipendente, con indicazione della quota ed export | IndexedDB, senza librerie salvo ADR. Verificare spazio e possibilità di salvataggio prima dell'import |
 | Portatile, principale iniziale | Uso offline sul Mac, con passaggio guidato tra computer | SQLite e file locali. Pubblicazioni immutabili cifrate nella cartella sincronizzata di Proton Drive, Google Drive o Dropbox. Un solo editor alla volta |
-| Server privato UE | Stesso archivio da dispositivi autorizzati, consultazione e annotazioni mobili | Servizio autenticato proposto in FastAPI, PostgreSQL per versioni e permessi, storage S3 compatibile per blocchi cifrati. Distribuzione proposta con Docker Compose |
+| Server privato UE | Stesso archivio da dispositivi autorizzati, consultazione e annotazioni mobili | Da confermare in SG-32: servizio autenticato in FastAPI, PostgreSQL per versioni e permessi, storage S3 compatibile per blocchi cifrati. Distribuzione proposta con Docker Compose |
 
 Ogni archivio ha una sola destinazione principale attiva. Trasferire mediante copia, verifica, conferma e disattivazione delle scritture sulla vecchia destinazione. Gli archivi del browser rimangono separati fino a import esplicito. Non sincronizzare un database SQLite aperto. Una cartella sincronizzata non dimostra che la pubblicazione visibile sia la più recente. Confermare la sincronizzazione prima del cambio di editor, conservare entrambe le versioni in conflitto. Sul server usare verifica atomica della revisione attesa.
 
@@ -87,12 +100,12 @@ Ogni archivio ha una sola destinazione principale attiva. Trasferire mediante co
 
 Una selezione esplicita di notti, intervalli e segnali alimenta PDF, HTML interattivo autonomo in sola lettura e link. Escludere di default note, media, nomi file e identificativi personali. Mostrare anteprima ed estensione dei dati inclusi. Conservare l'export CSV. Il report HTML funziona offline e non può accedere all'archivio dell'app.
 
-**Prova di minimizzazione per 42–44.** Selezionare due minuti di flusso. Includere nella sorgente una nota con titolo privato, un evento esterno ai due minuti e un canale nascosto. Verificare l'assenza di tutti e tre anche nei grafici disegnati, nei dati incorporati e nei metadati. Non includere statistiche riferite all'intera notte se la selezione è parziale. Costruire il report dalla selezione filtrata prima di disegnare o serializzare. Verificare anche il caso positivo con note autorizzate.
+**Prova di minimizzazione per SG-38, SG-39 e SG-40.** Selezionare due minuti di flusso. Includere nella sorgente una nota con titolo privato, un evento esterno ai due minuti e un canale nascosto. Verificare l'assenza di tutti e tre anche nei grafici disegnati, nei dati incorporati e nei metadati. Non includere statistiche riferite all'intera notte se la selezione è parziale. Costruire il report dalla selezione filtrata prima di disegnare o serializzare. Verificare anche il caso positivo con note autorizzate.
 
 Per il link, inviare al servizio UE solo la copia selezionata e cifrata con chiave indipendente, anche se la sorgente è portatile. Codice casuale generato dall'app, comunicato su un canale separato, senza account del destinatario. Scadenza modificabile di sette giorni per impostazione iniziale. Verificare scadenza e revoca a ogni accesso. Nessuna chiave nei log o negli URL. Le copie già ricevute restano al destinatario.
 
 ## Esperienza e direzione visiva
 
-Il proprietario sceglie la direzione visiva prima del restyling. Preparare alternative basate sugli stessi dati sintetici per due compiti concreti, individuare un cambiamento nei trend ed esaminare due minuti attorno a un evento. Confrontare leggibilità, densità, orientamento temporale e costo delle interazioni. Lasciare la scelta estetica a una sessione dedicata.
+La direzione visiva si sceglie alla fine, dopo l'anteprima locale (SG-42). Fino ad allora l'interfaccia è essenziale, con colori, spazi e testi definiti in un solo punto. Il proprietario sceglie la direzione prima del restyling. Preparare alternative basate sugli stessi dati sintetici per due compiti concreti, individuare un cambiamento nei trend ed esaminare due minuti attorno a un evento. Confrontare leggibilità, densità, orientamento temporale e costo delle interazioni. Lasciare la scelta estetica a una sessione dedicata.
 
 Dopo l'approvazione documentare tipografia, spaziatura, colori semantici, assi, unità, cursore, zoom, gesture, tastiera, focus, stati vuoti, caricamenti ed errori. Catalogo eseguibile dei componenti con esempi e test visivi approvati. Storybook è un candidato. Non affidare il significato al solo colore. Le correzioni funzionali e di accessibilità possono precedere il restyling.
