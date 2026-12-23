@@ -87,8 +87,10 @@ def export_zip(store, destination):
     destination = Path(destination)
     try:
         with store.lock, store.connect(store.active()) as database:
-            if store.operation or store.preview and store.meta(database, 'finished') != '1':
+            if store.operation:
                 raise ValueError('Finish or pause the current operation before backup.')
+            if store.preview and store.meta(database, 'finished') != '1':
+                raise ValueError('This preview is incomplete. Return to the previous archive before backup.')
             schema = database.execute('PRAGMA user_version').fetchone()[0]
             manifest = {'format': FORMAT, 'schema': 4, 'archiveSchema': schema,
                         'created': time.time(), 'records': {s: {} for s in STORES}, 'blobs': {}}

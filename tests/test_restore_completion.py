@@ -88,6 +88,12 @@ class RestoreCompletionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'before backup'):
             export_zip(self.archive, self.root / 'partial.bpg.zip')
 
+    def test_backup_of_an_incomplete_preview_says_how_to_proceed(self):
+        self.restore('partial', finish=False)
+        self.archive.preview_pending()
+        with self.assertRaisesRegex(ValueError, 'Return to the previous archive'):
+            export_zip(self.archive, self.root / 'partial.bpg.zip')
+
     def test_resumed_import_does_not_keep_an_older_finished_flag(self):
         self.archive.begin('import')
         self.archive.pause()
@@ -100,12 +106,11 @@ class RestoreCompletionTests(unittest.TestCase):
         self.accepted_restore()
         self.restore('newer')
         self.archive.accept_restore()
-        name = self.archive.recoveries()[0]['id']
-        for recovery in self.archive.recoveries():
-            path = self.archive.local / 'recovery' / recovery['id']
-            with self.archive.connect(path) as db:
-                if db.execute("SELECT COUNT(*) FROM records WHERE id='valid'").fetchone()[0]:
-                    name = recovery['id']
+        def holds_valid(name):
+            with self.archive.connect(self.archive.local / 'recovery' / name) as db:
+                return db.execute("SELECT 1 FROM records WHERE id='valid'").fetchone()
+
+        name = next(r['id'] for r in self.archive.recoveries() if holds_valid(r['id']))
         self.forget_finished_flag(self.archive.local / 'recovery' / name)
         self.assertTrue(self.archive.restore_recovery(name)['complete'])
         self.archive.accept_restore()
