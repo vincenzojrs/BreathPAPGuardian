@@ -126,7 +126,7 @@ class PortableStore:
                 raise ValueError('Archive format is newer than this application. Update the app.')
             db.execute('CREATE TABLE IF NOT EXISTS records (store TEXT NOT NULL, id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(store,id))')
             db.execute('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-            for key, value in [('base', ''), ('dirty', '0'), ('archive', uuid.uuid4().hex), ('operation', ''), ('complete', '0'), ('shared-path', str(self.shared))]:
+            for key, value in [('base', ''), ('dirty', '0'), ('archive', uuid.uuid4().hex), ('operation', ''), ('finished', '0'), ('shared-path', str(self.shared))]:
                 db.execute('INSERT OR IGNORE INTO meta VALUES (?,?)', (key, value))
             if self.meta(db, 'shared-path') != str(self.shared):
                 raise ValueError('This working folder belongs to a different shared folder. Use a separate --data-dir.')
@@ -161,7 +161,7 @@ class PortableStore:
             if self.pending.exists():
                 with self.connect(self.pending) as pending:
                     pending_kind = self.meta(pending, 'operation')
-                    complete = self.meta(pending, 'complete') == '1'
+                    complete = self.meta(pending, 'finished') == '1'
             return dict(schema=SCHEMA, format_version=db.execute('PRAGMA user_version').fetchone()[0], archive=self.meta(db, 'archive'), base=base, dirty=dirty,
                         latest=latest, created=created, counts=counts, conflict=base != latest,
                         pending=pending_kind, complete=complete, operation=bool(self.operation), preview=self.preview,
@@ -429,6 +429,8 @@ class PortableStore:
                         db.execute('DELETE FROM records')
                         db.execute('PRAGMA user_version=2')
                         db.execute("UPDATE meta SET value='1' WHERE key='dirty'")
+            # A copy or a resumed operation must not inherit an earlier completion.
+            with self.connect(self.pending) as db: db.execute("INSERT OR REPLACE INTO meta VALUES ('finished','0')")
             self.operation = kind
             return self.status()
 
@@ -437,8 +439,8 @@ class PortableStore:
             self.require_writer(token)
             if not self.operation: raise ValueError('No operation active.')
             kind, self.operation = self.operation, None
+            with self.connect(self.pending) as db: db.execute("INSERT OR REPLACE INTO meta VALUES ('finished','1')")
             if kind == 'restore':
-                with self.connect(self.pending) as db: db.execute("INSERT OR REPLACE INTO meta VALUES ('complete','1')")
                 self.preview = True
             else:
                 self._promote_pending()
@@ -473,7 +475,7 @@ class PortableStore:
             if not self.preview: raise ValueError('Open the recovery preview first.')
             with self.connect(self.pending) as db:
                 if self.meta(db, 'operation') != 'restore': raise ValueError('Resume the SD import before accepting it.')
-                if self.meta(db, 'complete') != '1': raise ValueError('Interrupted restore is incomplete. Export it for recovery or restore the full backup again.')
+                if self.meta(db, 'finished') != '1': raise ValueError('Interrupted restore is incomplete. It cannot be activated: restore the full backup again.')
             self._promote_pending()
             self.preview = False
             return self.status()
@@ -490,6 +492,8 @@ class PortableStore:
             if self.meta(db, 'base') != self.latest(): raise ValueError('Shared archive changed during operation. Pending data preserved.')
             if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': raise ValueError('Pending archive failed integrity check.')
             db.execute("UPDATE meta SET value='' WHERE key='operation'")
+            # The active archive never keeps the flag, so no later copy can inherit it.
+            db.execute("UPDATE meta SET value='0' WHERE key='finished'")
             changed = self.meta(db, 'dirty') == '1'
         if not changed:
             self.pending.unlink()
@@ -684,9 +688,11 @@ class PortableStore:
             if not source.is_file() or self.pending.exists() or self.operation or self.preview: raise ValueError('Recovery unavailable or operation pending.')
             with self.connect(source) as db:
                 if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': raise ValueError('Recovery failed integrity check.')
+                # Copies of the active archive have no operation. Any other copy must have finished.
+                finished = '1' if not self.meta(db, 'operation') or self.meta(db, 'finished') == '1' else '0'
             with self.connect(source) as db, self.connect(self.pending) as dest: db.backup(dest)
             with self.connect(self.pending) as db:
-                for key, value in [('operation', 'restore'), ('base', self.latest()), ('dirty', '1'), ('complete', '1')]:
+                for key, value in [('operation', 'restore'), ('base', self.latest()), ('dirty', '1'), ('finished', finished)]:
                     db.execute('INSERT OR REPLACE INTO meta VALUES (?,?)', (key, value))
             self.preview = True
             return self.status()

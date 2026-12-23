@@ -87,8 +87,10 @@ def export_zip(store, destination):
     destination = Path(destination)
     try:
         with store.lock, store.connect(store.active()) as database:
-            if store.operation or store.preview and store.meta(database, 'complete') != '1':
+            if store.operation:
                 raise ValueError('Finish or pause the current operation before backup.')
+            if store.preview and store.meta(database, 'finished') != '1':
+                raise ValueError('This preview is incomplete. Return to the previous archive before backup.')
             schema = database.execute('PRAGMA user_version').fetchone()[0]
             manifest = {'format': FORMAT, 'schema': 4, 'archiveSchema': schema,
                         'created': time.time(), 'records': {s: {} for s in STORES}, 'blobs': {}}
@@ -208,7 +210,7 @@ def restore_zip(store, source, token=None):
                             raise ValueError('Compressed ECG requires archive schema 3.')
                         verify_ecg(record, lambda key: blobs / valid_key(key))
                     database.execute('PRAGMA user_version=' + str(schema))
-                    for key, value in [('base', base), ('archive', archive_id), ('dirty', '1'), ('operation', 'restore'), ('complete', '1')]:
+                    for key, value in [('base', base), ('archive', archive_id), ('dirty', '1'), ('operation', 'restore'), ('finished', '1')]:
                         database.execute('UPDATE meta SET value=? WHERE key=?', (value, key))
                 if store.latest() != base:
                     raise ValueError('Shared archive changed during restore. Retry after reloading.')

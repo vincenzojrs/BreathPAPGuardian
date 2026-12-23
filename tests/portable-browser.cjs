@@ -95,6 +95,11 @@ async function release(page){await saved(page);await page.evaluate(async()=>{awa
   await a.locator('#restore').setInputFiles(backupFile);await a.waitForFunction(()=>Portable.state.preview&&!busy);assert.equal(await a.evaluate(()=>annotations.length),0);assert.equal(await a.locator('#files').isDisabled(),true);
   await a.locator('#acceptRestore').click();await saved(a);assert.equal(await a.evaluate(()=>annotations.length),0);
   await a.locator('#restore').setInputFiles(legacyFile);await a.waitForFunction(()=>Portable.state.preview&&!busy);await a.locator('#acceptRestore').click();await saved(a);
+  // A restore interrupted after successful ones can be previewed, never activated.
+  await a.evaluate(async()=>{await Portable.begin('restore');await api('batch',{put:[['markers',{id:'partial',night:nights[0].key,time:nights[0].origin,title:'Partial',note:'',media:[]}]]});await Portable.pause();});
+  await a.locator('#previewPending').click();await a.waitForFunction(()=>Portable.state.preview&&annotations.length===1);
+  assert.equal(await a.locator('#acceptRestore').isHidden(),true);assert.match(await a.evaluate(()=>Portable.api('operation/accept',{}).then(()=>'activated',e=>e.message)),/incomplete/);
+  await a.locator('#discardPending').click();await a.waitForFunction(()=>!Portable.state.pending&&!Portable.state.preview&&annotations.length===0);await saved(a);
   await a.locator('#loadVersions').click();await a.waitForFunction(()=>document.querySelectorAll('#versionSelect option').length>2);
   await a.locator('#versionSelect').selectOption(version1);await a.locator('#restoreVersion').click();await a.waitForFunction(()=>!busy);await saved(a);assert.equal(await a.evaluate(()=>annotations.length),0);
   // Closing an ordinary read/write tab releases its edit session on pagehide.

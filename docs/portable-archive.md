@@ -158,7 +158,18 @@ verified restore, plus working space. The upload limit is 100 GiB.
 
 Published history can be restored as a new publication using **Restore version**.
 **Local recovery copies** can be previewed and accepted through the same flow.
-Copies are not automatically merged. Keep an independent encrypted backup and
+Copies are not automatically merged.
+
+Only an operation that finished can be activated. An interrupted restore can be
+previewed, but it cannot replace the active archive or be exported as a full
+backup, even after it has been discarded and recovered. Copies of an active
+archive stay restorable. Interrupted or pending restores saved by earlier
+versions of this app carry no reliable completion record, so they are treated as
+incomplete: restore the original full backup again. This cannot detect a partial
+restore that was already activated by an earlier version; compare such an archive
+with an independent backup.
+
+Keep an independent encrypted backup and
 periodically test its restoration with a separate test archive.
 
 ## History cleanup and privacy
