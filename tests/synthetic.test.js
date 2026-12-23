@@ -19,3 +19,23 @@ test('il catalogo quinquennale finisce il 2026-12-20', () => {
   assert.equal(new Set(c.map(n => n.key)).size, 1825);
   assert.equal(c[0].segments[0].seconds, 28800);
 });
+
+const {sampleNight} = require('./synthetic/sample-night.js');
+
+test('la notte campione ha i file previsti', () => {
+  const names = sampleNight().map(f => f.path);
+  for (const [kind, n] of [['BRP', 3], ['PLD', 3], ['SAD', 3], ['EVE', 1]])
+    assert.equal(names.filter(p => p.endsWith(`_${kind}.edf`)).length, n, kind);
+  assert.equal(names.filter(p => p === 'STR.edf').length, 1);
+  assert.equal(sampleNight({missing: 'brp'}).filter(f => f.path.endsWith('_BRP.edf')).length, 2);
+});
+
+test("l'intestazione EDF dichiara la dimensione del file", () => {
+  for (const {path, data} of sampleNight()) {
+    const field = (at, width) => Number(data.toString('latin1', at, at + width));
+    const signals = field(252, 4), header = field(184, 8), records = field(236, 8);
+    assert.equal(header, 256 + 256 * signals, path);
+    const counts = Array.from({length: signals}, (_, i) => field(256 + signals * 216 + i * 8, 8));
+    assert.equal(data.length, header + records * counts.reduce((a, b) => a + b) * 2, path);
+  }
+});
