@@ -12,7 +12,7 @@ La prima versione comprende tutte e tre le modalità di archiviazione. Restano l
 
 ## Cosa conservare e cosa cambiare
 
-Sono stati analizzati [main a ecfa747](https://github.com/vincenzojrs/BreathPAPGuardian/tree/ecfa7473bd3b59183a07f122ba19aa72460f556b) e [il ramo portatile a 0705218](https://github.com/vincenzojrs/BreathPAPGuardian/tree/07052184d57dfdad90d62bb84da152c3b307b7a6). Hanno storie Git distinte. Il ramo portatile contiene tutti i file di main, in versione uguale o più evoluta, ed è il riferimento. La 2.0 è una codebase nuova: porta i lettori ResMed, Philips e Polar e il calcolo Glasgow con i loro test e attribuzioni, e riscrive il resto. La stima del sonno, già disattivata, non viene portata: i risultati salvati si conservano nella migrazione. Mantenere i vincoli GPL indicati nelle [note sulle dipendenze](../../../THIRD_PARTY_NOTICES.md).
+Sono stati analizzati [main a ecfa747](https://github.com/vincenzojrs/SleepGuardian/tree/ecfa7473bd3b59183a07f122ba19aa72460f556b) e [il ramo portatile a 0705218](https://github.com/vincenzojrs/SleepGuardian/tree/07052184d57dfdad90d62bb84da152c3b307b7a6). Hanno storie Git distinte. Il ramo portatile contiene tutti i file di main, in versione uguale o più evoluta, ed è il riferimento. La 2.0 è una codebase nuova: porta i lettori ResMed, Philips e Polar e il calcolo Glasgow con i loro test e attribuzioni, e riscrive il resto. La stima del sonno, già disattivata, non viene portata: i risultati salvati si conservano nella migrazione. Mantenere i vincoli GPL indicati nelle [note sulle dipendenze](../../../THIRD_PARTY_NOTICES.md).
 
 | Osservazione | Decisione proposta | Prova di riuscita |
 |---|---|---|

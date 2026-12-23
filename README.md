@@ -2,7 +2,7 @@
 
 BreathPAPGuardian is being rebuilt as **Sleep Guardian**: see the [2.0 plan and proposed tickets (Italian)](docs/superpowers/plans/2026-12-22-sleep-guardian-2.md). That plan describes future work; the instructions below cover the current application.
 
-> **Known defect in portable mode on this branch:** an interrupted restore can be treated as complete. Do not restore backups in portable mode from `main`. Use `feature/portable-archive` once [#14](https://github.com/vincenzojrs/BreathPAPGuardian/pull/14) is merged.
+> **Which version to use:** the portable v1 ([`legacy/portable`](https://github.com/vincenzojrs/SleepGuardian/tree/legacy/portable), see the [v1 release](https://github.com/vincenzojrs/SleepGuardian/releases/tag/v1-portable)). Do not restore backups in portable mode from `main`: an interrupted restore can be treated as complete.
 
 Both branches share the same importers, charts, statistics, Glasgow analysis, and exports.
 `main` defaults to local browser IndexedDB; `feature/portable-archive` defaults to a

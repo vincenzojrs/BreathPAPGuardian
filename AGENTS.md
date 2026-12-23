@@ -1,6 +1,6 @@
 # Sleep Guardian: istruzioni per gli agenti
 
-BreathPAPGuardian diventa Sleep Guardian e viene riscritto. La versione da usare fino al rilascio della 2.0 è la v1 portatile (ramo `feature/portable-archive`).
+BreathPAPGuardian diventa Sleep Guardian e viene riscritto. La versione da usare fino al rilascio della 2.0 è la v1 portatile (ramo `legacy/portable`, tag `v1-portable`).
 
 Prima di lavorare a un ticket leggi:
 
