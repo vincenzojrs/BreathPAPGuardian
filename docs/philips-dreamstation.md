@@ -1,5 +1,7 @@
 # Philips DreamStation import
 
+> Documento della v1, riferimento per il porting. I file e i comandi citati stanno nel ramo [`legacy/portable`](https://github.com/vincenzojrs/SleepGuardian/tree/legacy/portable).
+
 Import a **P-SERIES ZIP** with **Choose files**, or select the extracted SD-card
 folder with **Choose SD folder**. Include the device's `PROP.TXT` (DreamStation)
 or encrypted `PROP.BIN` (DreamStation 2); loose session

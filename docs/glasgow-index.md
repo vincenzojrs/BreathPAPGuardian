@@ -1,5 +1,7 @@
 # Glasgow Index
 
+> Documento della v1, riferimento per il porting. I file e i comandi citati stanno nel ramo [`legacy/portable`](https://github.com/vincenzojrs/SleepGuardian/tree/legacy/portable).
+
 Experimental flow-shape analysis: **not a diagnosis, RDI, RERA detector or the
 ResMed flow-limitation signal**. No clinical severity labels are assigned.
 
