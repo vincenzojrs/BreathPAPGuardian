@@ -1,5 +1,9 @@
 # BreathPAPGuardian
 
+BreathPAPGuardian is being rebuilt as **Sleep Guardian**: see the [2.0 plan and proposed tickets (Italian)](docs/superpowers/plans/2026-12-22-sleep-guardian-2.md). That plan describes future work; the instructions below cover the current application.
+
+> **Known defect in portable mode on this branch:** an interrupted restore can be treated as complete. Do not restore backups in portable mode from `main`. Use `feature/portable-archive` once [#14](https://github.com/vincenzojrs/BreathPAPGuardian/pull/14) is merged.
+
 Both branches share the same importers, charts, statistics, Glasgow analysis, and exports.
 `main` defaults to local browser IndexedDB; `feature/portable-archive` defaults to a
 versioned archive published through a locally synchronized Proton Drive folder.
