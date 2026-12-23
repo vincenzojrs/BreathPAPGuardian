@@ -33,3 +33,10 @@ PROP.BIN
 .worktrees/
 worktrees/
 .claude/worktrees/
+
+# Formati della v1: Polar, archivio portatile, backup, report
+*.csv
+*.sqlite*
+session.json
+bpg-backup-*.json
+PAP_*.pdf

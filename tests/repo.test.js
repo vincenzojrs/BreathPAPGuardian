@@ -15,3 +15,10 @@ test('nessun file sanitario o locale è tracciato', () => {
 test('la pagina iniziale è quella di Sleep Guardian', () => {
   assert.match(fs.readFileSync(path.join(root, 'web/index.html'), 'utf8'), /<title>Sleep Guardian<\/title>/);
 });
+
+test('i formati sanitari della v1 sono vietati', () => {
+  const names = ['polar_ecg.csv', 'working.sqlite', 'working.sqlite-wal', 'bpg-backup-1766480000000.json', 'PAP_2026-01-01.pdf', 'session.json'];
+  for (const name of names) {
+    assert.doesNotThrow(() => execFileSync('git', ['check-ignore', '-q', '--no-index', name], {cwd: root}), name);
+  }
+});
