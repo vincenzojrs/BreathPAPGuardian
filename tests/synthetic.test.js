@@ -56,3 +56,18 @@ test('il frammento Polar mancante è il quinto ECG', () => {
   assert.ok(!paths.some(p => p.endsWith('004_ecg.csv')));
   assert.equal(paths.filter(p => p.endsWith('_ecg.csv')).length, 8);
 });
+
+const {markers} = require('./synthetic/media.js');
+
+test('quattro marcatori con JPEG, una nota vuota, un WAV e un WebM', () => {
+  const list = markers();
+  assert.equal(list.length, 4);
+  assert.equal(new Set(list.map(m => m.title)).size, 4);
+  assert.ok(list.some(m => m.note === ''));
+  const media = list.flatMap(m => m.media);
+  const starting = (type, hex) => media.filter(a => a.type === type && a.data.toString('hex').startsWith(hex)).length;
+  assert.equal(starting('image/jpeg', 'ffd8ff'), 4);
+  assert.equal(starting('audio/wav', Buffer.from('RIFF').toString('hex')), 1);
+  assert.equal(starting('video/webm', '1a45dfa3'), 1);
+  assert.equal(new Set(media.map(a => a.data.toString('base64'))).size, 6);
+});

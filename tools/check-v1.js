@@ -53,6 +53,13 @@ async function main() {
     assert.equal(gaps.length, 8);
     close((gaps[4].times[0] - gaps[3].times.at(-1) - 1000 / 130) / 1000, 60, 'vuoto ECG (s)', 1e-4);
     await assert.rejects(() => load(dstSession()), /not monotonic/);
+    // Due sessioni Philips a un'ora di distanza, eventi solo per la prima: copertura parziale.
+    const {summary, eventFile, start} = require('../tests/synthetic/philips.js');
+    const Philips = require(path.join(dir, 'web/philips.js'));
+    const parts = [[summary({on: 0, use: 120}), '001'], [eventFile(), '002'], [summary({start: start + 3600, id: 43, on: 0, use: 120}), '001']];
+    const [philips] = buildNights(parts.map(([bytes, ext]) => ({imported: 0, parsed: Philips.parse(bytes, '0000002A.' + ext)}))).nights;
+    assert.equal(philips.eventsComplete, false, 'copertura Philips parziale');
+    close(philips.eventCoverageSeconds, 120, 'secondi Philips coperti');
     console.log('v1: risultati attesi confermati');
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
