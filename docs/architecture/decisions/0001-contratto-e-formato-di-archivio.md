@@ -38,7 +38,7 @@ Cartella sincronizzata, server e backup usano lo stesso formato:
 
 | Elemento | Contenuto |
 |---|---|
-| Intestazione | Versione del formato, identificativo casuale dell'archivio, chiave dell'archivio avvolta (0002). In chiaro |
+| Intestazione | Versione del formato, identificativo casuale dell'archivio, chiave madre avvolta (0002). In chiaro |
 | Blocco | Un pezzo di originali, dati interpretati, indici, note, allegati o risultati. Compresso, cifrato, immutabile |
 | Manifesto | Identificativo della revisione, revisioni precedenti e riferimenti, diretti o tramite blocchi indice, a tutti i blocchi che la compongono. Cifrato, immutabile |
 | Puntatore | Ultima revisione pubblicata |
