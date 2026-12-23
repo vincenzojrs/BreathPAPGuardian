@@ -81,4 +81,4 @@ Ciò che l'app pubblica è cifrato, con strumenti già presenti nel browser, e s
 
 ## Ritorno
 
-Prima di SG-26 si sostituisce l'ADR. Dopo, un cambio di schema richiede una nuova versione del formato e la ricifratura su copia, conservando la sorgente. La copia di lavoro in chiaro permette sempre di ripubblicare.
+Prima di SG-26 si sostituisce l'ADR. Dopo, un cambio di schema richiede una nuova versione del formato e la ricifratura su copia, conservando la sorgente. La copia di lavoro in chiaro, se completa di allegati, permette di ripubblicare.

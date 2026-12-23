@@ -69,7 +69,7 @@ La logica scritta una volta dà gli stessi numeri nei tre archivi. Con blocchi i
 - Gli stessi test del contratto girano sulle tre implementazioni.
 - Pubblicazione interrotta dopo ogni passo: resta leggibile la revisione precedente.
 - Blocco mancante, versione sconosciuta e versioni divergenti danno un errore esplicito senza scritture.
-- Un blocco troncato o alterato viene riscritto alla pubblicazione successiva.
+- Un blocco mancante o troncato viene riscritto alla pubblicazione successiva. Uno alterato a parità di dimensione, dopo il controllo completo o una lettura fallita.
 - Una pubblicazione interrotta e ripresa non crea divergenze. Un conflitto risolto non si ripresenta.
 - Due scritture dalla stessa revisione: la seconda riceve un conflitto.
 - Salvare un testo non rilegge e non riscrive gli allegati storici.
