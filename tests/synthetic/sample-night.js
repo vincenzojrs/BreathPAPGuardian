@@ -3,6 +3,7 @@
 'use strict';
 const S = require('./signals.js');
 const {writeEDF, writeEVE} = require('./edf.js');
+const {writePolar} = require('./polar.js');
 
 const START = Date.UTC(2026, 11, 20, 22);
 // Tratti: inizio (secondi dalle 22), durata e pressione.
@@ -54,7 +55,13 @@ function sampleNight({missing} = {}) {
   });
   files.push({path: `DATALOG/20261220/${stamp(START)}_EVE.edf`, data: writeEVE({start: START, events: EVENTS})});
   files.push({path: 'STR.edf', data: summaryFile(Date.UTC(2026, 11, 19, 12), [240, 180])});
+  // 22:00 sull'orologio PAP a Roma in dicembre è le 21:00 UTC.
+  for (const file of writePolar({night: 0, start: START - 3600000, fragments: 9, fragmentSeconds: 60, timeZone: 'Europe/Rome'}))
+    if (!(missing === 'ecg' && file.path === '004_ecg.csv')) files.push({path: 'polar/2026-12-20/' + file.path, data: file.data});
   return files;
 }
 
-module.exports = {sampleNight, therapyFile, summaryFile, stamp};
+// Sessione di un minuto a cavallo del ritorno all'ora solare: la v1 la rifiuta.
+const dstSession = () => writePolar({night: 0, start: Date.UTC(2026, 9, 25, 0, 59, 30), fragments: 1, fragmentSeconds: 60, timeZone: 'Europe/Rome'});
+
+module.exports = {sampleNight, dstSession, therapyFile, summaryFile, stamp};

@@ -4,16 +4,16 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {sampleNight} = require('../tests/synthetic/sample-night.js');
+const {sampleNight, dstSession} = require('../tests/synthetic/sample-night.js');
 const {extractV1} = require('./v1.js');
 
-const close = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1e-9, `${what}: ${actual} invece di ${expected}`);
+const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} invece di ${expected}`);
 
 async function main() {
   const dir = extractV1(['web']);
   try {
     const {readEDF, buildNights, stats} = require(path.join(dir, 'web/core.js'));
-    const read = options => buildNights(sampleNight(options).map(f => {
+    const read = options => buildNights(sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => {
       const name = path.basename(f.path), {buffer, byteOffset, byteLength} = new Uint8Array(f.data);
       return {name, path: f.path, imported: 1, parsed: readEDF(buffer.slice(byteOffset, byteOffset + byteLength), name)};
     })).nights;
@@ -39,6 +39,20 @@ async function main() {
       assert.equal(night.events.filter(e => /apnea/i.test(e.text) && !/hypopnea/i.test(e.text)).length, 4);
       assert.equal(night.events.filter(e => /hypopnea/i.test(e.text)).length, 6);
     }
+    const Polar = require(path.join(dir, 'web/polar.js'));
+    const load = async files => {
+      const record = await Polar.prepare(files.map(f => new File([f.data], path.basename(f.path))), null);
+      return Polar.channels({...record, zone: record.info.zone});
+    };
+    const polarOf = options => sampleNight(options).filter(f => f.path.startsWith('polar/'));
+    const whole = await load(polarOf());
+    const hr = whole.hr.segments.flatMap(s => [...s.values]);
+    close(hr.reduce((a, b) => a + b, 0) / hr.length, 60, 'FC media');
+    assert.equal(whole.ecg.segments.length, 9);
+    const gaps = (await load(polarOf({missing: 'ecg'}))).ecg.segments;
+    assert.equal(gaps.length, 8);
+    close((gaps[4].times[0] - gaps[3].times.at(-1) - 1000 / 130) / 1000, 60, 'vuoto ECG (s)', 1e-4);
+    await assert.rejects(() => load(dstSession()), /not monotonic/);
     console.log('v1: risultati attesi confermati');
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});

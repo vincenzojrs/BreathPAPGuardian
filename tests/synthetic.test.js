@@ -31,11 +31,28 @@ test('la notte campione ha i file previsti', () => {
 });
 
 test("l'intestazione EDF dichiara la dimensione del file", () => {
-  for (const {path, data} of sampleNight()) {
+  for (const {path, data} of sampleNight().filter(f => f.path.endsWith('.edf'))) {
     const field = (at, width) => Number(data.toString('latin1', at, at + width));
     const signals = field(252, 4), header = field(184, 8), records = field(236, 8);
     assert.equal(header, 256 + 256 * signals, path);
     const counts = Array.from({length: signals}, (_, i) => field(256 + signals * 216 + i * 8, 8));
     assert.equal(data.length, header + records * counts.reduce((a, b) => a + b) * 2, path);
   }
+});
+
+const csvOf = files => files.filter(f => f.path.endsWith('.csv'));
+
+test('la sessione Polar ha 54 CSV e session.json, con tempi crescenti', () => {
+  const polar = sampleNight().filter(f => f.path.startsWith('polar/'));
+  assert.equal(csvOf(polar).length, 54);
+  assert.equal(polar.filter(f => f.path.endsWith('/session.json')).length, 1);
+  const times = polar.filter(f => f.path.endsWith('_ecg.csv')).flatMap(f => String(f.data).trim().split('\n').slice(1).map(row => BigInt(row.split(',')[0])));
+  assert.equal(times.length, 9 * 60 * 130);
+  assert.ok(times.every((t, i) => !i || t > times[i - 1]));
+});
+
+test('il frammento Polar mancante è il quinto ECG', () => {
+  const paths = sampleNight({missing: 'ecg'}).map(f => f.path);
+  assert.ok(!paths.some(p => p.endsWith('004_ecg.csv')));
+  assert.equal(paths.filter(p => p.endsWith('_ecg.csv')).length, 8);
 });
