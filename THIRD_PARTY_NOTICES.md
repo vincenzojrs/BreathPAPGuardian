@@ -70,3 +70,14 @@ OSCAR's published COMMON_KEY using its published OSCAR_KEY. No Botan/Qt code or
 binary is bundled. OSCAR's zero-tag recovery mode is deliberately omitted.
 Synthetic test envelopes use independent Node/OpenSSL encryption and the original
 published constants rather than the browser decoder to generate test inputs.
+
+## Agent skills
+
+`.agents/skills/` contains unmodified copies of agent instructions and helper
+scripts from [Ponytail](https://github.com/DietrichGebert/ponytail) (Copyright
+2026 DietrichGebert), [mattpocock/skills](https://github.com/mattpocock/skills)
+(Copyright 2026 Matt Pocock) and
+[Superpowers](https://github.com/obra/superpowers) (Copyright 2025 Jesse
+Vincent), all under the MIT license. License texts are in
+`.agents/skills/_licenses/`; pinned revisions are in `.agents/skills/README.md`.
+They are development tooling and are not part of the application.
