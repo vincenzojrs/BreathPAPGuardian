@@ -5,7 +5,7 @@ BreathPAPGuardian is being rebuilt as **Sleep Guardian**: see the [2.0 plan and 
 > **Which version to use:** the portable v1 ([`legacy/portable`](https://github.com/vincenzojrs/SleepGuardian/tree/legacy/portable), see the [v1 release](https://github.com/vincenzojrs/SleepGuardian/releases/tag/v1-portable)). Do not restore backups in portable mode from `main`: an interrupted restore can be treated as complete.
 
 Both branches share the same importers, charts, statistics, Glasgow analysis, and exports.
-`main` defaults to local browser IndexedDB; `feature/portable-archive` defaults to a
+`main` defaults to local browser IndexedDB; `legacy/portable` defaults to a
 versioned archive published through a locally synchronized Proton Drive folder.
 There is no direct Proton account/API connection. See the [portable archive guide](docs/portable-archive.md).
 
@@ -54,7 +54,7 @@ Screenshots from real-world use of the original Italian interface. The current a
 Requires Python 3.9+ and a modern browser; no pip/npm install or build is needed.
 On `main`, run `python3 server.py` (or `Avvia-PAP.command`): data stays in IndexedDB.
 
-On `feature/portable-archive`, make the Proton Drive archive folder available offline, wait for synchronization,
+On `legacy/portable`, make the Proton Drive archive folder available offline, wait for synchronization,
 then run from the repository folder:
 
 ```sh
