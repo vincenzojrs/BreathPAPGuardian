@@ -6,7 +6,7 @@
 
 **Architettura:** codebase nuova su `main`, con un motore dati portato dalla v1 e tre archivi dietro un unico contratto. La v1 (BreathPAPGuardian) resta conservata e utilizzabile fino al rilascio.
 
-**Documenti da leggere insieme:** [specifica e invarianti](../specs/2026-12-22-sleep-guardian-2.md) · [metodo di lavoro, test e rilascio](2026-12-22-engineering.md) · [issue della versione 2](https://github.com/vincenzojrs/BreathPAPGuardian/issues?q=is%3Aissue%20SG-)
+**Documenti da leggere insieme:** [specifica e invarianti](../specs/2026-12-22-sleep-guardian-2.md) · [metodo di lavoro, test e rilascio](2026-12-22-engineering.md) · [issue della versione 2](https://github.com/vincenzojrs/SleepGuardian/issues?q=is%3Aissue%20SG-)
 
 ## Decisioni del proprietario
 
@@ -44,7 +44,7 @@ La colonna **Dipende da** contiene i prerequisiti diretti. Un trattino indica la
 
 | ID | Ticket proposto | Dipende da | Consegna e prove di accettazione |
 |---|---|---|---|
-| 01 | Correggere il ripristino nel portatile | - | Dopo un ripristino valido, interrompere il successivo e riaprire l'anteprima. Il server rifiuta l’attivazione anche dopo lo scarto e la riapertura da una copia di recupero. Nessun backup completo da un’anteprima parziale. Vale anche dopo un backup ZIP valido. PR verso `feature/portable-archive`: [#14](https://github.com/vincenzojrs/BreathPAPGuardian/pull/14). Il ramo `main` riceve solo un avviso nel README. |
+| 01 | Correggere il ripristino nel portatile | - | Dopo un ripristino valido, interrompere il successivo e riaprire l'anteprima. Il server rifiuta l’attivazione anche dopo lo scarto e la riapertura da una copia di recupero. Nessun backup completo da un’anteprima parziale. Vale anche dopo un backup ZIP valido. PR verso `feature/portable-archive`: [#14](https://github.com/vincenzojrs/SleepGuardian/pull/14). Il ramo `main` riceve solo un avviso nel README. |
 | 02 | Conservare la v1 e cambiare nome | 01 | Tag `v1-browser` (sul commit `d525b2f`, senza i file degli agenti) e `v1-portable`, rami `legacy/browser` e `legacy/portable`, release che spiega quale usare. Rinominare la repository in `SleepGuardian`. Nessun force push e nessun ramo cancellato. La v1 portatile si avvia dal ramo conservato con dati sintetici. |
 | 03 | Aprire la nuova codebase con verifiche obbligatorie | 02 | Una PR toglie la vecchia app da `main` e crea lo scheletro, mantenendo cronologia, `LICENSE`, `THIRD_PARTY_NOTICES.md` e la documentazione delle parti portate. Verificare ed estendere `AGENTS.md`, le skill e il modello ADR. CI riproducibile con un controllo fallito dimostrato. Proteggere `main` e verificare con un’identità agente che solo il proprietario possa fare merge. |
 | 04 | Decidere contratto di archivio, formato e chiavi | 02 | ADR su contratto comune ai tre archivi, formato persistente, gestione delle chiavi e modello di minaccia. Valutare che la pubblicazione cifrata richiede l’app aperta. Il proprietario approva prima dell’implementazione. |

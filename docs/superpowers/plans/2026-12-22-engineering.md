@@ -51,7 +51,7 @@ Per ciascun ID della [roadmap](2026-12-22-sleep-guardian-2.md), il piano esecuti
 
 ### Prima PR funzionale: SG-01
 
-Il difetto del ripristino è corretto sul ramo portatile nella [PR #14](https://github.com/vincenzojrs/BreathPAPGuardian/pull/14), con i test in `tests/test_restore_completion.py`. Riguarda la versione da usare fino al rilascio della 2.0, perciò precede tutto il resto. La regola vale anche per il motore nuovo: solo un'operazione conclusa può sostituire l'archivio attivo.
+Il difetto del ripristino è corretto sul ramo portatile nella [PR #14](https://github.com/vincenzojrs/SleepGuardian/pull/14), con i test in `tests/test_restore_completion.py`. Riguarda la versione da usare fino al rilascio della 2.0, perciò precede tutto il resto. La regola vale anche per il motore nuovo: solo un'operazione conclusa può sostituire l'archivio attivo.
 
 ## Passaggio alla nuova codebase
 
