@@ -492,6 +492,8 @@ class PortableStore:
             if self.meta(db, 'base') != self.latest(): raise ValueError('Shared archive changed during operation. Pending data preserved.')
             if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': raise ValueError('Pending archive failed integrity check.')
             db.execute("UPDATE meta SET value='' WHERE key='operation'")
+            # The active archive never keeps the flag, so no later copy can inherit it.
+            db.execute("UPDATE meta SET value='0' WHERE key='finished'")
             changed = self.meta(db, 'dirty') == '1'
         if not changed:
             self.pending.unlink()

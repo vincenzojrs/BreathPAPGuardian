@@ -88,6 +88,19 @@ class RestoreCompletionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'before backup'):
             export_zip(self.archive, self.root / 'partial.bpg.zip')
 
+    def test_active_archive_never_carries_a_finished_flag(self):
+        """A later copy could keep it after a crash or an older version's restore."""
+        def flag():
+            with self.archive.connect() as db:
+                return self.archive.meta(db, 'finished')
+
+        self.accepted_restore()
+        self.assertEqual(flag(), '0')
+        self.archive.begin('import')
+        self.archive.batch({'put': [['markers', {'id': 'imported'}]]})
+        self.archive.end()
+        self.assertEqual(flag(), '0')
+
     def test_backup_of_an_incomplete_preview_says_how_to_proceed(self):
         self.restore('partial', finish=False)
         self.archive.preview_pending()
