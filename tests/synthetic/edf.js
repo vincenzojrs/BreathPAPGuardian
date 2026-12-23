@@ -32,7 +32,11 @@ function writeEDF({start, recordSeconds, signals}) {
   let at = 0;
   for (let r = 0; r < records; r++) for (const s of full) {
     const gain = (s.dmax - s.dmin) / (s.pmax - s.pmin);
-    for (let i = 0; i < s.samples; i++) data[at++] = Math.round(s.dmin + (s.values[r * s.samples + i] - s.pmin) * gain);
+    for (let i = 0; i < s.samples; i++) {
+      const value = s.values[r * s.samples + i];
+      if (value < s.pmin || value > s.pmax) throw Error(`Valore fuori scala in ${s.label}: ${value}`);
+      data[at++] = Math.round(s.dmin + (value - s.pmin) * gain);
+    }
   }
   return Buffer.concat([header(start, records, recordSeconds, full), Buffer.from(data.buffer)]);
 }

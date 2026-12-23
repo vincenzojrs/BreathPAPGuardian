@@ -38,7 +38,8 @@ function therapyFile(kind, night, start, seconds, override = {}) {
 function summaryFile(start, minutes) {
   const fixed = [['Mode', '', 7], ['S.AV.EPAP', 'cmH2O', 6], ['S.AV.MinPS', 'cmH2O', 3], ['S.AV.MaxPS', 'cmH2O', 12]];
   const signals = [['Duration', 'min', minutes], ...fixed.map(([label, unit, value]) => [label, unit, minutes.map(() => value)])]
-    .map(([label, unit, values]) => ({label, unit, samples: 1, values}));
+    // I minuti di una notte superano 300: scala propria, a passi di 0,1.
+    .map(([label, unit, values]) => ({label, unit, pmin: -3000, pmax: 3000, samples: 1, values}));
   return writeEDF({start, recordSeconds: 86400, signals});
 }
 
@@ -64,4 +65,4 @@ function sampleNight({missing} = {}) {
 // Sessione di un minuto a cavallo del ritorno all'ora solare: la v1 la rifiuta.
 const dstSession = () => writePolar({night: 0, start: Date.UTC(2026, 9, 25, 0, 59, 30), fragments: 1, fragmentSeconds: 60, timeZone: 'Europe/Rome'});
 
-module.exports = {sampleNight, dstSession, therapyFile, summaryFile, stamp};
+module.exports = {EVENTS, sampleNight, dstSession, therapyFile, summaryFile, stamp};

@@ -71,3 +71,26 @@ test('quattro marcatori con JPEG, una nota vuota, un WAV e un WebM', () => {
   assert.equal(starting('video/webm', '1a45dfa3'), 1);
   assert.equal(new Set(media.map(a => a.data.toString('base64'))).size, 6);
 });
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {generate} = require('../tools/generate.js');
+
+const contents = dir => fs.readdirSync(dir, {recursive: true}).sort()
+  .filter(p => fs.statSync(path.join(dir, p)).isFile()).map(p => [p, fs.readFileSync(path.join(dir, p)).toString('base64')]);
+
+test('il generatore è ripetibile e rifiuta cartelle piene o dentro la repo', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-gen-'));
+  t.after(() => fs.rmSync(base, {recursive: true, force: true}));
+  const [a, b] = ['a', 'b'].map(name => path.join(base, name));
+  generate(a, 2, {seconds: 120});
+  generate(b, 2, {seconds: 120});
+  assert.deepEqual(contents(a), contents(b));
+  const paths = contents(a).map(([p]) => p);
+  for (const [suffix, count] of [['_BRP.edf', 2], ['_EVE.edf', 2], ['STR.edf', 1], ['session.json', 2], ['.i16', 1]])
+    assert.equal(paths.filter(p => p.endsWith(suffix)).length, count, suffix);
+  assert.throws(() => generate(a, 2, {seconds: 120}), /non è vuota/);
+  assert.throws(() => generate(path.join(__dirname, 'uscita'), 2, {seconds: 120}), /dentro la repository/);
+  assert.equal(fs.existsSync(path.join(__dirname, 'uscita')), false);
+});
