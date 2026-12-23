@@ -64,17 +64,7 @@ Ogni passo richiede il precedente. Merge e rinomina restano sotto il controllo d
 
 ## Verifiche e misure
 
-Fino a SG-03 valgono i comandi della v1, poi quelli della nuova CI. Comandi di riferimento da eseguire dalla radice con Node 22, Python 3.12 e Chromium per Playwright secondo il [workflow attuale](../../../.github/workflows/verify.yml). Ogni comando deve terminare con codice zero. La suite del ramo portatile include prove ulteriori da recuperare con le rispettive funzioni.
-
-```sh
-node --test tests/*.test.js
-python3 -m unittest discover -s tests -p 'test_*.py'
-node tests/browser-smoke.cjs
-node tests/polar-browser.cjs
-node tests/philips-browser.cjs
-node tests/philips-browser.cjs --ds2
-node tests/portable-browser.cjs
-```
+I comandi di riferimento sono quelli del [workflow](../../../.github/workflows/verify.yml), da eseguire dalla radice con Node 22. Ogni comando deve terminare con codice zero. I test della v1 restano in `legacy/portable` e rientrano con le parti portate.
 
 **Dati di prova.** Generare una notte sintetica con tre BRP, tre PLD, tre SAD anche senza misure valide, un EVE e uno STR condiviso. Aggiungere 54 CSV logici Polar su 59 file fisici, frammenti ECG ordinati, eventi duplicati condivisi, quattro titoli con JPEG, note vuote e due record derivati. Nessun percorso, hash, testo o dato personale reale. Usare anche fixture audio, video, sensori mancanti, ora legale e una sessione Philips con copertura parziale. Calcolare i risultati attesi da dati noti indipendentemente dal lettore sotto test.
 

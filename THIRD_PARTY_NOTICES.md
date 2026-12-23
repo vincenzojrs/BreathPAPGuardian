@@ -1,5 +1,7 @@
 # Third-party notices
 
+The `web/` files cited below live on the `legacy/portable` branch until they are ported into Sleep Guardian.
+
 ## Glasgow Index calculations
 
 `web/vendor/glasgow-reference.js` adapts calculation functions from:
