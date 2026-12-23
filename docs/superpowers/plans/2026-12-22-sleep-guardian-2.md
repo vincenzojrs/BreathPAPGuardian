@@ -100,7 +100,7 @@ La colonna **Dipende da** contiene i prerequisiti diretti. Un trattino indica la
 | 34 | Aprire una notte cifrata dal server | 16, 33 | Caricare dal Mac una notte e ritrovarla sul secondo dispositivo. Leggere solo catalogo e finestre richieste. Ispezionare traffico, log e persistenza per escludere contenuti sanitari in chiaro lato server. |
 | 35 | Consultare e annotare dal telefono | 21, 34 | Consultare, ingrandire e annotare su telefono e tablet. Una modifica concorrente genera conflitto recuperabile. La perdita di rete non produce un falso salvataggio. |
 | 36 | Cambiare destinazione principale | 27, 28, 34 | Copiare da Drive al server e viceversa. Verificare la nuova copia prima di confermare. Un'interruzione lascia attiva la sorgente. Impedire due destinazioni di scrittura per lo stesso archivio. |
-| 37 | Verificare backup programmati e recupero | 36 | Verificare anche il percorso guidato del browser. Simulare scadenze, dispositivo spento e guasto della destinazione. Visualizzare ultimo backup valido, applicare la retention e ripristinare da storage indipendente. |
+| 37 | Verificare backup programmati e recupero | 36 | Verificare anche il percorso guidato del browser. Simulare scadenze, dispositivo spento e guasto della destinazione. Visualizzare ultimo backup valido, applicare la retention e ripristinare da storage indipendente. Pulire i blocchi non più usati, calcolati dal client con la chiave, mostrando un'anteprima e senza toccare quelli di versioni conservate. |
 
 ### M5 · Condivisione
 

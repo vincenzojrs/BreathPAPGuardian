@@ -62,7 +62,7 @@ La logica scritta una volta dà gli stessi numeri nei tre archivi. Con blocchi i
 - Il server UE vede solo blocchi e riferimenti opachi: ricerche per data e canale si risolvono sul client.
 - Un backup si apre solo con Sleep Guardian e la chiave.
 - Pubblicare richiede l'app aperta (0002). L'app mostra le modifiche non ancora pubblicate.
-- I blocchi non più usati restano finché non si fa pulizia. Quali siano lo calcola il client con la chiave, perché il server vede riferimenti opachi. La pulizia va progettata e assegnata a un ticket.
+- I blocchi non più usati restano finché non si fa pulizia. Quali siano lo calcola il client con la chiave, perché il server vede riferimenti opachi. La pulizia si progetta in SG-37.
 
 ## Test
 
