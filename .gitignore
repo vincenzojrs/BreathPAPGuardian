@@ -27,3 +27,6 @@ PROP.TXT
 PROP.BIN
 
 *.[bB]0[1-6]
+
+# File di lavoro delle skill
+.superpowers/
