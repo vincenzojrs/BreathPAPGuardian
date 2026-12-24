@@ -22,7 +22,7 @@ if (!dataArg || !outArg) throw Error('Uso: node tools/bench-v1.js <cartella dati
 const data = path.resolve(dataArg), out = path.resolve(outArg), reps = Number(repArg || 30);
 
 // Senza questo il Mac va in stop durante le prove lunghe e falsa i tempi.
-spawn('caffeinate', ['-i', '-w', String(process.pid)], {stdio: 'ignore'}).unref();
+spawn('caffeinate', ['-dis', '-w', String(process.pid)], {stdio: 'ignore'}).unref();
 
 const app = extractV1();
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-bench-'));
