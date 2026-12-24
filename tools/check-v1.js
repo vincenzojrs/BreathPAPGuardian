@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {sampleNight, dstSession, summaryFile} = require('../tests/synthetic/sample-night.js');
 const {CASES} = require('../tests/synthetic/edge-cases.js');
-const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js')};
+const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js')};
+const {wave, varied} = require('../tests/synthetic/waves.js');
 const {extractV1} = require('./v1.js');
 
 const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} invece di ${expected}`);
@@ -49,6 +50,30 @@ async function main() {
     const sampleFiles = options => sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => [f.path, f.data, 1]);
     for (const [what, files] of Object.entries({...CASES, completa: sampleFiles(), 'senza BRP': sampleFiles({missing: 'brp'})}))
       assert.deepStrictEqual(buildWith(engine, files), buildWith({readEDF, buildNights}, files), 'motore diverso dalla v1: ' + what);
+    // Glasgow: stesso risultato della v1, respiro per respiro.
+    const Glasgow = require(path.join(dir, 'web/glasgow.js'));
+    const flowOf = (values, unit = 'L/s') => ({unit, segments: [{start: Date.UTC(2026, 11, 20, 22), dt: 0.04, values}]});
+    const same = (channel, what) => {
+      const timed = analyze => { const from = performance.now(), result = analyze(channel); return [result, Math.round(performance.now() - from)]; };
+      const [expected, v1ms] = timed(Glasgow.analyzeChannel), [actual, engineMs] = timed(engine.analyzeChannel);
+      assert.equal(expected.status, 'ok', 'confronto vuoto: ' + what);
+      assert.deepStrictEqual(actual, expected, 'Glasgow diverso dalla v1: ' + what);
+      return `${actual.inspirations} respiri, v1 ${v1ms} ms, motore ${engineMs} ms`;
+    };
+    for (const kind of [0, 1, 2]) {
+      same(flowOf(wave(300, kind)), `onda ${kind}`);
+      same(flowOf(wave(300, kind).map(v => v * 60), 'L/min'), `onda ${kind} in L/min`);
+    }
+    const mixed = Glasgow.analyzeChannel(flowOf(varied(3600)));
+    assert.ok(Object.values(mixed.components).every(v => v > 0 && v < 1), 'il segnale vario deve toccare tutte le componenti');
+    same(flowOf(varied(3600)), 'respiri vari');
+    const broken = flowOf(wave(600, 1));
+    broken.segments[0].values.fill(NaN, 2500, 2600).fill(Infinity, 5000, 5001);
+    broken.segments.push({start: broken.segments[0].start + 900000, dt: 0.04, values: wave(120, 2)}, {start: broken.segments[0].start + 1200000, dt: 0.2, values: wave(60)});
+    same(broken, 'NaN, buchi e tratto non a 25 Hz');
+    for (const [options, what] of [[{}, 'notte campione'], [{missing: 'brp'}, 'notte senza BRP']])
+      same(read(options)[1].channels['Flow.40ms'], what);
+    console.log('Glasgow, notte di 8 ore: ' + same(flowOf(varied(28800)), 'notte di 8 ore'));
     // Cancellare la notte di mezzo di uno STR di tre giorni lascia i due record derivati.
     const str = summaryFile(Date.UTC(2026, 11, 18, 12), [200, 240, 180]);
     const removed = removeNightFromParsed(readEDF(new Uint8Array(str).slice().buffer, 'STR.edf'), '2026-12-19');

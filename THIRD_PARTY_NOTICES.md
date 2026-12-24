@@ -4,7 +4,8 @@ The `web/` files cited below live on the `legacy/portable` branch until they are
 
 ## Glasgow Index calculations
 
-`web/vendor/glasgow-reference.js` adapts calculation functions from:
+`engine/vendor/glasgow-reference.js` (in v1: `web/vendor/glasgow-reference.js`)
+adapts calculation functions from:
 
 - Project: [Multi-Night Glasgow Index Analyzer](https://github.com/VibeCoder75321/Multi-Night-Glasgow-Index-Analyzer)
 - Revision: `7529ae400f0c8cc680c0c9c2aec2552c1dbbb88a`
@@ -25,6 +26,9 @@ Modifications dated 2026-10-19:
   unchanged. The legacy eight-component total in `prepIndices` is not used by
   BreathPAPGuardian. Our adapter computes the nine-component total, matching
   `groupByNight` in the referenced `multi_night_analyzer.html` (including Top Heavy).
+
+Modification dated 2026-12-24: ported to Sleep Guardian as an ES module; only the
+export changed. The nine-component adapter is now `engine/glasgow.js`.
 
 No upstream page, Google Analytics snippet, CDN script, Chart.js library, or
 external network dependency is bundled. The EDF reader remains BreathPAPGuardian's
