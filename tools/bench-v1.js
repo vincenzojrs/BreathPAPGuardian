@@ -21,6 +21,9 @@ const [dataArg, outArg, repArg] = process.argv.slice(2);
 if (!dataArg || !outArg) throw Error('Uso: node tools/bench-v1.js <cartella dati> <risultati.json> [ripetizioni]');
 const data = path.resolve(dataArg), out = path.resolve(outArg), reps = Number(repArg || 30);
 
+// Senza questo il Mac va in stop durante le prove lunghe e falsa i tempi.
+spawn('caffeinate', ['-i', '-w', String(process.pid)], {stdio: 'ignore'}).unref();
+
 const app = extractV1();
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-bench-'));
 const report = {v1: revision(), ripetizioni: reps, notti: fs.readdirSync(path.join(data, 'pap/DATALOG')).length, scenari: [], limiti: []};
@@ -37,7 +40,7 @@ function memory() {
   }
   const total = {server: 0, browser: 0};
   for (const [pid, , rss, ...comm] of rows) {
-    if (!mine.has(pid) || pid === String(process.pid) || /\bps$/.test(comm.join(' '))) continue;
+    if (!mine.has(pid) || pid === String(process.pid) || /\b(ps|caffeinate)$/.test(comm.join(' '))) continue;
     total[/python/i.test(comm.join(' ')) ? 'server' : 'browser'] += Number(rss) * 1024;
   }
   return total;
