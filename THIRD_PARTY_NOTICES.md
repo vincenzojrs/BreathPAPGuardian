@@ -1,6 +1,6 @@
 # Third-party notices
 
-The `web/` files cited below live on the `legacy/portable` branch until they are ported into Sleep Guardian.
+The `web/` files cited below live on the `legacy/portable` branch until they are ported into Sleep Guardian; the `engine/` files are ported on `main`.
 
 ## Glasgow Index calculations
 
@@ -39,7 +39,7 @@ copyright and license notices when redistributing this code or modifications.
 
 ## Philips Respironics PRS1 reader
 
-`web/philips.js` adapts the unencrypted family 0/version 6 format decoding from
+`engine/philips.js` (ported from `web/philips.js` on `legacy/portable`) adapts the unencrypted family 0/version 6 format decoding from
 [OSCAR](https://gitlab.com/pholy/OSCAR-code), revision
 `d16e40388d7b4dcbfc97afef85df43c520a03ccb`:
 
@@ -52,7 +52,7 @@ copyright and license notices when redistributing this code or modifications.
 Copyright (c) 2019–2024 The OSCAR Team. Portions copyright (c) 2011–2018
 Mark Watkins. OSCAR is distributed under GNU GPL version 3 (its `COPYING`,
 the same license text as this repository's `LICENSE`). The adapted
-`web/philips.js` is marked **GPL-3.0-only**; preserve that notice. The original
+`engine/philips.js` is marked **GPL-3.0-only**; preserve that notice. The original
 BreathPAPGuardian and Glasgow code retain their existing license notices.
 
 Modifications dated 2026-10-28–29: JavaScript implementation; explicit F0V6 scope;
@@ -64,7 +64,7 @@ reader using native `DecompressionStream` and does not bundle a ZIP library.
 
 ## DreamStation 2 encrypted envelope
 
-`web/dreamstation2.js` adapts `PRDS2File::parseDS2Header`, `initializeKey` and
+`engine/dreamstation2.js` (ported from `web/dreamstation2.js` on `legacy/portable`) adapts `PRDS2File::parseDS2Header`, `initializeKey` and
 `decryptData` from the same pinned OSCAR revision above, plus algorithm parameters
 from `oscar/SleepLib/crypto.cpp`. Copyright (c) 2021–2024 The OSCAR Team.
 Distributed under GPL-3.0-only, with the full license in `LICENSE`.

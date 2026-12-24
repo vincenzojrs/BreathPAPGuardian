@@ -6,8 +6,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {sampleNight, dstSession, summaryFile} = require('../tests/synthetic/sample-night.js');
 const {CASES} = require('../tests/synthetic/edge-cases.js');
-const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js')};
+const {envelope} = require('../tests/synthetic/dreamstation2.js');
 const {wave, varied} = require('../tests/synthetic/waves.js');
+const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js')};
+const enginePhilips = require('../engine/philips.js');
+const engineDS2 = require('../engine/dreamstation2.js');
 const {extractV1} = require('./v1.js');
 
 const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} invece di ${expected}`);
@@ -95,12 +98,54 @@ async function main() {
     close((gaps[4].times[0] - gaps[3].times.at(-1) - 1000 / 130) / 1000, 60, 'vuoto ECG (s)', 1e-4);
     await assert.rejects(() => load(dstSession()), /not monotonic/);
     // Due sessioni Philips a un'ora di distanza, eventi solo per la prima: copertura parziale.
-    const {summary, eventFile, start} = require('../tests/synthetic/philips.js');
+    const {chunk, summary, eventFile, start, props} = require('../tests/synthetic/philips.js');
     const Philips = require(path.join(dir, 'web/philips.js'));
+    const DS2 = require(path.join(dir, 'web/dreamstation2.js'));
     const parts = [[summary({on: 0, use: 120}), '001'], [eventFile(), '002'], [summary({start: start + 3600, id: 43, on: 0, use: 120}), '001']];
     const [philips] = buildNights(parts.map(([bytes, ext]) => ({imported: 0, parsed: Philips.parse(bytes, '0000002A.' + ext)}))).nights;
     assert.equal(philips.eventsComplete, false, 'copertura Philips parziale');
     close(philips.eventCoverageSeconds, 120, 'secondi Philips coperti');
+    // Parità Philips DS1 e DS2 tra motore nuovo e v1.
+    assert.deepStrictEqual(enginePhilips.properties(props), Philips.properties(props), 'proprietà Philips');
+    const noon = Date.UTC(2024, 0, 2, 12) / 1000, noonMs = noon * 1000;
+    const philipsCases = {
+      completa: [[summary({on: 0, use: 120}), '001'], [summary({on: 0, use: 120}), '001'], [eventFile(), '002'], [eventFile(), '002'], [chunk(5), '005']],
+      parziale: parts,
+      soloFlusso: [[chunk(5), '005'], [eventFile(), '002']],
+      mezzogiorno: [[summary({start: noon - 60, on: 0, use: 120}), '001'], [chunk(5, [], {start: noon - 1}), '005']],
+    };
+    const buildPhilips = (reader, nightsFn, list) => nightsFn(list.map(([bytes, ext]) => ({imported: 0, parsed: reader.parse(bytes, '0000002A.' + ext)})));
+    for (const [what, list] of Object.entries(philipsCases))
+      assert.deepStrictEqual(buildPhilips(enginePhilips, engine.buildNights, list), buildPhilips(Philips, buildNights, list), 'Philips diverso dalla v1: ' + what);
+    const stepCases = [
+      {start: noonMs - 30000, duration: 120, vendor: 'Philips', events: [],
+        signals: [{label: 'PRS1.TotalLeak', unit: 'L/min', step: true, start: noonMs - 30000, dt: 120, values: Float64Array.of(20)}]},
+      {start: noonMs - 90000, duration: 120, vendor: 'Philips', events: [],
+        signals: [{label: 'PRS1.TotalLeak', unit: 'L/min', step: true, start: noonMs - 90000, dt: 60, values: Float64Array.of(10, 20)}]},
+    ];
+    for (const parsed of stepCases)
+      assert.deepStrictEqual(engine.buildNights([{imported: 0, parsed}]), buildNights([{imported: 0, parsed}]), 'step Philips diverso dalla v1');
+    const ds2Props = props.replace('500X150', '520X150C');
+    const ds2Inputs = [
+      ['PROP.BIN', envelope(ds2Props, 1)],
+      ['0000002A.B01', envelope(summary({on: 0, use: 120}), 2)],
+      ['0000002A.B02', envelope(eventFile(), 2)],
+      ['0000002A.B05', envelope(chunk(5), 2)],
+    ];
+    const buildDS2 = async (decMod, pMod, nightsFn) => {
+      const dec = decMod.createDecoder(), records = [];
+      for (const [name, bytes] of ds2Inputs) {
+        const plain = await dec.decrypt(bytes);
+        if (name === 'PROP.BIN') records.push({tags: pMod.properties(new TextDecoder().decode(plain)).tags, imported: 0});
+        else records.push({parsed: pMod.parse(plain, name), imported: 0});
+      }
+      return nightsFn(records);
+    };
+    assert.deepStrictEqual(
+      await buildDS2(engineDS2, enginePhilips, engine.buildNights),
+      await buildDS2(DS2, Philips, buildNights),
+      'DS2 diverso dalla v1'
+    );
     console.log('v1: risultati attesi confermati');
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
