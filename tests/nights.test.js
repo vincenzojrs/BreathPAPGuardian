@@ -47,7 +47,7 @@ test('un segnale a cavallo delle 12 si divide fra i due giorni terapeutici', () 
 
 test('a 0,5 Hz fuori griglia non si perde né si ripete un campione', () => {
   const nights = buildNights(caseOf('slow')).nights;
-  assert.deepEqual(nights.map(n => [n.key, ...samples(n, 'Press.2s')]), [['2026-12-19', 1], ['2026-12-20', 29]]);
+  assert.deepEqual(nights.map(n => [n.key, ...samples(n, 'Press.2s')]), [['2026-12-19', 2], ['2026-12-20', 28]]);
 });
 
 test('le 12 esatte sono del giorno nuovo e "Recording starts" non è un evento', () => {
@@ -68,6 +68,18 @@ test('due file sovrapposti non contano due volte', () => {
 
 test('un giorno STR a -1 non crea la notte', () => {
   assert.deepEqual(buildNights(caseOf('str')).nights.map(n => n.key), ['2026-12-21']);
+});
+
+test('un Pulse valido resta nella notte', () => {
+  assert.deepEqual(samples(buildNights(caseOf('pulse')).nights[0], 'Pulse.1s'), [60]);
+});
+
+test('un EVE reimportato non raddoppia gli eventi', () => {
+  assert.equal(buildNights(caseOf('repeated')).nights[0].events.length, 1);
+});
+
+test('un file contenuto in un altro non lascia segmenti vuoti', () => {
+  assert.deepEqual(samples(buildNights(caseOf('contained')).nights[0]), [1500]);
 });
 
 test('il nome del dispositivo viene dalle etichette', () => {
