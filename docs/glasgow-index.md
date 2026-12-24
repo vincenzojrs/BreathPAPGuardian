@@ -5,6 +5,8 @@
 Experimental flow-shape analysis: **not a diagnosis, RDI, RERA detector or the
 ResMed flow-limitation signal**. No clinical severity labels are assigned.
 
+In Sleep Guardian il solo calcolo sta in [`engine/glasgow.js`](../engine/glasgow.js), con i test in `tests/glasgow.test.js`; interfaccia, grafici e PDF descritti qui sono quelli della v1.
+
 ## Usage
 
 Import your SD card or restore a backup: all nights are analyzed automatically
