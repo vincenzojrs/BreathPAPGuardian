@@ -16,6 +16,8 @@ node --test tests/*.test.js
 
 Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
 
+`engine/` contiene il motore dati, in moduli ES: per ora il lettore ResMed e la costruzione delle notti.
+
 Nella repository entrano solo dati sintetici. L'esplorazione dei dati non è una diagnosi.
 
 ## Licenza
