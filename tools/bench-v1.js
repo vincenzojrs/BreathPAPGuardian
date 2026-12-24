@@ -68,7 +68,7 @@ async function startServer(snapshot) {
   throw Error('Il server della v1 non parte');
 }
 const stopServer = server => new Promise(resolve => {
-  if (server.exitCode !== null) return resolve();
+  if (server.exitCode !== null || server.signalCode !== null) return resolve();
   server.once('exit', resolve);
   server.kill();
 });
@@ -316,7 +316,8 @@ async function main() {
   }
 }
 
-main().finally(() => {
+main().finally(async () => {
+  if (running) await stopServer(running); // un guasto nell'ultima prova non deve lasciare il server acceso
   clearInterval(sampler);
   fs.rmSync(app, {recursive: true, force: true});
   fs.rmSync(tmp, {recursive: true, force: true});
