@@ -95,7 +95,7 @@ test('il generatore è ripetibile e rifiuta cartelle piene o dentro la repo', t 
   assert.equal(fs.existsSync(path.join(__dirname, 'uscita')), false);
 });
 
-const {isDrawn, percentile} = require('../tools/measure.js');
+const {isDrawn, percentile, mergeCharts} = require('../tools/measure.js');
 
 test('un canvas uniforme non è disegnato, uno con una linea sì', () => {
   const blank = new Uint8ClampedArray(40).fill(255);
@@ -110,4 +110,12 @@ test('mediana e P95 per rango', () => {
   const values = Array.from({length: 30}, (_, i) => 30 - i);
   assert.equal(percentile(values, 0.5), 15);
   assert.equal(percentile(values, 0.95), 29);
+});
+
+test('un grafico vuoto in una sola ripetizione resta segnato', () => {
+  const full = {grafico: 'a', larghezza: 100, inizio: true, fine: true};
+  let charts = mergeCharts([], [full]);
+  charts = mergeCharts(charts, [{...full, fine: false}]);
+  charts = mergeCharts(charts, [full, {...full, grafico: 'b'}]);
+  assert.deepEqual(charts, [{...full, fine: false}, {...full, grafico: 'b'}]);
 });

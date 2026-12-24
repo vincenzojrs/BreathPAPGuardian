@@ -9,7 +9,7 @@ const path = require('node:path');
 const {chromium} = require('playwright');
 const {markers} = require('../tests/synthetic/media.js');
 const {extractV1, revision} = require('./v1.js');
-const {isDrawn, percentile} = require('./measure.js');
+const {isDrawn, percentile, mergeCharts} = require('./measure.js');
 
 const IMPORT_LIMIT = 2 * 3600000; // tempo massimo per un import
 const SCENARIO_LIMIT = 15 * 60000; // oltre, lo scenario si chiude con le ripetizioni fatte
@@ -53,11 +53,14 @@ const sampler = setInterval(() => {
 
 // La v1 lega la cartella di lavoro al percorso di quella condivisa: il server usa sempre lo stesso posto.
 const work = path.join(tmp, 'lavoro');
+let running;
 async function startServer(snapshot) {
+  if (running) await stopServer(running); // una prova fallita non deve lasciare il server vecchio in ascolto
   if (snapshot) copy(snapshot, work);
   const server = spawn('python3', ['server.py', '--port', String(PORT), '--data-dir', path.join(work, 'local'),
     '--shared-dir', path.join(work, 'shared')], {cwd: app, stdio: ['ignore', 'ignore', 'inherit']});
-  for (let i = 0; i < 100; i++) {
+  running = server;
+  for (let i = 0; i < 100 && server.exitCode === null; i++) {
     if (await fetch(URL_V1 + '/api/mode').then(r => r.ok, () => false)) return server;
     await sleep(100);
   }
@@ -91,8 +94,13 @@ async function open(browser, {writable = true} = {}) {
   const status = await page.locator('#status').textContent();
   if (/unavailable/.test(status)) throw Error('Archivio non apribile: ' + status);
   if (writable) {
+    // La conferma rilegge tutto l'archivio (refresh) dopo aver abilitato la scrittura: va aspettata.
+    await page.evaluate(() => {
+      const original = refresh;
+      refresh = async () => { await original(); window.sgRefreshed = true; };
+    });
     await page.click('#confirmSync');
-    await page.waitForFunction(() => Portable.writable);
+    await page.waitForFunction(() => Portable.writable && window.sgRefreshed, null, {polling: 50});
   }
   return page;
 }
@@ -129,13 +137,13 @@ async function scenario(name, cache, step) {
       const now = memory(); // gli scenari brevi finiscono prima del campionamento periodico
       for (const key of Object.keys(peak)) peak[key] = Math.max(peak[key], now[key]);
       for (const key of Object.keys(net)) { net[key].push(page.net[key]); page.net[key] = 0; }
-      drawn = await charts(page);
+      drawn = mergeCharts(drawn, await charts(page));
       if (done) await done();
     }
   } catch (e) {
     error = e.message.split('\n')[0];
   }
-  const row = {scenario: name, cache, n: times.length, memoriaPicco: peak, grafici: drawn};
+  const row = {scenario: name, cache, n: times.length, memoriaPicco: {...peak}, grafici: drawn};
   if (times.length) Object.assign(row, {mediana: percentile(times, 0.5), p95: percentile(times, 0.95),
     richieste: percentile(net.richieste, 0.5), byte: percentile(net.byte, 0.5)});
   if (error) row.limite = error;
@@ -153,7 +161,7 @@ async function importData(browser) {
     await page.locator('#folder').setInputFiles(path.join(data, 'pap'));
     await page.waitForFunction(() => !busy && /visible nights|paused|unavailable/.test(document.getElementById('status').textContent), null, {polling: 250});
     const status = await page.locator('#status').textContent();
-    report.importPap = {secondi: (Date.now() - started) / 1000, memoriaPicco: peak, esito: status.slice(0, 200)};
+    report.importPap = {secondi: (Date.now() - started) / 1000, memoriaPicco: {...peak}, esito: status.slice(0, 200)};
     save();
     if (!/visible nights/.test(status)) throw Error('Import PAP: ' + status);
     await idle(page);
