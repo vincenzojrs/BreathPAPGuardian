@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Legge la notte campione con la v1 e confronta i risultati attesi. Solo in locale: serve il ramo legacy/portable.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {sampleNight, dstSession, summaryFile} = require('../tests/synthetic/sample-night.js');
+const {extractV1} = require('./v1.js');
+
+const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} invece di ${expected}`);
+
+async function main() {
+  const dir = extractV1(['web']);
+  try {
+    const {readEDF, buildNights, stats, removeNightFromParsed} = require(path.join(dir, 'web/core.js'));
+    const read = options => buildNights(sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => {
+      const name = path.basename(f.path), {buffer, byteOffset, byteLength} = new Uint8Array(f.data);
+      return {name, path: f.path, imported: 1, parsed: readEDF(buffer.slice(byteOffset, byteOffset + byteLength), name)};
+    })).nights;
+
+    for (const [options, hours, what] of [[{}, 3, 'completa'], [{missing: 'brp'}, 1.5, 'senza il secondo BRP']]) {
+      const nights = read(options);
+      assert.deepEqual(nights.map(n => n.key), ['2026-12-19', '2026-12-20'], what);
+      const [summaryOnly, night] = nights;
+      assert.deepEqual(Object.keys(summaryOnly.channels), [], what);
+      close(summaryOnly.usage, 4, what + ', uso da STR');
+      close(night.usage, hours, what + ', uso');
+      const press = stats(night.channels['Press.2s']);
+      close(press.min, 6, 'pressione min');
+      close(press.med, 8, 'pressione mediana');
+      close(press.p95, 10, 'pressione p95');
+      close(press.mean, 23 / 3, 'pressione media');
+      const flow = stats(night.channels['Flow.40ms']);
+      close(flow.min, -30, 'flusso min');
+      close(flow.p995, 30, 'flusso p99,5 (la v1 non calcola il massimo)');
+      close(flow.mean, 0, 'flusso medio');
+      close(stats(night.channels['Leak.2s']).mean, 6, 'perdite');
+      assert.ok(!night.channels['Pulse.1s'] && !night.channels['SpO2.1s'], 'SAD senza misure valide');
+      assert.equal(night.events.filter(e => /apnea/i.test(e.text) && !/hypopnea/i.test(e.text)).length, 4);
+      assert.equal(night.events.filter(e => /hypopnea/i.test(e.text)).length, 6);
+    }
+    // Cancellare la notte di mezzo di uno STR di tre giorni lascia i due record derivati.
+    const str = summaryFile(Date.UTC(2026, 11, 18, 12), [200, 240, 180]);
+    const removed = removeNightFromParsed(readEDF(new Uint8Array(str).slice().buffer, 'STR.edf'), '2026-12-19');
+    assert.equal(removed.parts.length, 2, 'record derivati');
+    assert.deepEqual(buildNights(removed.parts.map(parsed => ({imported: 1, parsed}))).nights.map(n => n.key), ['2026-12-18', '2026-12-20']);
+
+    const Polar = require(path.join(dir, 'web/polar.js'));
+    const load = async files => {
+      const record = await Polar.prepare(files.map(f => new File([f.data], path.basename(f.path))), null);
+      return Polar.channels({...record, zone: record.info.zone});
+    };
+    const polarOf = options => sampleNight(options).filter(f => f.path.startsWith('polar/'));
+    const whole = await load(polarOf());
+    const hr = whole.hr.segments.flatMap(s => [...s.values]);
+    close(hr.reduce((a, b) => a + b, 0) / hr.length, 60, 'FC media');
+    assert.equal(whole.ecg.segments.length, 9);
+    const gaps = (await load(polarOf({missing: 'ecg'}))).ecg.segments;
+    assert.equal(gaps.length, 8);
+    close((gaps[4].times[0] - gaps[3].times.at(-1) - 1000 / 130) / 1000, 60, 'vuoto ECG (s)', 1e-4);
+    await assert.rejects(() => load(dstSession()), /not monotonic/);
+    // Due sessioni Philips a un'ora di distanza, eventi solo per la prima: copertura parziale.
+    const {summary, eventFile, start} = require('../tests/synthetic/philips.js');
+    const Philips = require(path.join(dir, 'web/philips.js'));
+    const parts = [[summary({on: 0, use: 120}), '001'], [eventFile(), '002'], [summary({start: start + 3600, id: 43, on: 0, use: 120}), '001']];
+    const [philips] = buildNights(parts.map(([bytes, ext]) => ({imported: 0, parsed: Philips.parse(bytes, '0000002A.' + ext)}))).nights;
+    assert.equal(philips.eventsComplete, false, 'copertura Philips parziale');
+    close(philips.eventCoverageSeconds, 120, 'secondi Philips coperti');
+    console.log('v1: risultati attesi confermati');
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

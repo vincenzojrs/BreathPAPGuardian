@@ -14,6 +14,8 @@ Serve Node 22. Test, dalla radice:
 node --test tests/*.test.js
 ```
 
+Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
+
 Nella repository entrano solo dati sintetici. L'esplorazione dei dati non è una diagnosi.
 
 ## Licenza
