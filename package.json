@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

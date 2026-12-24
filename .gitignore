@@ -40,3 +40,4 @@ worktrees/
 session.json
 bpg-backup-*.json
 PAP_*.pdf
+node_modules/

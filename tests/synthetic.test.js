@@ -94,3 +94,20 @@ test('il generatore è ripetibile e rifiuta cartelle piene o dentro la repo', t 
   assert.throws(() => generate(path.join(__dirname, 'uscita'), 2, {seconds: 120}), /dentro la repository/);
   assert.equal(fs.existsSync(path.join(__dirname, 'uscita')), false);
 });
+
+const {isDrawn, percentile} = require('../tools/measure.js');
+
+test('un canvas uniforme non è disegnato, uno con una linea sì', () => {
+  const blank = new Uint8ClampedArray(40).fill(255);
+  assert.equal(isDrawn(blank), false);
+  assert.equal(isDrawn(new Uint8ClampedArray(40)), false);
+  assert.equal(isDrawn(new Uint8ClampedArray(0)), false);
+  blank[20] = 0;
+  assert.equal(isDrawn(blank), true);
+});
+
+test('mediana e P95 per rango', () => {
+  const values = Array.from({length: 30}, (_, i) => 30 - i);
+  assert.equal(percentile(values, 0.5), 15);
+  assert.equal(percentile(values, 0.95), 29);
+});
