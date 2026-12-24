@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {sampleNight, dstSession, summaryFile} = require('../tests/synthetic/sample-night.js');
+const {CASES} = require('../tests/synthetic/edge-cases.js');
+const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js')};
 const {extractV1} = require('./v1.js');
 
 const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} invece di ${expected}`);
@@ -39,6 +41,14 @@ async function main() {
       assert.equal(night.events.filter(e => /apnea/i.test(e.text) && !/hypopnea/i.test(e.text)).length, 4);
       assert.equal(night.events.filter(e => /hypopnea/i.test(e.text)).length, 6);
     }
+    // Il motore nuovo deve dare le stesse notti della v1, campione per campione.
+    const buildWith = (reader, files) => reader.buildNights(files.map(([name, data, imported]) => {
+      const {buffer} = new Uint8Array(data).slice();
+      return {path: name, imported, parsed: reader.readEDF(buffer, path.basename(name))};
+    }));
+    const sampleFiles = options => sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => [f.path, f.data, 1]);
+    for (const [what, files] of Object.entries({...CASES, completa: sampleFiles(), 'senza BRP': sampleFiles({missing: 'brp'})}))
+      assert.deepStrictEqual(buildWith(engine, files), buildWith({readEDF, buildNights}, files), 'motore diverso dalla v1: ' + what);
     // Cancellare la notte di mezzo di uno STR di tre giorni lascia i due record derivati.
     const str = summaryFile(Date.UTC(2026, 11, 18, 12), [200, 240, 180]);
     const removed = removeNightFromParsed(readEDF(new Uint8Array(str).slice().buffer, 'STR.edf'), '2026-12-19');
