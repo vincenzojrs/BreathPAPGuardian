@@ -4,9 +4,11 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const P = require('../engine/philips.js');
+const {buildNights, coverageSeconds} = require('../engine/nights.js');
 const {chunk, summary, eventFile, start, le, props} = require('./synthetic/philips.js');
 
 const parse = (bytes, ext) => P.parse(bytes, '0000002A.' + ext);
+const record = parsed => ({parsed, imported: 0});
 
 function twoChannelWaveform(flowBlocks, pressBlocks, opts = {}) {
   const blocks = flowBlocks.length;
@@ -123,4 +125,80 @@ test('helper di filtro file riconoscono estensioni Philips e ignorano metadati m
   assert.equal(P.ignored('__MACOSX/P-SERIES/._0000002A.001'), true);
   assert.equal(P.ignored('P-SERIES/.DS_Store'), true);
   assert.equal(P.ignored('P-SERIES/P0/0000002A.001'), false);
+});
+
+test('una notte con solo riepilogo .001 mostra uso e impostazioni ma non dichiara eventi completi', () => {
+  const n = buildNights([record(parse(summary(), '001'))]).nights[0];
+  assert.equal(n.usage, 120 / 3600);
+  assert.equal(n.eventsComplete, false);
+  assert.equal(Object.keys(n.channels).length, 0);
+  assert.deepEqual(n.summary, {SessionCount: 1, MaskOnMinutes: 2});
+});
+
+test('copertura e uso uniscono duplicati P0/P1 e segnalano copertura parziale senza AHI zero', () => {
+  const s = parse(summary({on: 0, use: 120}), '001'), e = parse(eventFile(), '002');
+  let n = buildNights([record(s), record(s), record(e), record(e)]).nights[0];
+  assert.equal(n.usage, 120 / 3600);
+  assert.equal(n.eventsComplete, true);
+  assert.equal(n.events.length, 4);
+  assert.equal(n.sessionSettings.length, 1);
+  assert.equal(n.channels['PRS1.TotalLeak'].segments.length, 1);
+
+  n = buildNights([record(s), record(e), record(parse(summary({start: start + 3600, id: 43, on: 0, use: 120}), '001'))]).nights[0];
+  assert.equal(n.eventsComplete, false);
+  assert.equal(n.eventCoverageSeconds, 120);
+  assert.equal(coverageSeconds([[0, 120000], [3600000, 3720000]], [[0, 120000]]), 120);
+});
+
+test('notte solo waveform (.005 + .002) e sessione con uso zero non dichiarano AHI completo', () => {
+  const flowOnly = buildNights([record(parse(chunk(5), '005')), record(parse(eventFile(), '002'))]).nights[0];
+  assert.equal(flowOnly.eventsComplete, false);
+  assert.ok(flowOnly.channels['PRS1.Flow']);
+
+  const zeroUse = buildNights([record(parse(chunk(1, [[0, [1]], [2, [...le(5), 0, 0, 0, 0, 0, 0, 0]]]), '001'))]).nights[0];
+  assert.equal(zeroUse.usage, 0);
+  assert.equal(zeroUse.eventsComplete, false);
+});
+
+test('un file .005 contenuto in un altro non lascia segmenti vuoti o campioni duplicati', () => {
+  const wide = parse(Buffer.concat([chunk(5), chunk(5, [], {start: start + 2})]), '005');
+  const inner = parse(chunk(5, [], {start: start + 1}), '005');
+  const n = buildNights([record(wide), record(inner)]).nights[0];
+  assert.equal(n.channels['PRS1.Flow'].segments.length, 1);
+  assert.equal(n.channels['PRS1.Flow'].segments[0].values.length, 20);
+});
+
+test('taglio a mezzogiorno preserva uso, Int8Array sul flusso e durate step singole e multi-campione', () => {
+  const noon = Date.UTC(2024, 0, 2, 12) / 1000;
+  const s = parse(summary({start: noon - 60, on: 0, use: 120}), '001');
+  const sumNights = buildNights([record(s)]).nights;
+  assert.deepEqual(sumNights.map(n => [n.key, n.usage]), [['2024-01-01', 1 / 60], ['2024-01-02', 1 / 60]]);
+
+  const wave = parse(chunk(5, [], {start: noon - 1}), '005');
+  const waveNights = buildNights([record(wave)]).nights;
+  assert.deepEqual(waveNights.map(n => n.key), ['2024-01-01', '2024-01-02']);
+  for (const n of waveNights) {
+    assert(n.channels['PRS1.Flow'].segments[0].values instanceof Int8Array);
+    assert.equal(n.channels['PRS1.Flow'].segments[0].values.length, 5);
+  }
+
+  const noonMs = noon * 1000;
+  const singleStep = {
+    start: noonMs - 30000, duration: 120, vendor: 'Philips', events: [],
+    signals: [{label: 'PRS1.TotalLeak', unit: 'L/min', step: true, start: noonMs - 30000, dt: 120, values: Float64Array.of(20)}],
+  };
+  assert.deepEqual(
+    buildNights([record(singleStep)]).nights.map(n => n.channels['PRS1.TotalLeak'].segments[0].dt),
+    [30, 90]
+  );
+
+  const multiStep = {
+    start: noonMs - 90000, duration: 120, vendor: 'Philips', events: [],
+    signals: [{label: 'PRS1.TotalLeak', unit: 'L/min', step: true, start: noonMs - 90000, dt: 60, values: Float64Array.of(10, 20)}],
+  };
+  const multiNights = buildNights([record(multiStep)]).nights;
+  assert.deepEqual(
+    multiNights.map(n => n.channels['PRS1.TotalLeak'].segments.map(seg => [seg.dt, Array.from(seg.values)])),
+    [[[60, [10]], [30, [20]]], [[30, [20]]]]
+  );
 });

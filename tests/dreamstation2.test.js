@@ -5,6 +5,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const D = require('../engine/dreamstation2.js');
 const P = require('../engine/philips.js');
+const {buildNights} = require('../engine/nights.js');
 const {envelope} = require('./synthetic/dreamstation2.js');
 const F = require('./synthetic/philips.js');
 
@@ -47,4 +48,21 @@ test('DS2 decifra PROP.BIN e i file terapia .B01/.B02/.B05 per il lettore Philip
   assert.equal(e.events.length, 4);
   assert(w.signals[0].values instanceof Int8Array);
   assert.equal(w.signals[0].dt, 0.2);
+});
+
+test('DS2 decifrato costruisce la notte completa con impostazioni, copertura e flusso', async () => {
+  const d = D.createDecoder();
+  const device = P.properties(new TextDecoder().decode(await d.decrypt(envelope(props))));
+  const records = [
+    {tags: device.tags, imported: 0},
+    {parsed: P.parse(await d.decrypt(envelope(F.summary({on: 0, use: 120}))), '0000002A.B01'), imported: 0},
+    {parsed: P.parse(await d.decrypt(envelope(F.eventFile())), '0000002A.B02'), imported: 0},
+    {parsed: P.parse(await d.decrypt(envelope(F.chunk(5))), '0000002A.B05'), imported: 0},
+  ];
+  const result = buildNights(records), n = result.nights[0];
+  assert.match(result.device, /Philips DreamStation 520X150C/);
+  assert.equal(n.settings.Mode, 'CPAP');
+  assert.equal(n.eventsComplete, true);
+  assert.equal(n.usage, 120 / 3600);
+  assert.equal(n.channels['PRS1.Flow'].segments[0].dt, 0.2);
 });
