@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {sampleNight, dstSession} = require('../tests/synthetic/sample-night.js');
+const {sampleNight, dstSession, summaryFile} = require('../tests/synthetic/sample-night.js');
 const {extractV1} = require('./v1.js');
 
 const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} invece di ${expected}`);
@@ -12,7 +12,7 @@ const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actu
 async function main() {
   const dir = extractV1(['web']);
   try {
-    const {readEDF, buildNights, stats} = require(path.join(dir, 'web/core.js'));
+    const {readEDF, buildNights, stats, removeNightFromParsed} = require(path.join(dir, 'web/core.js'));
     const read = options => buildNights(sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => {
       const name = path.basename(f.path), {buffer, byteOffset, byteLength} = new Uint8Array(f.data);
       return {name, path: f.path, imported: 1, parsed: readEDF(buffer.slice(byteOffset, byteOffset + byteLength), name)};
@@ -39,6 +39,12 @@ async function main() {
       assert.equal(night.events.filter(e => /apnea/i.test(e.text) && !/hypopnea/i.test(e.text)).length, 4);
       assert.equal(night.events.filter(e => /hypopnea/i.test(e.text)).length, 6);
     }
+    // Cancellare la notte di mezzo di uno STR di tre giorni lascia i due record derivati.
+    const str = summaryFile(Date.UTC(2026, 11, 18, 12), [200, 240, 180]);
+    const removed = removeNightFromParsed(readEDF(new Uint8Array(str).slice().buffer, 'STR.edf'), '2026-12-19');
+    assert.equal(removed.parts.length, 2, 'record derivati');
+    assert.deepEqual(buildNights(removed.parts.map(parsed => ({imported: 1, parsed}))).nights.map(n => n.key), ['2026-12-18', '2026-12-20']);
+
     const Polar = require(path.join(dir, 'web/polar.js'));
     const load = async files => {
       const record = await Polar.prepare(files.map(f => new File([f.data], path.basename(f.path))), null);

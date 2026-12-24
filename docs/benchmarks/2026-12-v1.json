@@ -1,0 +1,906 @@
+{
+ "data": "2026-12-24",
+ "macchina": {
+  "modello": "Mac16,11",
+  "chip": "Apple M4 Pro",
+  "memoriaGB": 24,
+  "macos": "27.2.1"
+ },
+ "strumenti": {
+  "node": "22.24.0",
+  "python": "3.15.0",
+  "playwright": "1.66.1",
+  "chromium": "161.0.8219.4"
+ },
+ "revisioneStrumenti": "9595020",
+ "carichi": [
+  {
+   "v1": "ea99605",
+   "ripetizioni": 30,
+   "notti": 30,
+   "scenari": [
+    {
+     "scenario": "avvio fino ai trend",
+     "cache": "vuota",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 460570624,
+      "browser": 1892040704
+     },
+     "grafici": [
+      {
+       "grafico": "trendCanvas",
+       "larghezza": 3180,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 6753,
+     "p95": 6873,
+     "richieste": 27,
+     "byte": 168968523
+    },
+    {
+     "scenario": "avvio fino ai trend",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 463650816,
+      "browser": 2123857920
+     },
+     "grafici": [
+      {
+       "grafico": "trendCanvas",
+       "larghezza": 3180,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 8014,
+     "p95": 8149,
+     "richieste": 24,
+     "byte": 215413887
+    },
+    {
+     "scenario": "cambio notte",
+     "cache": "vuota",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 436371456,
+      "browser": 3420405760
+     },
+     "grafici": [
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 23.400000005960464,
+     "p95": 44.400000005960464,
+     "richieste": 0,
+     "byte": 0
+    },
+    {
+     "scenario": "cambio notte",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 403505152,
+      "browser": 3513499648
+     },
+     "grafici": [
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 23.69999998807907,
+     "p95": 33.599999994039536,
+     "richieste": 24,
+     "byte": 1873904
+    },
+    {
+     "scenario": "movimento del cursore (solo JavaScript)",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 403472384,
+      "browser": 2869739520
+     },
+     "grafici": [
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:rr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hrv",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 9.799999982118607,
+     "p95": 11.5,
+     "richieste": 0,
+     "byte": 0
+    },
+    {
+     "scenario": "aggiornamento del trend",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 403472384,
+      "browser": 2786525184
+     },
+     "grafici": [
+      {
+       "grafico": "trendCanvas",
+       "larghezza": 3180,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 21.799999982118607,
+     "p95": 22.900000005960464,
+     "richieste": 0,
+     "byte": 0
+    },
+    {
+     "scenario": "salvataggio di un testo",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 465469440,
+      "browser": 2635202560
+     },
+     "grafici": [
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:rr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hrv",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 74,
+     "p95": 86,
+     "richieste": 3,
+     "byte": 2942
+    },
+    {
+     "scenario": "due minuti di ECG",
+     "cache": "vuota",
+     "n": 17,
+     "memoriaPicco": {
+      "server": 466599936,
+      "browser": 3240689664
+     },
+     "grafici": [
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:rr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hrv",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:ecg",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 6368.200000017881,
+     "p95": 45029.5,
+     "richieste": 19,
+     "byte": 467600
+    },
+    {
+     "scenario": "due minuti di ECG",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 445153280,
+      "browser": 3443671040
+     },
+     "grafici": [
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:rr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hrv",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:ecg",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 58.900000005960464,
+     "p95": 62.900000005960464,
+     "richieste": 1,
+     "byte": 401868
+    }
+   ],
+   "limiti": [],
+   "chromium": "161.0.8219.4",
+   "importPap": {
+    "secondi": 17.035,
+    "memoriaPicco": {
+     "server": 454328320,
+     "browser": 3533504512
+    },
+    "esito": "121 new · 0 updated · 0 unchanged · 0 unrelated files ignored · 30 visible nights.",
+    "conAnalisiSecondi": 29.184
+   },
+   "importPolarSecondi": 200.973,
+   "archivioByte": 2102902784
+  },
+  {
+   "v1": "ea99605",
+   "ripetizioni": 30,
+   "notti": 95,
+   "scenari": [
+    {
+     "scenario": "avvio fino ai trend",
+     "cache": "vuota",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 464928768,
+      "browser": 4170317824
+     },
+     "grafici": [
+      {
+       "grafico": "trendCanvas",
+       "larghezza": 9680,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 21015,
+     "p95": 21226,
+     "richieste": 28,
+     "byte": 534496585
+    },
+    {
+     "scenario": "avvio fino ai trend",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 475561984,
+      "browser": 4691214336
+     },
+     "grafici": [
+      {
+       "grafico": "trendCanvas",
+       "larghezza": 9680,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 24985,
+     "p95": 26188,
+     "richieste": 26,
+     "byte": 680396931
+    },
+    {
+     "scenario": "cambio notte",
+     "cache": "vuota",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 447954944,
+      "browser": 3655172096
+     },
+     "grafici": [
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 25.400000005960464,
+     "p95": 33.10000002384186,
+     "richieste": 0,
+     "byte": 0
+    },
+    {
+     "scenario": "cambio notte",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 448004096,
+      "browser": 4324835328
+     },
+     "grafici": [
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 25,
+     "p95": 31.799999982118607,
+     "richieste": 0,
+     "byte": 0
+    },
+    {
+     "scenario": "movimento del cursore (solo JavaScript)",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 420003840,
+      "browser": 6854901760
+     },
+     "grafici": [
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:rr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hrv",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 9.899999976158142,
+     "p95": 13.400000005960464,
+     "richieste": 0,
+     "byte": 0
+    },
+    {
+     "scenario": "aggiornamento del trend",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 415956992,
+      "browser": 5546934272
+     },
+     "grafici": [
+      {
+       "grafico": "trendCanvas",
+       "larghezza": 9680,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 18.900000005960464,
+     "p95": 31.700000017881393,
+     "richieste": 0,
+     "byte": 0
+    },
+    {
+     "scenario": "salvataggio di un testo",
+     "cache": "calda",
+     "n": 30,
+     "memoriaPicco": {
+      "server": 483360768,
+      "browser": 4851220480
+     },
+     "grafici": [
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:rr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hrv",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 73,
+     "p95": 82,
+     "richieste": 3,
+     "byte": 2942
+    },
+    {
+     "scenario": "due minuti di ECG",
+     "cache": "vuota",
+     "n": 7,
+     "memoriaPicco": {
+      "server": 468156416,
+      "browser": 5572198400
+     },
+     "grafici": [
+      {
+       "grafico": "Flow.40ms",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Press.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "Leak.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "FlowLim.2s",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "giHeatmap",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:rr",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:hrv",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      },
+      {
+       "grafico": "polar:polar:7fa47c91218c34e04e1fb4f9c69bef6c6c1311312d683f88def054cec0d2c80d:ecg",
+       "larghezza": 2812,
+       "inizio": true,
+       "fine": true
+      }
+     ],
+     "mediana": 6308.300000011921,
+     "p95": 51098.90000000596,
+     "richieste": 18,
+     "byte": 466983
+    },
+    {
+     "scenario": "due minuti di ECG",
+     "cache": "calda",
+     "n": 0,
+     "memoriaPicco": {
+      "server": 476217344,
+      "browser": 6562365440
+     },
+     "grafici": [],
+     "limite": "page.evaluate: Error: ECG non caricato in 120 s: \"Heart rate, R–R and HRV loaded. Load the original ECG when needed.\", pulsante attivo, in vista 28800 s, riaperture [\"at refresh (http://127.0.0.1:18911/app.js:37:828)\"]"
+    }
+   ],
+   "limiti": [],
+   "chromium": "161.0.8219.4",
+   "importPap": {
+    "secondi": 55.805,
+    "memoriaPicco": {
+     "server": 462946304,
+     "browser": 6360793088
+    },
+    "esito": "381 new · 0 updated · 0 unchanged · 0 unrelated files ignored · 95 visible nights.",
+    "conAnalisiSecondi": 94.924
+   },
+   "importPolarSecondi": 449.318,
+   "archivioByte": 2585776128
+  },
+  {
+   "v1": "ea99605",
+   "ripetizioni": 1,
+   "notti": 96,
+   "scenari": [],
+   "limiti": [
+    "Import PAP: Local archive server unavailable. Local work is preserved."
+   ],
+   "chromium": "161.0.8219.4",
+   "importPap": {
+    "secondi": 56.406,
+    "memoriaPicco": {
+     "server": 451215360,
+     "browser": 3375300608
+    },
+    "esito": "Local archive server unavailable. Local work is preserved."
+   }
+  },
+  {
+   "v1": "ea99605",
+   "ripetizioni": 1,
+   "notti": 365,
+   "scenari": [],
+   "limiti": [
+    "Import PAP: Local archive server unavailable. Local work is preserved."
+   ],
+   "chromium": "161.0.8219.4",
+   "importPap": {
+    "secondi": 215.525,
+    "memoriaPicco": {
+     "server": 455639040,
+     "browser": 7169441792
+    },
+    "esito": "Local archive server unavailable. Local work is preserved."
+   }
+  },
+  {
+   "v1": "ea99605",
+   "ripetizioni": 1,
+   "notti": 730,
+   "scenari": [],
+   "limiti": [
+    "Import PAP: 20251226_220000_PLD.edf: Failed to fetch"
+   ],
+   "chromium": "161.0.8219.4",
+   "importPap": {
+    "secondi": 185.343,
+    "memoriaPicco": {
+     "server": 432308224,
+     "browser": 10307174400
+    },
+    "esito": "20251226_220000_PLD.edf: Failed to fetch\n20251226_220000_SAD.edf: Failed to fetch\n20251014_220000_BRP.edf: Failed to fetch\n20251014_220000_SAD.edf: Failed to fetch\n20251014_220000_PLD.edf: Failed to f"
+   }
+  },
+  {
+   "v1": "ea99605",
+   "ripetizioni": 1,
+   "notti": 1825,
+   "scenari": [],
+   "limiti": [
+    "Import PAP: 20250813_220000_BRP.edf: Failed to fetch"
+   ],
+   "chromium": "161.0.8219.4",
+   "importPap": {
+    "secondi": 205.233,
+    "memoriaPicco": {
+     "server": 435453952,
+     "browser": 10402889728
+    },
+    "esito": "20250813_220000_BRP.edf: Failed to fetch\n20231018_220000_BRP.edf: Failed to fetch\n20230902_220000_BRP.edf: Failed to fetch\n20251109_220000_BRP.edf: Failed to fetch\n20260824_220000_BRP.edf: Failed to f"
+   }
+  }
+ ]
+}
