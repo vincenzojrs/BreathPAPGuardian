@@ -16,6 +16,7 @@ start() {
 
 docker build -q -t sleep-guardian . >/dev/null
 start
+api "$url/api/status" | grep -q '"docker": true'
 api "$url/app/" | grep -q '<title>Sleep Guardian</title>'
 operation=$(api -X POST -d '{"expected":0,"size":4}' "$url/api/import" | sed 's/.*"operation": *"\([0-9a-f]*\)".*/\1/')
 sha=$(printf prova | { command -v sha256sum >/dev/null && sha256sum || shasum -a 256; } | cut -d' ' -f1)

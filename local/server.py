@@ -69,7 +69,8 @@ class Store:
         self.folder, database = folder, folder / 'archive.sqlite'
         # La versione si controlla prima di scrivere qualsiasi cosa.
         if database.exists():
-            db = sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)
+            # Non in sola lettura: dopo un arresto SQLite deve poter applicare il file di recupero.
+            db = sqlite3.connect(database)
             version = db.execute('PRAGMA user_version').fetchone()[0]
             db.close()
             if version > SCHEMA:
@@ -81,7 +82,7 @@ class Store:
             fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             sys.exit(f'Questo archivio è già aperto da un altro server: {folder}')
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.db = sqlite3.connect(database, check_same_thread=False, isolation_level=None)
         with self.transaction() as db:
             db.execute('CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, '
@@ -133,7 +134,8 @@ class Store:
 
     def status(self):
         with self.transaction() as db:
-            return {'app': 'sleep-guardian', 'version': SCHEMA, 'revision': self.revision(db), 'dataDir': str(self.folder)}
+            return {'app': 'sleep-guardian', 'version': SCHEMA, 'revision': self.revision(db), 'dataDir': str(self.folder),
+                    'docker': Path('/.dockerenv').exists()}
 
     def catalog(self, start, end):
         with self.transaction() as db:
@@ -171,10 +173,12 @@ class Store:
             sha256 = digest.hexdigest()
             if sha256 != source['sha256']:
                 raise Refused(400, 'BAD_SOURCE', 'Il file ricevuto non corrisponde alla sua impronta.')
-            with self.transaction() as db:
-                self.require(db, operation)
-                db.execute('INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?, ?, ?, ?)',
-                           (operation, source['path'], source['name'], size, sha256, source['reader'], int(source['imported'])))
+            with self.lock:
+                # Prima il riferimento, poi il file: un arresto in mezzo non lascia originali sconosciuti.
+                with self.transaction() as db:
+                    self.require(db, operation)
+                    db.execute('INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?, ?, ?, ?)',
+                               (operation, source['path'], source['name'], size, sha256, source['reader'], int(source['imported'])))
                 os.replace(temporary.name, self.sources / sha256)
         finally:
             try:
@@ -255,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
         hosts = (f'localhost:{port}', f'127.0.0.1:{port}')
         if self.headers.get('Host') not in hosts:
             raise Refused(403, 'FORBIDDEN', 'Host non consentito.')
-        if self.path.startswith('/api/') and self.headers.get('X-Sleep-Guardian') != '1':
+        if urlsplit(self.path).path.startswith('/api/') and self.headers.get('X-Sleep-Guardian') != '1':
             raise Refused(403, 'FORBIDDEN', 'Richiesta non consentita.')
         origin = self.headers.get('Origin')
         if self.command != 'GET' and origin is not None and origin not in [f'http://{host}' for host in hosts]:
@@ -309,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, sqlite3.Error) as error:
                 full = getattr(error, 'errno', None) in (errno.ENOSPC, errno.EDQUOT) or 'disk is full' in str(error)
                 self.fail(no_space() if full else Refused(500, 'SERVER', f'Errore del server: {error}'))
-        except (ValueError, KeyError, TypeError) as error:
+        except (ValueError, KeyError, TypeError, RecursionError) as error:
             self.close_connection = True
             self.fail(Refused(400, 'BAD_REQUEST', str(error)))
         # Byte non letti verrebbero scambiati per la richiesta successiva.

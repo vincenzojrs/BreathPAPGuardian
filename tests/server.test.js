@@ -2,6 +2,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -218,4 +219,40 @@ test('le richieste riusano la connessione, anche dopo un rifiuto', () => withSer
     const next = await send('GET', '/api/status');
     assert.deepEqual([next.status, next.reused], [200, true]);
   } finally { agent.destroy(); }
+}));
+
+test('dopo un arresto durante una scrittura il server riparte e l\'archivio è vuoto', async () => {
+  const dir = tempDir();
+  await withServer(async () => {}, {dir});
+  // Una transazione troncata come da uno spegnimento: resta il file di recupero accanto al database.
+  execFileSync('python3', ['-c', `import os,sqlite3,sys
+db=sqlite3.connect(sys.argv[1],isolation_level=None)
+db.execute('PRAGMA cache_size=1')
+db.execute('BEGIN IMMEDIATE')
+for i in range(200): db.execute('INSERT INTO catalog VALUES (?,?)',(str(i),'x'*4000))
+os._exit(0)`, path.join(dir, 'archive.sqlite')]);
+  assert.ok(fs.existsSync(path.join(dir, 'archive.sqlite-journal')));
+  await withServer(async server => assert.deepEqual(await catalog(server), []), {dir});
+});
+
+test('un arresto subito dopo aver salvato un originale non lascia file senza riferimento', async () => {
+  const dir = tempDir();
+  const crash = 'import os\nreal=os.replace\ndef stop(a,b):\n real(a,b); os._exit(1)\nos.replace=stop';
+  await withServer(async server => {
+    const {json: {operation}} = await begin(server);
+    await assert.rejects(call(server, 'PUT', source(operation), {body: DATA}));
+  }, {dir, wrapper: crash});
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'sources')), [sha(DATA)]);
+  await withServer(async server => {
+    await begin(server);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'sources')), []);
+  }, {dir});
+});
+
+test('l\'intestazione serve anche con un indirizzo in forma assoluta', () => withServer(async server => {
+  assert.equal((await call(server, 'GET', 'http://x/api/status', {headers: {'x-sleep-guardian': ''}})).status, 403);
+}));
+
+test('un JSON troppo annidato riceve un rifiuto', () => withServer(async server => {
+  assert.equal((await call(server, 'POST', '/api/import', {body: Buffer.from('['.repeat(200000))})).status, 400);
 }));

@@ -11,14 +11,15 @@ async function api(method,url,body){
  throw fail(code,message);
 }
 
-export function openPortable({dataDir}){
+export function openPortable({dataDir,docker}){
+ const place=docker?'nel volume Docker sleep-guardian-data (eliminandolo si perdono)':`sul Mac, nella cartella ${dataDir}`;
  const json=async(method,url,body)=>(await api(method,url,body&&JSON.stringify(body))).json();
  const source=(operation,query)=>`/api/import/${operation}/source?${new URLSearchParams(query)}`;
  // La revisione da cui parte la scrittura: il server rifiuta se l'archivio è andato avanti.
  let expected=0;
  return createArchive({
   lock:'sleep-guardian:portable:import',
-  where:`I dati restano sul Mac, non cifrati, nella cartella ${dataDir}: conserva la scheda SD.`,
+  where:`I dati restano ${place}, non cifrati: conserva la scheda SD.`,
   persist:async()=>true,
   close(){},
   catalog:({from,to}={})=>json('GET','/api/catalog?'+new URLSearchParams({...(from&&{from}),...(to&&{to})})),

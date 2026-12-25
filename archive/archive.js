@@ -32,7 +32,7 @@ export function createArchive(backend){
    rows:nights.map(night=>Object.fromEntries([['key',night.key],...metrics.map(m=>[m,value(night,m)])]))};
  }
 
- async function read(files,onProgress){
+ async function read(files){
   const errors=[],picked=new Map(),serials=new Set();let ignored=0,empty=0;
   for(const {path,file} of files){
    const base=path.split('/').at(-1);
@@ -93,7 +93,7 @@ export function createArchive(backend){
  function importSources(files,{onProgress}={}){
   return navigator.locks.request(backend.lock,async()=>{
    if(await backend.exists())throw fail('ARCHIVE_EXISTS','L\'archivio contiene già dei dati. L\'aggiunta di nuove notti arriverà più avanti.');
-   const found=await read(files,onProgress);
+   const found=await read(files);
    const operation=await backend.begin(found.size);
    try{return await store(found,operation,onProgress);}
    catch(e){
