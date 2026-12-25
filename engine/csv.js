@@ -32,11 +32,15 @@ export async function* lines(blob){
  try{
   while(true){
    const {value,done}=await reader.read();
-   const text=rest+decoder.decode(value,{stream:!done});
-   // Un CR in fondo al gruppo può essere metà di CRLF.
-   const held=!done&&text.endsWith('\r')?1:0,parts=text.slice(0,text.length-held).split(/\r\n|\r|\n/);
-   rest=parts.pop()+'\r'.repeat(held);
-   if(parts.length)yield parts.map(line=>({number:++number,text:line}));
+   // Un gruppo del lettore può essere il file intero: si decodifica a fette.
+   for(let at=0;at<(value?.length??0)||done;at+=65536){
+    const text=rest+decoder.decode(value?.subarray(at,at+65536),{stream:!done});
+    // Un CR in fondo alla fetta può essere metà di CRLF.
+    const held=!done&&text.endsWith('\r')?1:0,parts=text.slice(0,text.length-held).split(/\r\n|\r|\n/);
+    rest=parts.pop()+'\r'.repeat(held);
+    if(parts.length)yield parts.map(line=>({number:++number,text:line}));
+    if(done)break;
+   }
    if(done)break;
   }
   if(rest)yield [{number:++number,text:rest,partial:true}];

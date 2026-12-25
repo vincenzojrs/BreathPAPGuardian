@@ -72,8 +72,7 @@ function push(c,text,flag,line){
   if(NUMBER.test(text))value=Number(text);
   if(!Number.isFinite(value)){value=NaN;problem(c,line,'il valore non è un numero');}
  }
- const out=c.range&&(value<=c.range[0]||value>=c.range[1]);
- c.values.push(value);c.quality.push(flag==='0'||out?0:1);
+ c.values.push(value);c.quality.push(flag==='0'?0:1);
 }
 // Valori in Float64Array, riepilogo ed eventuale errore del canale.
 function finish(c,times,breaks){
@@ -82,6 +81,8 @@ function finish(c,times,breaks){
  for(let i=0;i<values.length;i++){
   const v=values[i];
   if(Number.isNaN(v)){summary.absent++;continue;}
+  // Un campione che raggiunge un limite dichiarato non entra nel riepilogo.
+  if(c.range&&(v<=c.range[0]||v>=c.range[1]))quality[i]=0;
   if(!quality[i]){summary.excluded++;continue;}
   summary.count++;sum+=v;
   if(!(summary.min<=v)||summary.min===null)summary.min=v;
@@ -164,17 +165,19 @@ function clockOf(zone){
 
 async function loggerRecord(file,options){
  const blob=await file.blob(),zone=options.zone||'Europe/Rome',clock=clockOf(zone);
- const comments=[],raw=[],limits={},marks=[];
+ const comments=[],limits={},marks=[];
+ // Le colonne si leggono riga per riga: tenere le righe intere costerebbe gigabyte.
  let columns=null,rate=null,title='',previous=null,gap=false;
- const sample=[],ticks=[],gaps=new Set(),lost=[],bad=[],shared=channel({});
+ const sample=[],ticks=[],gaps=new Set(),lost=[],shared=channel({});
  const header=await table(blob,({number,cells,partial},names)=>{
-  columns??=names.slice(2).map((column,i)=>({column,i:i+2}));
+  columns??=names.slice(2).map((column,i)=>({column,i:i+2,data:channel({})}));
   if(partial){problem(shared,number,'riga troncata, senza a capo finale');gap=true;return;}
   const n=Number(cells[0]),t=Number(cells[1]);
   if(cells.length!==names.length||!INTEGER.test(cells[0])||!NUMBER.test(cells[1])){problem(shared,number,'numero di colonne errato o tempo illeggibile');gap=true;return;}
   if(previous&&(t<previous.t||n<=previous.n)){problem(shared,number,'il tempo torna indietro');gap=true;return;}
   if(previous&&(gap||n!==previous.n+1))gaps.add(sample.length);
-  previous={n,t};gap=false;sample.push(n);ticks.push(t);raw.push({cells,number});
+  previous={n,t};gap=false;sample.push(n);ticks.push(t);
+  for(const {i,data} of columns)push(data,cells[i].trim(),undefined,number);
  },(parts,line)=>{
   if(parts[0]==='evento')marks.push({type:parts[1],at:Number(parts[2]),value:parts[3]??''});
   else{
@@ -185,7 +188,7 @@ async function loggerRecord(file,options){
   }
  });
  if(header[0]!=='campione'||header[1]!=='tempo_ms')throw fail('Il file del logger inizia con le colonne campione,tempo_ms.');
- columns??=header.slice(2).map((column,i)=>({column,i:i+2}));
+ columns??=header.slice(2).map((column,i)=>({column,i:i+2,data:channel({})}));
  // Il primo campione con indice almeno n: la riga dell'evento può precedere i suoi campioni.
  const rowOf=n=>{let a=0,b=sample.length;while(a<b){const m=a+b>>1;if(sample[m]<n)a=m+1;else b=m;}return a<sample.length?a:null;};
  marks.sort((a,b)=>a.at-b.at);
@@ -208,11 +211,10 @@ async function loggerRecord(file,options){
  const breaks=[...gaps].sort((a,b)=>a-b);
  const events=marks.filter(m=>EVENTS.includes(m.type)).map(m=>({type:m.type,row:rowOf(m.at),value:m.value})).filter(m=>m.row!==null).map(({type,row,value})=>({type,time:times[row],value}));
  const chosen=options.channels?new Map(options.channels.map(c=>[c.column,c])):null;
- const channels=columns.filter(c=>!chosen||chosen.has(c.column)).map(({column,i})=>{
+ const channels=columns.filter(c=>!chosen||chosen.has(c.column)).map(({column,data})=>{
   const set=chosen?.get(column),lim=limits[column],range=lim?[lim.minimo_valido??-Infinity,lim.massimo_valido??Infinity]:null;
   const c=channel({column,name:set?.name??(columns.length===1&&title||column),unit:set?.unit??column,rate:options.rate===undefined?rate:options.rate,range});
-  c.problems.push(...shared.problems);c.problemCount=shared.problemCount;
-  for(const {cells,number} of raw)push(c,cells[i].trim(),undefined,number);
+  Object.assign(c,{values:data.values,quality:data.quality,problems:[...shared.problems,...data.problems].sort((a,b)=>a.line-b.line).slice(0,SHOWN),problemCount:shared.problemCount+data.problemCount});
   return finish(c,times,breaks);
  });
  const deviationMs=anchors.length>1?Number(anchors.at(-1).value)-(origin+ticks[anchors.at(-1).row]):null;
