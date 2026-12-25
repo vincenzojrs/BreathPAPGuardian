@@ -26,3 +26,9 @@ test('righe e intestazioni malformate falliscono', async () => {
   await rejects('a\nx"', [], /Unexpected quote/);
   await rejects('', [], /Empty/);
 });
+
+test('le righe fisiche restano intere tra un gruppo e l\'altro, e l\'ultima senza a capo è segnata', async () => {
+  const {lines} = require('../engine/csv.js');
+  const got = (await all(lines(new Blob(['a\r', '\nb', 'c\n\nd'])))).flat();
+  assert.deepEqual(got.map(l => [l.number, l.text, !!l.partial]), [[1, 'a', false], [2, 'bc', false], [3, '', false], [4, 'd', true]]);
+});
