@@ -112,10 +112,19 @@ test('il logger retrodata dall\'ora_mac, tollera 2 ms e taglia su persi e salti 
 });
 
 test('logger: ora_mac assente dal campione, mancante, ripetuta', async () => {
-  // Il campione 3 manca dal file: l'ora vale dal successivo.
-  const gap = await read(writeLogger({index: i => i >= 3 ? i + 1 : i}), {});
-  assert.equal(gap.anchor.kind, 'event');
-  assert.equal(gap.start - WALL, 0);
+  // Persi 1000 campioni (10 s) da quello di ora_mac: il successivo è di 10 s dopo, l'inizio non si sposta.
+  const jump = i => i >= 3 ? i + 1000 : i;
+  const lossy = {index: jump, time: i => 6000 + jump(i) * 10};
+  const gap = await read(writeLogger(lossy), {});
+  assert.deepEqual([gap.anchor.kind, gap.start - WALL, offsets(gap.channels[0].times)[3]], ['event', 0, 10030]);
+  assert.match(gap.warnings.join(), /campione 3.*corretta di 10 s/);
+  // Anche la seconda ora_mac può cadere su un campione perso: nessuno scarto inventato.
+  const second = await read(writeLogger({...lossy, events: [{after: 7, text: `# evento,ora_mac,500,${Date.UTC(2026, 11, 10, 21) + 5000}`}]}), {});
+  assert.equal(second.anchor.deviationMs, 0);
+  // Senza frequenza non si può contare: vale il successivo, con l'avviso.
+  const unknown = await read(writeLogger(lossy), {rate: null});
+  assert.equal(unknown.start - WALL, -10000);
+  assert.match(unknown.warnings.join(), /campione 3.*anticipato/);
   const none = await read(writeLogger({anchor: null}), {});
   assert.deepEqual([none.needsStart, none.anchor.kind, none.start], [true, 'manual', 0]);
   const byHand = await read(writeLogger({anchor: null}), {start: WALL + 1000});
@@ -219,11 +228,9 @@ test('revisione: qualità, tempi fuori scala, limiti e frequenza errati si segna
   assert.deepEqual([empty.channels[0].error, empty.warnings.length], [undefined, 1]);
 });
 
-test('revisione: avvisi per CSV troncato e ora riferita a un campione perso; taglio nel cambio d\'ora', async () => {
+test('revisione: avviso per CSV troncato; taglio nel cambio d\'ora', async () => {
   const cut = await read([{path: 'a.csv', data: Buffer.from(`t,v\n${WALL},1380\n${WALL + 10},13`)}], {});
   assert.match(cut.warnings.join(), /troncat/);
-  const gap = await read(writeLogger({index: i => i >= 3 ? i + 1 : i}), {});
-  assert.match(gap.warnings.join(), /campione 3/);
   // 29 marzo 2026: alle 01:00 UTC l'ora di Roma salta dalle 2 alle 3.
   const spring = await read(writeLogger({start: Date.UTC(2026, 2, 29, 0, 59, 59, 960), anchor: 0}), {});
   assert.deepEqual(spring.channels[0].breaks, [4]);

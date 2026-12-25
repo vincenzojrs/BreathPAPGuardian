@@ -214,10 +214,14 @@ async function loggerRecord(file,options){
  const anchors=marks.filter(m=>m.type==='ora_mac'&&inRange(Number(m.value))).map(m=>({...m,row:rowOf(m.at)})).filter(m=>m.row!==null);
  const first=anchors[0];
  const manual=!first,start=options.start;
- // Istante UTC (o, senza ora_mac, sull'orologio PAP) della riga i.
- const origin=first?Number(first.value)-ticks[first.row]:(start??0)-ticks[0];
+ const hz=options.rate===undefined?rate:options.rate;
+ // Se il campione di ora_mac è perso, quelli mancanti fino al successivo valgono tempo: si contano con la frequenza.
+ const missedMs=m=>hz?(sample[m.row]-m.at)*1000/hz:0;
+ const originOf=m=>Number(m.value)-ticks[m.row]+missedMs(m);
+ // Istante UTC (o, senza ora_mac, sull'orologio PAP) dello zero di tempo_ms.
+ const origin=first?originOf(first):(start??0)-ticks[0];
  const toWall=manual?t=>t:clock;
- const times=new Float64Array(sample.length),limit=limitOf(options.rate===undefined?rate:options.rate);
+ const times=new Float64Array(sample.length),limit=limitOf(hz);
  for(let i=0;i<sample.length;i++){
   times[i]=toWall(origin+ticks[i]);
   if(i&&times[i]<times[i-1])throw fail('L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.');
@@ -228,17 +232,17 @@ async function loggerRecord(file,options){
   const i=rowOf(m.at);if(i)gaps.add(i);
   lost.push(`Il logger segnala campioni persi (${m.value}) al campione ${m.at}.`);
  }
- if(first&&sample[first.row]!==first.at)lost.push(`L'ora del logger è riferita al campione ${first.at}, che manca: vale il successivo, quindi l'inizio può risultare anticipato.`);
+ if(first&&sample[first.row]!==first.at)lost.push(`L'ora del logger è riferita al campione ${first.at}, che manca: `+(hz?`l'ora è stata corretta di ${(missedMs(first)/1000).toLocaleString('it')} s contando i campioni persi.`:'vale il successivo, quindi l\'inizio può risultare anticipato.'));
  const breaks=[...gaps].sort((a,b)=>a-b);
  const events=marks.filter(m=>EVENTS.includes(m.type)).map(m=>({type:m.type,row:rowOf(m.at),value:m.value})).filter(m=>m.row!==null).map(({type,row,value})=>({type,time:times[row],value}));
  const chosen=options.channels?new Map(options.channels.map(c=>[c.column,c])):null;
  const channels=columns.filter(c=>!chosen||chosen.has(c.column)).map(({column,data})=>{
   const set=chosen?.get(column),lim=limits[column],range=lim?[lim.minimo_valido??-Infinity,lim.massimo_valido??Infinity]:null;
-  const c=channel({column,name:set?.name??(columns.length===1&&title||column),unit:set?.unit??column,rate:options.rate===undefined?rate:options.rate,range});
+  const c=channel({column,name:set?.name??(columns.length===1&&title||column),unit:set?.unit??column,rate:hz,range});
   Object.assign(c,{values:data.values,quality:data.quality,problems:[...shared.problems,...data.problems].sort((a,b)=>a.line-b.line).slice(0,SHOWN),problemCount:shared.problemCount+data.problemCount});
   return finish(c,times,breaks);
  });
- const deviationMs=anchors.length>1?Number(anchors.at(-1).value)-(origin+ticks[anchors.at(-1).row]):null;
+ const deviationMs=anchors.length>1?originOf(anchors.at(-1))-origin:null;
  return {kind:'logger',identity:first?['logger',comments,header,first.value]:null,zone,channels,events,warnings:[...lost,...skipped.slice(0,SHOWN)],shift:{applied:false,offsetNs:'0'},
   source:{name:title||file.name,version:''},anchor:{kind:manual?'manual':'event',...(deviationMs!==null&&{deviationMs})},needsStart:manual&&start===undefined};
 }

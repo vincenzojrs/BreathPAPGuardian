@@ -63,7 +63,7 @@ campione,tempo_ms,mV
 
 - `campione` numera i campioni, `tempo_ms` conta dall'accensione. Ogni colonna successiva è un canale.
 - `# evento,tipo,campione,valore` con `marcatore`, `ora_mac`, `wifi_spento`, `persi`. Si collega con l'indice `campione`, mai con la posizione della riga.
-- `ora_mac` è l'ora Unix in millisecondi di quel campione. Se il campione manca vale il successivo. Con più `ora_mac` vale la prima e si mostra di quanto si discosta l'ultima. Senza, l'ora di inizio si scrive a mano e la registrazione resta segnata.
+- `ora_mac` è l'ora Unix in millisecondi di quel campione. Se il campione manca si usa il successivo e, con la frequenza dichiarata, si sottrae il tempo dei campioni mancanti: il logger continua a numerare anche quelli persi. Senza frequenza il successivo prende quell'ora e un avviso dice che l'inizio può risultare anticipato. Con più `ora_mac` vale la prima e si mostra di quanto si discosta l'ultima. Senza, l'ora di inizio si scrive a mano e la registrazione resta segnata.
 - `minimo_valido` e `massimo_valido` sono facoltativi.
 
 ### CSV semplice
