@@ -73,14 +73,15 @@ export function createNotes({archive,go,onChange}){
   $('note-heading').textContent=expected?'Modifica la nota':'Nuova nota';
   $('note-title').value=note.title;$('note-text').value=note.text;
   $('note-start').value=toField(note.start);$('note-end').value=toField(note.end);
-  $('note-error').textContent='';$('note-save').disabled=false;
+  $('note-error').textContent='';$('note-fields').disabled=false;
   attached();
   $('note-dialog').showModal();
  }
  function attached(){
   $('note-attached').replaceChildren(...form.media.map(item=>{
    const li=document.createElement('li');
-   li.append(item.name+' ',button('Togli','Togli '+item.name,()=>{form.media=form.media.filter(m=>m!==item);dirty=true;attached();}));
+   // Il pulsante sparisce: il fuoco resta nel modulo, e con lui i tasti.
+   li.append(item.name+' ',button('Togli','Togli '+item.name,()=>{form.media=form.media.filter(m=>m!==item);dirty=true;attached();$('note-files').focus();}));
    return li;
   }));
  }
@@ -94,21 +95,26 @@ export function createNotes({archive,go,onChange}){
 
  const leave=()=>!dirty||confirm('Chiudere senza salvare la nota?');
  $('note-form').oninput=()=>{dirty=true;};
- $('note-cancel').onclick=()=>{if(leave())$('note-dialog').close();};
- $('note-dialog').oncancel=e=>{if(!leave())e.preventDefault();};
+ // Mentre si salva il modulo è fermo: ciò che si scrivesse dopo andrebbe perso.
+ const cancel=()=>{if(!$('note-fields').disabled&&leave())$('note-dialog').close();};
+ $('note-cancel').onclick=cancel;
+ // Chromium non lascia rifiutare l'evento cancel più volte di fila: Esc si ferma al tasto.
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('note-dialog').open){e.preventDefault();cancel();}});
+ $('note-dialog').oncancel=e=>{e.preventDefault();cancel();};
  $('note-form').onsubmit=async e=>{
   e.preventDefault();
-  const saving=form;
-  $('note-save').disabled=true;$('note-error').textContent='';
+  const saving=form,files=[...$('note-files').files];
+  $('note-fields').disabled=true;$('note-error').textContent='';
   try{
    await archive().saveAnnotation({id:saving.id,night:saving.night,start:fromField($('note-start').value),end:fromField($('note-end').value),
-    title:$('note-title').value,text:$('note-text').value,media:[...saving.media,...$('note-files').files]},saving.expected);
-   if(form===saving)$('note-dialog').close();
+    title:$('note-title').value,text:$('note-text').value,media:[...saving.media,...files]},saving.expected);
+   $('note-dialog').close();
   }catch(error){
    // Ciò che è scritto resta nel modulo.
    $('note-error').textContent=error.code==='CONFLICT'?'La nota è cambiata in un\'altra scheda: copia ciò che ti serve, annulla e riaprila.':error.message;
   }
-  $('note-save').disabled=false;
+  $('note-fields').disabled=false;
+  if($('note-dialog').open)$('note-save').focus();
   if(!night)return;
   await load();
   // Il comando usato è stato ridisegnato: il fuoco non resta nel vuoto.

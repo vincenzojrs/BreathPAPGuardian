@@ -34,7 +34,8 @@ summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 .note-text { white-space: pre-wrap; }
 #note-list img, #note-list video { display: block; max-width: min(100%, 30rem); }
 #note-dialog { width: min(32rem, 90vw); }
-#note-form > label { display: block; margin: var(--space) 0; }
+#note-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+#note-fields > label { display: block; margin: var(--space) 0; }
 #note-title, #note-text { display: block; width: 100%; box-sizing: border-box; }
 .legend { display: flex; gap: calc(var(--space) * 2); margin: 0 0 0 60px; }
 .legend span::before { content: ""; display: inline-block; width: 1.2em; margin-right: 0.3em; vertical-align: middle; border-top: 3px solid var(--curve); }

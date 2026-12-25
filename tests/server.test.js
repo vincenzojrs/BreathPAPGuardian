@@ -552,8 +552,10 @@ test('all\'avvio si tolgono gli allegati senza nota, mai gli originali', async (
     await annotate(server, 0);
     await upload(server, CSV);
   }, {dir});
+  // Una cartella messa lì a mano non ferma l'avvio.
+  fs.mkdirSync(path.join(dir, 'media', 'estranea'));
   await withServer(async () => {}, {dir});
-  assert.deepEqual(mediaFiles(dir), [sha(PHOTO)]);
+  assert.deepEqual(mediaFiles(dir).sort(), [sha(PHOTO), 'estranea'].sort());
   assert.deepEqual(fs.readdirSync(path.join(dir, 'sources')), [sha(DATA)]);
 });
 

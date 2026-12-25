@@ -280,7 +280,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
  $('undo-zoom').onclick=()=>{const {start,end}=history.pop();go(start,end-start,false);};
  document.addEventListener('keydown',e=>{
   // Nel modulo di una nota e nei lettori i tasti restano loro.
-  if(!view||e.altKey||e.ctrlKey||e.metaKey||e.target.closest?.('dialog,audio,video'))return;
+  if(!view||e.altKey||e.ctrlKey||e.metaKey||e.defaultPrevented||document.querySelector('dialog[open]')||e.target.closest?.('audio,video'))return;
   if(e.key==='Escape')whole();
   else if(/^(INPUT|SELECT)$/.test(e.target.tagName))return;
   else if(e.key==='ArrowLeft')shift(-1);

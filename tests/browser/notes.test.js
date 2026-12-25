@@ -234,15 +234,87 @@ both('un allegato perso o di un formato non riproducibile si dice nella nota, e 
   assert.equal(await page.locator('#night-status').textContent(), '');
 });
 
-test('cambiando notte le note e gli allegati di prima non compaiono', () => withNight('browser', async page => {
+const PHOTO = () => ({name: 'foto.jpg', mimeType: 'image/jpeg', buffer: markers()[0].media[0].data});
+
+test('cambiando notte le note e gli allegati di prima non compaiono, anche se arrivano in ritardo', () => withNight('portatile', async page => {
   await page.locator('#note-add').click();
-  await fill(page, {title: 'Del 20', files: [{name: 'foto.jpg', mimeType: 'image/jpeg', buffer: markers()[0].media[0].data}]});
+  await fill(page, {title: 'Del 20', files: [PHOTO()]});
   await save(page);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/media/*', async route => { await held; await route.continue().catch(() => {}); });
   await page.locator('#note-list summary').click();
   await page.locator('#night-previous').click();
   await page.waitForFunction(() => /Nessuna nota/.test(document.getElementById('note-status').textContent));
-  assert.equal(await page.locator('#note-list li').count(), 0);
+  release();
+  await settle(page);
+  assert.equal(await page.locator('#note-list li, #note-list img').count(), 0);
 }));
+
+test('mentre si salva il modulo è fermo: non si scrive e non si chiude', () => withNight('portatile', async page => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/annotations', async route => {
+    if (route.request().method() === 'POST') await held;
+    await route.continue();
+  });
+  await page.locator('#note-add').click();
+  await fill(page, {title: 'Lenta', text: 'prima'});
+  await page.locator('#note-save').click();
+  await page.waitForFunction(() => document.getElementById('note-save').matches(':disabled'));
+  assert.ok(await page.locator('#note-text').isDisabled() && await page.locator('#note-cancel').isDisabled());
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.ok(await dialog(page).isVisible());
+  release();
+  await dialog(page).waitFor({state: 'hidden'});
+  await page.locator('#note-list li').waitFor();
+  assert.equal(await page.locator('.note-text').textContent(), 'prima');
+}));
+
+both('rifiutando la conferma Esc non chiude il modulo, nemmeno ripetuto', async page => {
+  await page.locator('#note-add').click();
+  await fill(page, {text: 'Da non perdere'});
+  let asked = 0;
+  page.on('dialog', d => { asked++; return d.dismiss(); });
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Escape');
+  await settle(page);
+  assert.ok(await dialog(page).isVisible());
+  assert.equal(asked, 4);
+});
+
+both('tolto un allegato i tasti restano nel modulo, e un import concluso non lo tocca', async (page, env) => {
+  await page.locator('#span').selectOption('600');
+  await page.locator('#note-add').click();
+  await fill(page, {title: 'Con foto', files: [PHOTO()]});
+  await save(page);
+  await page.getByRole('button', {name: /^Modifica la nota/}).click();
+  await page.getByRole('button', {name: 'Togli foto.jpg'}).click();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await range(page), '22:00:00 - 22:10:00');
+  await fill(page, {text: 'Scritto durante'});
+  await page.evaluate(async ([module, files]) => {
+    const archive = await (await import(module)).openArchive();
+    await archive.importSources(files.map(({path, data}) => ({path, file: new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], path.split('/').at(-1))})));
+    archive.close();
+  }, [env.module, encode(sample())]);
+  assert.equal((await fields(page))[3], 'Scritto durante');
+  await save(page);
+});
+
+both('i tasti su audio e video non muovono i grafici', async page => {
+  const [first, second] = markers();
+  await page.locator('#span').selectOption('600');
+  await page.locator('#note-add').click();
+  await fill(page, {title: 'Suoni', files: [first.media[1], second.media[1]].map(m => ({name: m.name, mimeType: m.type, buffer: m.data}))});
+  await save(page);
+  await page.locator('#note-list summary').click();
+  await page.locator('#note-list video').waitFor();
+  for (const kind of ['audio', 'video']) await page.locator('#note-list ' + kind).press('ArrowRight');
+  await page.locator('#note-list audio').press('Escape');
+  assert.equal(await range(page), '22:00:00 - 22:10:00');
+});
 
 both('un conflitto con un\'altra scheda lascia il testo nel modulo, e il fuoco non si perde', async (page, env) => {
   await page.locator('#note-add').click();
@@ -262,6 +334,7 @@ both('un conflitto con un\'altra scheda lascia il testo nel modulo, e il fuoco n
   await page.locator('#note-save').click();
   await page.waitForFunction(() => /altra scheda/.test(document.getElementById('note-error').textContent));
   assert.equal((await fields(page))[3], 'Scritto qui');
+  await page.waitForFunction(() => /Altrove/.test(document.querySelector('#note-list strong').textContent));
   assert.deepEqual(await titles(page), ['22:00:00 - 01:30:00 · Altrove']);
   page.once('dialog', d => d.accept());
   await page.locator('#note-cancel').click();

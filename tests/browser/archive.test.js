@@ -1241,6 +1241,13 @@ both('note non valide, troppo grandi o di un tipo diverso non si salvano', async
   assert.deepEqual(await notes(page), []);
 });
 
+both('una nota può finire al mezzogiorno che chiude il giorno, non dopo', async (env, page) => {
+  await importFiles(page, sample());
+  const noon = Date.UTC(2026, 11, 21, 12);
+  assert.equal((await save(page, note({start: noon - 60000, end: noon}))).code, undefined);
+  assert.equal((await save(page, note({end: noon + 1}))).code, 'BAD_NOTE');
+});
+
 both('una nota non cambia statistiche, Glasgow e revisione, e non fa fallire un import in corso', async (env, page) => {
   await importFiles(page, [brp(20), brp(21)]);
   await analyze(page);

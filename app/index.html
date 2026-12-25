@@ -154,6 +154,7 @@
   <dialog id="note-dialog" aria-labelledby="note-heading">
     <h2 id="note-heading"></h2>
     <form id="note-form">
+    <fieldset id="note-fields">
       <label>Titolo <input id="note-title"></label>
       <label>Inizio <input id="note-start" type="datetime-local" step="0.001" required></label>
       <label>Fine <input id="note-end" type="datetime-local" step="0.001" required></label>
@@ -165,6 +166,7 @@
         <button id="note-save" type="submit">Salva</button>
         <button id="note-cancel" type="button">Annulla</button>
       </div>
+    </fieldset>
     </form>
   </dialog>
   <script type="module" src="app.js"></script>

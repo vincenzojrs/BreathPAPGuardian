@@ -111,7 +111,7 @@ class Store:
         self.remove_temporary()
         # Resti di un salvataggio interrotto prima della nota.
         with self.transaction() as db:
-            self.remove_unused(db, [file.name for file in self.media.iterdir()])
+            self.remove_unused(db, [file.name for file in self.media.iterdir() if file.is_file()])
 
     @contextmanager
     def transaction(self):

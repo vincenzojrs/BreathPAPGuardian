@@ -364,7 +364,7 @@ export function createArchive(backend){
   if(!(await catalog({from:night,to:night})).length)throw fail('NO_NIGHT',`La notte ${night} non è nell'archivio.`);
   // Il giorno terapeutico va dalle 12 alle 12 successive, sull'orologio dell'apparecchio.
   const noon=Date.parse(night+'T12:00:00Z');
-  if(!(start>=noon&&end>=start&&end<noon+86400000))throw fail('BAD_NOTE','Inizio e fine devono stare nella notte, e la fine non prima dell\'inizio.');
+  if(!(start>=noon&&end>=start&&end<=noon+86400000))throw fail('BAD_NOTE','Inizio e fine devono stare nella notte, e la fine non prima dell\'inizio.');
   if(!title.trim()&&!text.trim()&&!media.length)throw fail('BAD_NOTE','La nota è vuota: scrivi un titolo o un testo, o aggiungi un allegato.');
   const files=new Map(),listed=[];
   for(const item of media){
