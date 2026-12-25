@@ -209,9 +209,9 @@ async function main() {
       const actual = buildPhilips(enginePhilips, engine.buildNights, list), expected = buildPhilips(Philips, buildNights, list);
       sameNights('Philips, ' + what, actual, expected);
       // Il valore sotto il cursore, anche ai bordi degli intervalli.
-      for (const [n, night] of expected.entries()) for (const [label, ch] of Object.entries(night.channels)) {
+      for (const [n, night] of expected.nights.entries()) for (const [label, ch] of Object.entries(night.channels)) {
         const {start: from} = ch.segments[0], times = Array.from({length: 600}, (_, i) => from - 5000 + i * 250);
-        same(`cursore Philips, ${what}, ${label}`, times.map(t => engine.sampleAt(actual[n].channels[label], t)), times.map(t => sample(ch, t)).map(found => found && {time: found.t, value: found.v}));
+        same(`cursore Philips, ${what}, ${label}`, times.map(t => engine.sampleAt(actual.nights[n].channels[label], t)), times.map(t => sample(ch, t)).map(found => found && {time: found.t, value: found.v}));
       }
     }
     const stepCases = [
