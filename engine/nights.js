@@ -18,6 +18,16 @@ export function coverageSeconds(intervals,coverage){
  for(const [a,b] of unionIntervals(intervals))for(const [c,d] of covered)ms+=Math.max(0,Math.min(b,d)-Math.max(a,c));
  return ms/1000;
 }
+// I tratti di intervals che coverage non copre, oltre 1 ms.
+export function uncovered(intervals,coverage){
+ const covered=unionIntervals(coverage),result=[];
+ for(const [a,b] of intervals){
+  let from=a;
+  for(const [c,d] of covered){if(d<=from||c>=b)continue;if(c-from>1)result.push([from,c]);from=d;}
+  if(b-from>1)result.push([from,b]);
+ }
+ return result;
+}
 export function buildNights(files){
  const nights=new Map(),get=k=>{
   if(!nights.has(k))nights.set(k,{key:k,channels:{},events:[],settings:{},summary:{},intervals:[],sessionSettings:[],eventCoverage:[]});

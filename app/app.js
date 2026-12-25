@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pagina: import dalla cartella della SD, grafico e tabella delle notti letti dal catalogo.
+// Pagina: import dalla cartella della SD, grafico e tabella delle notti letti dal catalogo, vista di una notte.
 import {openArchive} from '../archive/open.js';
 import {createTrend,catalogMetrics} from './trend.js';
+import {createNight} from './night.js';
 import {number,duration} from './format.js';
 
 const $=id=>document.getElementById(id);
@@ -10,7 +11,8 @@ const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressi
 
 const row=(tag,values)=>{const tr=document.createElement('tr');for(const value of values){const cell=document.createElement(tag);cell.textContent=value;tr.append(cell);}return tr;};
 
-const trend=createTrend();
+const night=createNight({onClose(){$('home').hidden=false;$('open-night').focus();}});
+const trend=createTrend({onOpen(key){$('home').hidden=true;night.open(key);}});
 
 async function show(archive){
  const nights=await archive.listNights();
@@ -21,6 +23,7 @@ async function show(archive){
   ...COLUMNS.map(([metric])=>number(rows[i][metric]))]));
  $('nights').tBodies[0].replaceChildren(...data.reverse());
  $('nights').hidden=!nights.length;
+ night.load(nights.map(n=>n.key));
  await trend.load(archive,nights,read);
 }
 

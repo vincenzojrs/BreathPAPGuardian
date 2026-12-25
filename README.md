@@ -10,6 +10,8 @@ La v1 portatile, fino al rilascio della 2.0: ramo [`legacy/portable`](https://gi
 
 Importa la scheda SD ResMed e mostra le notti in un grafico che scorre e in una tabella; alla riapertura legge solo il catalogo. Gli episodi di russamento e di limitazione di flusso si contano dagli originali solo quando si scelgono, dalle notti più recenti, e non si salvano. Le metriche scelte si ricordano nel browser. La stessa cartella si può scegliere di nuovo quando si vuole: entrano solo i file nuovi o cambiati, le versioni precedenti si conservano e si ricalcolano solo le notti coinvolte. Se un import si interrompe, quello che c'era resta: basta rifarlo.
 
+Scelta una barra, "Apri la notte" mostra le curve dei segnali, rilette dagli originali. Si trascina per ingrandire e, con Maiusc, per spostarsi; le frecce spostano, Esc torna alla notte intera e un clic su un evento porta ai due minuti attorno. Da lontano ogni pixel mostra minimo e massimo, da vicino i campioni; il valore sotto il cursore è sempre un campione originale. I segnali si scelgono con le caselle e si riordinano trascinandoli o con i pulsanti: la scelta resta nel browser. Se manca un originale la notte si apre lo stesso e dice cosa manca.
+
 Gli archivi di prova creati prima di questa versione non si convertono: l'app li segnala senza toccarli. Spostare la cartella dell'archivio (sul Mac), eliminare il volume (Docker) o cancellare i dati del sito (browser), poi reimportare.
 
 I dati non sono cifrati: **usa dati sintetici** finché la 2.0 non è rilasciata.
@@ -44,7 +46,7 @@ Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sinteti
 
 Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
 
-`archive/` contiene i due archivi (browser e portatile), `local/` il server, `app/` la pagina (`chart.js` disegna, `trend.js` gestisce metriche e filtri). `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili e i riepiloghi per notte.
+`archive/` contiene i due archivi (browser e portatile), `local/` il server, `app/` la pagina (`chart.js` e `trend.js` per l'andamento, `plot.js` e `night.js` per la notte). `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili, i riepiloghi per notte e le finestre di segnale.
 
 Nella repository entrano solo dati sintetici. L'esplorazione dei dati non è una diagnosi.
 

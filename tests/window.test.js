@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {signalWindow, sampleAt} = require('../engine/window.js');
+
+const T = Date.UTC(2026, 11, 20, 22);
+const channel = (unit, ...segments) => ({label: 'prova', unit, segments: segments.map(([seconds, dt, values]) => ({start: T + seconds * 1000, dt, values: Float64Array.from(values)}))});
+const flat = (n, value = 0) => new Float64Array(n).fill(value);
+
+test('il picco di un solo campione resta nella notte intera, positivo e negativo', () => {
+  const values = flat(720000);
+  values[123456] = 7;
+  values[600001] = -3;
+  const {lo, hi, extremes, segments} = signalWindow(channel('cmH2O', [0, 0.04, values]), T, T + 28800000, 800);
+  assert.equal(segments, undefined);
+  assert.equal(extremes.length, 1600);
+  // 900 campioni per colonna: il primo picco è nella 137, il secondo nella 666.
+  assert.deepEqual([extremes[2 * 137], extremes[2 * 137 + 1]], [0, 7]);
+  assert.deepEqual([extremes[2 * 666], extremes[2 * 666 + 1]], [-3, 0]);
+  assert.equal([...extremes].filter(v => v !== 0).length, 2);
+  assert.deepEqual([lo, hi], [-3, 7]);
+});
+
+test('da vicino arrivano i campioni esatti, uno in più per lato, con la scala dei soli visibili', () => {
+  const values = flat(1000).map((_, i) => i);
+  const got = signalWindow(channel('cmH2O', [0, 0.04, values]), T + 4000, T + 4360, 800);
+  assert.equal(got.extremes, undefined);
+  // Da 4,00 a 4,36 s: i campioni da 100 a 109, più il 99 e il 110.
+  assert.deepEqual(got.segments.map(s => [s.start - T, s.dt, [...s.values]]), [[3960, 0.04, [99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110]]]);
+  assert.deepEqual([got.lo, got.hi], [100, 109]);
+});
+
+test('una lacuna lascia vuote le sue colonne', () => {
+  // 100 s, poi 900 s di vuoto, poi 100 s: colonne da 1 s.
+  const {extremes} = signalWindow(channel('cmH2O', [0, 0.04, flat(2500, 1)], [1000, 0.04, flat(2500, 2)]), T, T + 1100000, 1100);
+  const filled = Array.from({length: 1100}, (_, i) => Number.isNaN(extremes[2 * i]) ? 0 : extremes[2 * i]);
+  assert.deepEqual([filled[0], filled[99], filled[100], filled[999], filled[1000], filled[1099]], [1, 1, 0, 0, 2, 2]);
+  assert.equal(filled.filter(v => v === 0).length, 900);
+});
+
+test('da vicino la lacuna e i valori assenti restano, due file contigui diventano un tratto solo', () => {
+  const got = signalWindow(channel('cmH2O', [0, 1, [1, 2, NaN, 4]], [4, 1, [5, 6]], [10, 1, [7]]), T, T + 20000, 800);
+  assert.deepEqual(got.segments.map(s => [s.start - T, [...s.values]]), [[0, [1, 2, NaN, 4, 5, 6]], [10000, [7]]]);
+  assert.deepEqual([got.lo, got.hi], [1, 7]);
+});
+
+test('due tratti nella stessa colonna si uniscono negli estremi', () => {
+  const {extremes} = signalWindow(channel('cmH2O', [0, 0.01, flat(100, 1)], [1, 0.01, flat(100, 5)]), T, T + 2000, 1);
+  assert.deepEqual([...extremes], [1, 5]);
+});
+
+test('senza valori nell\'intervallo non c\'è scala', () => {
+  const ch = channel('cmH2O', [0, 1, [NaN, NaN]], [100, 1, [1]]);
+  for (const [from, to] of [[0, 2], [20, 30]]) {
+    const {lo, hi} = signalWindow(ch, T + from * 1000, T + to * 1000, 800);
+    assert.deepEqual([lo, hi], [null, null]);
+  }
+  assert.deepEqual(signalWindow(ch, T + 20000, T + 30000, 800).segments, []);
+});
+
+test('i valori sono nell\'unità mostrata, gli originali non cambiano', () => {
+  const ch = channel('L/s', [0, 1, [0.5, -0.5]]);
+  assert.deepEqual([...signalWindow(ch, T, T + 2000, 800).segments[0].values], [30, -30]);
+  assert.deepEqual([...signalWindow(channel('L/s', [0, 1, [0.5, -0.5, 0]]), T, T + 3000, 1).extremes], [-30, 30]);
+  assert.deepEqual(sampleAt(ch, T), {time: T, value: 30});
+  assert.deepEqual([...ch.segments[0].values], [0.5, -0.5]);
+});
+
+test('il campione sotto il cursore è il più vicino, nella lacuna non c\'è', () => {
+  const ch = channel('cmH2O', [0, 2, [1, 2, NaN]], [100, 2, [9]]);
+  const at = seconds => sampleAt(ch, T + seconds * 1000);
+  assert.deepEqual(at(0.9), {time: T, value: 1});
+  assert.deepEqual(at(1), {time: T + 2000, value: 2});
+  assert.equal(at(4), null);
+  assert.equal(at(50), null);
+  assert.equal(at(-1), null);
+  assert.deepEqual(at(101.9), {time: T + 100000, value: 9});
+  assert.equal(at(102), null);
+});

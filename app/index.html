@@ -14,6 +14,7 @@
   <input id="folder" type="file" webkitdirectory multiple disabled>
   <p id="status" role="status"></p>
   <ul id="errors"></ul>
+  <div id="home">
   <details id="trend" open hidden>
     <summary>Andamento</summary>
     <fieldset id="metrics"></fieldset>
@@ -36,6 +37,7 @@
     <p id="empty"></p>
     <div id="chart" tabindex="0" role="group" aria-label="Barre per notte. Frecce, Inizio e Fine per scegliere la notte."></div>
     <p id="readout" aria-live="polite"></p>
+    <button id="open-night" type="button" disabled>Apri la notte</button>
     <ul id="ranges"></ul>
     <p id="episodes" role="status"></p>
   </details>
@@ -46,6 +48,49 @@
       <tbody></tbody>
     </table>
   </details>
+  </div>
+  <section id="night" aria-labelledby="night-title" hidden>
+    <div class="bar">
+      <button id="night-close" type="button">Torna all'andamento</button>
+      <button id="night-previous" type="button">Notte precedente</button>
+      <button id="night-next" type="button">Notte successiva</button>
+    </div>
+    <h2 id="night-title" tabindex="-1"></h2>
+    <p id="night-summary"></p>
+    <p id="night-status" role="status"></p>
+    <ul id="night-problems"></ul>
+    <div id="night-body" hidden>
+      <details open>
+        <summary>Segnali</summary>
+        <fieldset id="signals"></fieldset>
+      </details>
+      <details open>
+        <summary>Eventi</summary>
+        <p id="events-note"></p>
+        <ul id="events"></ul>
+      </details>
+      <div class="bar">
+        <button id="earlier" type="button" aria-label="Indietro nel tempo">&larr;</button>
+        <label>Durata
+          <select id="span">
+            <option value="all">Notte intera</option>
+            <option value="3600">1 ora</option>
+            <option value="600">10 minuti</option>
+            <option value="300">5 minuti</option>
+            <option value="120">2 minuti</option>
+            <option value="30">30 secondi</option>
+            <option value="10">10 secondi</option>
+            <option value="custom" hidden disabled>A mano</option>
+          </select>
+        </label>
+        <button id="later" type="button" aria-label="Avanti nel tempo">&rarr;</button>
+        <button id="undo-zoom" type="button">Annulla zoom</button>
+        <span id="range"></span>
+      </div>
+      <p>Trascina su un grafico per ingrandire, con Maiusc per spostarti. Esc torna alla notte intera.</p>
+      <div id="plots"></div>
+    </div>
+  </section>
   <script type="module" src="app.js"></script>
 </body>
 </html>
