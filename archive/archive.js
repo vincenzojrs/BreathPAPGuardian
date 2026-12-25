@@ -213,7 +213,7 @@ export function createArchive(backend){
  }
 
  // Notti aperte, con i campioni. Valgono per la revisione dell'archivio in cui sono state lette.
- const cache=createCache(CACHE);let revision=null,files=[];
+ const cache=createCache(CACHE);let revision=null,files=[],summaries=[];
  async function openNight(key,signal){
   const found=cache.get(key);if(found)return found;
   const from=revision,[entry]=await backend.catalog({from:key,to:key});
@@ -228,25 +228,43 @@ export function createArchive(backend){
   const counts=night&&eventCounts(night,own),known=entry.events;
   const philips=night?.vendor==='Philips',events=(philips?night.eventCoverage.length||night.events.length:counts)?night.events.map(({time,duration,text})=>({time,duration,text})):null;
   const partialEvents=philips?!!events&&!night.eventsComplete:!!counts&&(missing.some(({path})=>/_EVE\./.test(path))||!!known&&(counts.apnea<known.apnea||counts.hypopnea<known.hypopnea));
-  const opened={channels,summary:{key,usage:entry.usage,intervals:entry.intervals,origin:entry.intervals[0]?.[0]??null,end:entry.intervals.at(-1)?.[1]??null,
+  const opened={channels,sessions:night?.sessionSettings??[],summary:{key,usage:entry.usage,intervals:entry.intervals,origin:entry.intervals[0]?.[0]??null,end:entry.intervals.at(-1)?.[1]??null,
    events,partialEvents,estimated:philips&&!night.hasTherapySummary,
+   // Calcolate all'import, sulla notte intera.
+   stats:entry.channels,
    channels:Object.values(channels).map(({label,unit})=>({label,unit:displayUnit(unit)})),missing,gaps:lost?uncovered(entry.intervals,covered):[]}};
   signal?.throwIfAborted();
   // Una lettura iniziata prima di un import non vale più.
   if(from===revision)cache.set(key,opened,Object.values(channels).reduce((sum,ch)=>ch.segments.reduce((n,s)=>n+s.values.byteLength,sum),0));
   return opened;
  }
- async function getNight(key,signal){
+ // Dopo un import valgono i file nuovi.
+ async function renew(signal){
   const now=(await backend.state()).revision;
   if(now!==revision){
-   const versions=latest((await backend.sources()).filter(v=>!isSummary(v.name)));
+   const versions=await backend.sources();
    signal?.throwIfAborted();
-   cache.clear();files=versions;revision=now;
+   cache.clear();files=latest(versions.filter(v=>!isSummary(v.name)));summaries=versions.filter(v=>isSummary(v.name));revision=now;
   }
   signal?.throwIfAborted();
+ }
+ async function getNight(key,signal){
+  await renew(signal);
   // Un originale non letto si ritenta a ogni apertura.
   if(cache.get(key)?.summary.missing.length)cache.delete(key);
   return (await openNight(key,signal)).summary;
+ }
+ // Impostazioni dell'apparecchio: dal giorno dello STR, o dalle sessioni Philips. null se non ci sono.
+ async function getSettings(key,signal){
+  await renew(signal);
+  const {sessions}=await openNight(key,signal);
+  if(sessions.length)return {vendor:'Philips',settings:sessions.at(-1).settings,sessions:sessions.map(({id,start,settings,rawSettings})=>({id,start,settings,rawSettings}))};
+  const [source]=current(summaries,key);
+  if(!source)return null;
+  try{
+   const night=buildNight(key,[{path:source.path,imported:0,parsed:await interpret(source.name,await backend.load(source.operation,source.path,signal))}]);
+   return {vendor:'ResMed',settings:night.settings,summary:night.summary};
+  }catch(e){signal?.throwIfAborted();throw Error(`${source.path}: ${e.message}`);}
  }
  async function getSignalWindow(key,label,start,end,pixels,signal){
   signal?.throwIfAborted();
@@ -258,5 +276,5 @@ export function createArchive(backend){
   return labels.map(label=>channels[label]?sampleAt(channels[label],time):null);
  }
 
- return {listNights,getTrend,getNight,getSignalWindow,getSamples,episodes,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ return {listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }

@@ -463,7 +463,7 @@ both('la notte campione si apre con tratti, eventi e segnali attesi', async (env
   assert.deepEqual(await page.evaluate(t => window.archive.getSamples('2026-12-20', ['Flow.40ms', 'Press.2s'], t), moment(4000)), [null, null]);
 
   assert.deepEqual(await openNight(page, '2026-12-19'),
-    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, events: null, partialEvents: false, estimated: false, channels: [], missing: [], gaps: []});
+    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, events: null, partialEvents: false, estimated: false, channels: [], missing: [], gaps: [], stats: {}});
   assert.match(await openNight(page, '2020-01-01').catch(e => e.message), /non è nell'archivio/);
 });
 
@@ -665,4 +665,50 @@ only('browser', 'Philips: un flusso sparito dopo l\'import si dice', async (env,
   }));
   const night = await page.evaluate(() => window.archive.getNight('2024-01-01'));
   assert.deepEqual(night.gaps, [[PHILIPS_DAY, PHILIPS_DAY + 120000]]);
+});
+
+const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1e-9, `${what}: ${actual} invece di ${expected}`);
+const settings = (page, key) => page.evaluate(key => window.archive.getSettings(key), key);
+
+both('le statistiche della notte campione sono quelle verificate', async (env, page) => {
+  await importFiles(page, sample());
+  const {stats} = await openNight(page, '2026-12-20'), press = stats['Press.2s'], flow = stats['Flow.40ms'];
+  for (const [actual, expected] of [[press.all.min, 6], [press.all.med, 8], [press.all.p95, 10], [press.all.mean, 23 / 3], [stats['Leak.2s'].all.mean, 6], [flow.all.min, -30], [flow.all.p995, 30], [flow.all.mean, 0]])
+    near(actual, expected, 'statistica');
+  assert.deepEqual([press.unit, stats['Leak.2s'].unit, stats['TidVol.2s'].unit], ['cmH2O', 'L/min', 'mL']);
+  assert.ok(stats['RespRate.2s'].withoutZeros);
+  assert.deepEqual((await openNight(page, '2026-12-19')).stats, {});
+});
+
+both('le impostazioni vengono dallo STR del giorno, anche per una notte con solo riepilogo', async (env, page) => {
+  assert.equal((await importFiles(page, [str([240, 180]), pld(20), pld(21)])).result.added, 3);
+  for (const [key, minutes] of [['2026-12-19', 240], ['2026-12-20', 180]]) {
+    const got = await settings(page, key);
+    assert.deepEqual(got.settings, {Mode: 7, 'S.AV.EPAP': 6, 'S.AV.MinPS': 3, 'S.AV.MaxPS': 12});
+    assert.deepEqual([got.vendor, got.summary.Duration], ['ResMed', minutes]);
+  }
+  // Lo STR non ha quel giorno: non si sa.
+  assert.equal(await settings(page, '2026-12-21'), null);
+  // Lo STR nuovo non ha più il 19: vale quello di prima, e il 20 si aggiorna.
+  await importFiles(page, [{path: 'STR.edf', data: summaryFile(DAYS + 86400000, [200, 100])}]);
+  const minutes = async key => (await settings(page, key)).summary.Duration;
+  assert.deepEqual([await minutes('2026-12-19'), await minutes('2026-12-20'), await minutes('2026-12-21')], [240, 200, 100]);
+});
+
+only('portatile', 'uno STR perso si nomina, la notte si apre', async (env, page) => {
+  await importFiles(page, sample());
+  const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true});
+  const {sha256} = db.prepare("SELECT sha256 FROM sources WHERE path = 'STR.EDF'").get();
+  db.close();
+  fs.rmSync(path.join(env.server.dir, 'sources', sha256));
+  assert.deepEqual((await openNight(page, '2026-12-20')).missing, []);
+  assert.match(await settings(page, '2026-12-20').then(() => 'letto', e => e.message), /STR\.EDF/);
+});
+
+both('Philips: impostazioni di ogni sessione, valgono quelle dell\'ultima', async (env, page) => {
+  await importFiles(page, philipsCard({more: [['0000002B', '001', laterSummary]]}));
+  const got = await settings(page, '2024-01-01');
+  assert.deepEqual([got.vendor, got.settings], ['Philips', {Mode: 'AutoCPAP', MinPressure: 6, MaxPressure: 14}]);
+  assert.deepEqual(got.sessions.map(s => [s.id, s.start - PHILIPS_DAY, s.settings.Mode]), [[42, 0, 'CPAP'], [43, 3600000, 'AutoCPAP']]);
+  assert.deepEqual(got.sessions[1].rawSettings, {'0x00': [2], '0x0d': [60, 140]});
 });
