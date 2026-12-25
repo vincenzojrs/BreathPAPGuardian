@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const REF = 'origin/legacy/portable';
+// Commit della v1 di riferimento (tag v1-portable): si cambia solo con una PR.
+const REF = 'ea99605f5708d1eabe0e0f9a19be01468c77bfd7';
 const root = path.resolve(__dirname, '..');
 
 function extractV1(paths = []) {

@@ -12,7 +12,10 @@ Serve Node 22. Test, dalla radice:
 
 ```sh
 node --test tests/*.test.js
+node tools/check-v1.js
 ```
+
+Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sintetici e, se divergono, indica caso e grandezza. Gira anche in CI. Legge la v1 dal commit fissato in `tools/v1.js`, che deve essere nella cronologia locale.
 
 Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
 
