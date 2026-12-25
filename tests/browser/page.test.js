@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {chromium} = require('playwright');
 const {BACKENDS} = require('./helpers.js');
-const {sampleNight} = require('../synthetic/sample-night.js');
+const {sampleNight, therapyFile} = require('../synthetic/sample-night.js');
 
 // La cartella della SD, scritta su disco perché la si sceglie dal campo della pagina.
 const card = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sd-'));
@@ -55,14 +55,24 @@ for (const name of Object.keys(BACKENDS)) test(`${name}: import dalla cartella, 
     assert.deepEqual([first[0][1], first[0][3], first[0][4], first[0][5], first[0][6]], ['3 h 00 min', '4', '6', '7,67', '6']);
     assert.match(first[0][2], /^\d+ segnali$/);
     assert.deepEqual(first[1].slice(1), ['4 h 00 min', 'solo riepilogo', '-', '-', '-', '-', '-']);
-    assert.match(await page.locator('#status').textContent(), /Importate 2 notti/);
+    assert.match(await page.locator('#status').textContent(), /Importate 2 notti nuove/);
     // Il nome del file escluso si vede come testo.
     assert.match(await page.locator('#errors').textContent(), /<IMG SRC=X>\.EDF/);
     assert.equal(await page.locator('#errors img').count(), 0);
 
     await page.locator('#folder:enabled').setInputFiles(card);
-    await page.waitForFunction(() => /contiene già/.test(document.getElementById('status').textContent));
+    await page.waitForFunction(() => /Importate 0 notti nuove/.test(document.getElementById('status').textContent));
     assert.deepEqual(await rows(page), first);
+    // La scheda con una notte in più.
+    const later = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sd2-'));
+    fs.cpSync(card, later, {recursive: true});
+    fs.writeFileSync(path.join(later, 'DATALOG/20261220/20261221_220000_PLD.edf'), therapyFile('PLD', 0, Date.UTC(2026, 11, 21, 22), 60));
+    await page.locator('#folder:enabled').setInputFiles(later);
+    await page.waitForFunction(() => /Importate 1 notti nuove/.test(document.getElementById('status').textContent));
+    fs.rmSync(later, {recursive: true, force: true});
+    const grown = await rows(page);
+    assert.deepEqual(grown.slice(1), first);
+    assert.equal(grown[0][0], '2026-12-21');
     await page.close();
 
     // Alla riapertura il server portatile è stato riavviato: i dati vengono dal disco.
@@ -74,7 +84,7 @@ for (const name of Object.keys(BACKENDS)) test(`${name}: import dalla cartella, 
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(env.origin + '/app/');
     await page.locator('#nights tbody tr').first().waitFor();
-    assert.deepEqual(await rows(page), first);
+    assert.deepEqual(await rows(page), grown);
     const reads = await page.evaluate(() => window.reads);
     assert.equal(reads.blobs, 0);
     assert.equal(reads.workers, 0);

@@ -21,7 +21,7 @@ api "$url/app/" | grep -q '<title>Sleep Guardian</title>'
 operation=$(api -X POST -d '{"expected":0,"size":4}' "$url/api/import" | sed 's/.*"operation": *"\([0-9a-f]*\)".*/\1/')
 sha=$(printf prova | { command -v sha256sum >/dev/null && sha256sum || shasum -a 256; } | cut -d' ' -f1)
 api -X PUT --data-binary prova "$url/api/import/$operation/source?path=A&name=a&sha256=$sha&reader=prova&imported=1" >/dev/null
-api -X POST -d '{"expected":0,"device":"PAP","imported":1,"sources":["A"],"nights":[{"key":"2026-12-20"}]}' \
+api -X POST -d '{"expected":0,"device":"PAP","serial":"","imported":1,"sources":[{"path":"A","keys":["2026-12-20"]}],"nights":[{"key":"2026-12-20"}]}' \
   "$url/api/import/$operation/commit" >/dev/null
 docker rm -f "$name" >/dev/null
 start

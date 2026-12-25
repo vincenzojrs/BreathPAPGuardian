@@ -45,7 +45,7 @@ const PATH = 'DATALOG/20261220/A_BRP.EDF';
 const begin = async (server, body = {expected: 0, size: DATA.length}) => call(server, 'POST', '/api/import', {body});
 const source = (id, data = DATA, extra = {}) => `/api/import/${id}/source?` + new URLSearchParams(
   {path: PATH, name: 'A_BRP.edf', sha256: sha(data), reader: 'resmed-edf-v1', imported: '1', ...extra});
-const commitBody = (extra = {}) => ({expected: 0, device: 'PAP', imported: 1, sources: [PATH], nights: [NIGHT], ...extra});
+const commitBody = (extra = {}) => ({expected: 0, device: 'PAP', serial: '', imported: 1, sources: [{path: PATH, keys: [NIGHT.key]}], nights: [NIGHT], ...extra});
 const commit = (server, id, extra) => call(server, 'POST', `/api/import/${id}/commit`, {body: commitBody(extra)});
 const catalog = async server => (await call(server, 'GET', '/api/catalog')).json;
 const revision = async server => (await call(server, 'GET', '/api/status')).json.revision;
@@ -65,7 +65,7 @@ test('un import completo diventa visibile solo alla conclusione e resta dopo il 
     assert.deepEqual((await call(server, 'GET', '/api/catalog?from=2026-12-21')).json, []);
     assert.deepEqual((await call(server, 'GET', '/api/catalog?to=2026-12-20')).json, [NIGHT]);
     assert.equal(await revision(server), 1);
-    assert.equal((await begin(server)).json.code, 'ARCHIVE_EXISTS');
+    assert.equal((await begin(server)).json.code, 'CONFLICT');
   }, {dir});
   assert.deepEqual(fs.readdirSync(path.join(dir, 'sources')), [sha(DATA)]);
 });
@@ -118,7 +118,7 @@ test('un originale con impronta errata, troncato o troppo grande non resta', () 
 test('la conclusione rifiuta originali mancanti, revisione diversa e operazione superata', () => withServer(async server => {
   const {json: {operation: first}} = await begin(server);
   await call(server, 'PUT', source(first), {body: DATA});
-  assert.equal((await commit(server, first, {sources: [PATH, 'DATALOG/MANCA.EDF']})).status, 409);
+  assert.equal((await commit(server, first, {sources: [{path: PATH, keys: []}, {path: 'DATALOG/MANCA.EDF', keys: []}]})).status, 409);
   assert.equal((await commit(server, first, {expected: 1})).status, 409);
   assert.equal((await commit(server, first, {nights: []})).status, 400);
   assert.equal((await commit(server, first, {nights: [{usage: 1}]})).status, 400);
@@ -132,7 +132,7 @@ test('la conclusione rifiuta originali mancanti, revisione diversa e operazione 
   await call(server, 'PUT', source(second), {body: DATA});
   await call(server, 'DELETE', `/api/import/${first}`);
   assert.equal((await commit(server, second)).status, 200);
-  assert.equal((await begin(server, {expected: 1, size: 1})).json.code, 'ARCHIVE_EXISTS');
+  assert.equal((await begin(server, {expected: 0, size: 1})).json.code, 'CONFLICT');
 }));
 
 test('una revisione attesa diversa non apre l\'import', () => withServer(async server => {
@@ -170,16 +170,64 @@ test('spazio insufficiente all\'inizio, su un file o alla conclusione: NO_SPACE 
   }, {wrapper: 'import sqlite3\nreal=sqlite3.connect\ndef small(*a,**k):\n db=real(*a,**k); db.execute("PRAGMA max_page_count=64"); return db\nsqlite3.connect=small'});
 });
 
-test('un archivio di una versione più recente non parte e non viene toccato', async () => {
-  const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
-  const db = new DatabaseSync(file);
-  db.exec('PRAGMA user_version=2');
-  db.close();
-  const before = fs.readFileSync(file);
-  await assert.rejects(startServer({dir}), e => /più recente/.test(e.output));
-  assert.deepEqual(fs.readFileSync(file), before);
-  assert.deepEqual(fs.readdirSync(dir), ['archive.sqlite']);
+test('un archivio di un\'altra versione non parte e non viene toccato', async () => {
+  for (const [version, message] of [[3, /più recente/], [1, /versione di prova/]]) {
+    const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
+    const db = new DatabaseSync(file);
+    db.exec('PRAGMA user_version=' + version);
+    db.close();
+    const before = fs.readFileSync(file);
+    await assert.rejects(startServer({dir}), e => message.test(e.output));
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.deepEqual(fs.readdirSync(dir), ['archive.sqlite']);
+  }
 });
+
+test('gli originali conclusi restano dopo un nuovo import scartato, superato o concluso', () => withServer(async server => {
+  const files = () => fs.readdirSync(path.join(server.dir, 'sources')).sort();
+  const sources = async () => (await call(server, 'GET', '/api/sources')).json;
+  const {json: {operation: first}} = await begin(server);
+  await call(server, 'PUT', source(first), {body: DATA});
+  assert.deepEqual(await sources(), []);
+  await commit(server, first);
+  const saved = [{operation: first, path: PATH, name: 'A_BRP.edf', size: DATA.length, sha256: sha(DATA),
+    reader: 'resmed-edf-v1', imported: 1, revision: 1, keys: [NIGHT.key]}];
+  assert.deepEqual(await sources(), saved);
+  // Lo scarto di un'operazione conclusa, per esempio dopo una risposta persa, non tocca nulla.
+  await call(server, 'DELETE', `/api/import/${first}`);
+  const other = Buffer.from('versione nuova');
+  const next = {expected: 1, size: other.length};
+  const {json: {operation: dropped}} = await begin(server, next);
+  await call(server, 'PUT', source(dropped, other), {body: other});
+  await call(server, 'DELETE', `/api/import/${dropped}`);
+  const {json: {operation: abandoned}} = await begin(server, next);
+  await call(server, 'PUT', source(abandoned, other), {body: other});
+  const {json: {operation: second}} = await begin(server, next);
+  assert.deepEqual(await sources(), saved);
+  assert.deepEqual(files(), [sha(DATA)]);
+  assert.deepEqual((await call(server, 'GET', `/api/import/${first}/source?path=${PATH}`)).raw, DATA);
+  await call(server, 'PUT', source(second, other), {body: other});
+  assert.equal((await commit(server, second, {expected: 0, nights: []})).status, 409);
+  const night = {...NIGHT, usage: 4};
+  assert.equal((await commit(server, second, {expected: 1, nights: [night]})).status, 200);
+  assert.deepEqual(await catalog(server), [night]);
+  assert.equal(await revision(server), 2);
+  assert.deepEqual((await sources()).map(s => s.revision).sort(), [1, 2]);
+  assert.deepEqual(files(), [sha(DATA), sha(other)].sort());
+  // Un'operazione scartata con lo stesso contenuto di un originale concluso non ne cancella il file.
+  const {json: {operation: copy}} = await begin(server, {expected: 2, size: DATA.length});
+  await call(server, 'PUT', source(copy), {body: DATA});
+  await call(server, 'DELETE', `/api/import/${copy}`);
+  assert.deepEqual(files(), [sha(DATA), sha(other)].sort());
+  // Senza notti cambiate il catalogo resta com'è.
+  const {json: {operation: third}} = await begin(server, {expected: 2, size: 1});
+  await call(server, 'PUT', source(third), {body: DATA});
+  await call(server, 'PUT', source(third, DATA, {path: 'DATALOG/NON_ELENCATO.EDF'}), {body: DATA});
+  assert.equal((await commit(server, third, {expected: 2, nights: []})).json.code, 'MISSING');
+  const sources_ = [PATH, 'DATALOG/NON_ELENCATO.EDF'].map(p => ({path: p, keys: []}));
+  assert.equal((await commit(server, third, {expected: 2, nights: [], sources: sources_})).status, 200);
+  assert.deepEqual(await catalog(server), [night]);
+}));
 
 test('due server sulla stessa cartella: il secondo non parte', () => withServer(async server => {
   await assert.rejects(startServer({dir: server.dir}), e => /già aperto/.test(e.output));

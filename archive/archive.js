@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Logica comune agli archivi: lettura dei trend dal solo catalogo e import degli originali.
-// Un backend dice solo dove stanno i dati: catalog, exists, begin, save, load, commit, discard.
-import {readEDF,readTags,VERSION} from '../engine/edf.js';
+// Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard.
+// Un originale concluso non si cancella più: un file cambiato è una versione in più.
+import {readEDF,readTags,isSummary,VERSION} from '../engine/edf.js';
 import {buildNights} from '../engine/nights.js';
-import {nightKeys,buildNight,summarizeNight} from '../engine/catalog.js';
+import {nightKeys,onlyDay,buildNight,summarizeNight} from '../engine/catalog.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
 
 export const fail=(code,message,errors=[])=>Object.assign(Error(message),{code,errors});
@@ -33,7 +34,7 @@ export function createArchive(backend){
  }
 
  async function read(files){
-  const errors=[],picked=new Map(),serials=new Set();let ignored=0,empty=0;
+  const errors=[],picked=new Map(),serials=new Set();let ignored=0;
   for(const {path,file} of files){
    const base=path.split('/').at(-1);
    if(hidden(path)){ignored++;continue;}
@@ -46,59 +47,115 @@ export function createArchive(backend){
    else picked.set(logical,file);
   }
   if(serials.size>1)throw fail('TWO_DEVICES','Ci sono file di due apparecchi diversi: un archivio ne contiene uno solo.',errors);
-  const size=[...picked.values()].reduce((sum,file)=>sum+file.size,0);
-  return {picked,errors,ignored,empty,size};
+  return {picked,serials,errors,ignored};
  }
 
- async function store({picked,errors,ignored,empty},operation,onProgress){
-  // In memoria restano solo le notti toccate da ogni file, lo STR e le etichette.
-  const sources=[],tags=[],started=Date.now();let count=0;
+ const id=source=>source.operation+'/'+source.path;
+ // Versione da cui ogni percorso prende i dati. Lo STR vale giorno per giorno: un giorno sparito dall'ultimo resta dal precedente.
+ function current(versions,key){
+  const chosen=new Map();
+  for(const v of [...versions].sort((a,b)=>a.revision-b.revision))if(!isSummary(v.name)||v.keys.includes(key))chosen.set(v.path,v);
+  return [...chosen.values()].filter(v=>v.keys.includes(key)).sort((a,b)=>a.path<b.path?-1:1);
+ }
+ // Scegliendo solo la cartella di una notte il percorso perde DATALOG: vale il file salvato con lo stesso nome.
+ function asStored(picked,stored){
+  const base=path=>path.split('/').at(-1),paths=new Set(stored.map(v=>v.path)),saved=new Map([...paths].map(p=>[base(p),p])),result=new Map();
+  for(const [path,file] of picked){
+   const other=saved.get(base(path));
+   // Un percorso salvato si assegna una volta sola: due file della cartella non diventano uno.
+   const same=other&&!paths.has(path)&&!picked.has(other)&&!result.has(other)&&(other===base(path)||path===base(path));
+   result.set(same?other:path,file);
+  }
+  return result;
+ }
+ // Di una versione in più si salva solo ciò che ha un'impronta nuova ed è leggibile.
+ async function newFiles(picked,stored,onProgress){
+  const latest=new Map();
+  for(const v of [...stored].sort((a,b)=>a.revision-b.revision))latest.set(v.path,v);
+  const fresh=[],errors=[];let present=0,empty=0,count=0;
   for(const [path,file] of [...picked].sort(([a],[b])=>a<b?-1:1)){
    await onProgress?.({phase:'files',done:count++,total:picked.size});
-   const base=path.split('/').at(-1),imported=started+count;let bytes,parsed,labels,keys;
    try{
-    bytes=await file.arrayBuffer();
-    if(base.endsWith('.TGT'))labels=readTags(bytes);else{parsed=readEDF(bytes,file.name);keys=nightKeys(parsed);}
+    const bytes=await file.arrayBuffer();
+    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+    if(latest.get(path)?.sha256===sha256){present++;continue;}
+    const source={path,file,sha256,size:bytes.byteLength,keys:[],previous:latest.get(path)};
+    if(path.endsWith('.TGT'))source.tags=readTags(bytes);
+    else{
+     const parsed=readEDF(bytes,file.name);source.keys=nightKeys(parsed);
+     // In memoria resta solo lo STR: gli altri si rileggono notte per notte.
+     if(parsed.summary)source.parsed=parsed;
+    }
+    fresh.push(source);
    }catch(e){
     if(e.code==='EDF_NO_DATA')empty++;else errors.push({path,message:e.message});
-    continue;
    }
-   const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
-   await backend.save(operation,{path,name:file.name,size:bytes.byteLength,sha256,reader:VERSION,imported},bytes);
-   if(labels)tags.push({path,imported,tags:labels});
-   else sources.push({path,name:file.name,imported,keys,parsed:parsed.summary?parsed:undefined});
   }
-
-  const byNight=new Map();
-  for(const source of sources)for(const key of source.keys){const list=byNight.get(key)??[];list.push(source);byNight.set(key,list);}
-  const nights=[],keys=[...byNight.keys()].sort();
-  for(const [i,key] of keys.entries()){
-   await onProgress?.({phase:'nights',done:i,total:keys.length});
-   const own=[];
-   for(const source of byNight.get(key)){
-    const parsed=source.parsed??readEDF(await backend.load(operation,source.path),source.name);
-    own.push({path:source.path,imported:source.imported,parsed});
-   }
-   const night=buildNight(key,own);
-   if(night)nights.push(summarizeNight(night,own));
-  }
-  if(!nights.length)throw fail('NO_NIGHTS','Nessuna notte leggibile nella cartella scelta.',errors);
-
-  // L'unico passo che rende visibile l'archivio.
-  await backend.commit(operation,{device:buildNights(tags).device,imported:started,sources:[...sources,...tags].map(s=>s.path)},nights);
-  return {nights:nights.length,saved:sources.length+tags.length,ignored,empty,errors};
+  return {fresh,present,empty,errors};
  }
 
- // files: [{path, file}]. Finché l'import non si conclude l'archivio resta vuoto.
+ async function store(state,stored,fresh,serial,onProgress){
+  const operation=await backend.begin(fresh.reduce((sum,f)=>sum+f.size,0),state.revision);
+  try{
+   const added=[],imported=Date.now();
+   for(const [i,f] of fresh.entries()){
+    const source={operation,path:f.path,name:f.file.name,size:f.size,sha256:f.sha256,reader:VERSION,imported:imported+i,revision:state.revision+1,keys:f.keys};
+    await backend.save(operation,source,await f.file.arrayBuffer());
+    added.push(source);
+   }
+
+   const summaries=new Map(fresh.filter(f=>f.parsed).map(f=>[operation+'/'+f.path,f.parsed]));
+   const parsedOf=async v=>summaries.get(id(v))??readEDF(await backend.load(v.operation,v.path),v.name);
+   const day=(parsed,key)=>JSON.stringify(onlyDay(parsed,key).map(p=>p.signals.map(s=>[s.label,Array.from(s.values)])));
+   // Notti coinvolte. Lo STR cambia a ogni lettura della scheda: contano solo i giorni con valori diversi.
+   const affected=new Set();
+   for(const f of fresh){
+    if(!f.parsed){for(const key of [...f.keys,...f.previous?.keys??[]])affected.add(key);continue;}
+    for(const key of f.keys){
+     const old=current(stored.filter(v=>v.path===f.path),key)[0];
+     if(old&&!summaries.has(id(old)))summaries.set(id(old),await parsedOf(old));
+     if(!old||day(summaries.get(id(old)),key)!==day(f.parsed,key))affected.add(key);
+    }
+   }
+
+   const before=new Set((await backend.catalog()).map(n=>n.key)),versions=[...stored,...added],nights=[],keys=[...affected].sort();
+   for(const [i,key] of keys.entries()){
+    await onProgress?.({phase:'nights',done:i,total:keys.length});
+    const own=[];
+    // Stesso ordine di un import unico: per percorso.
+    for(const [n,v] of current(versions,key).entries())own.push({path:v.path,imported:n,parsed:await parsedOf(v)});
+    const night=buildNight(key,own);
+    // Una notte rimasta senza dati tiene il riepilogo di prima.
+    if(night)nights.push(summarizeNight(night,own));
+   }
+   if(!state.revision&&!nights.length)throw fail('NO_NIGHTS','Nessuna notte leggibile nella cartella scelta.');
+
+   const {device}=buildNights(fresh.filter(f=>f.tags).map(f=>({path:f.path,imported:0,tags:f.tags})));
+   // L'unico passo che rende visibile ciò che è nuovo.
+   await backend.commit(operation,{expected:state.revision,device:device==='PAP'&&state.device||device,serial:serial||state.serial,imported,
+    sources:added.map(({path,keys})=>({path,keys}))},nights);
+   const updated=nights.filter(n=>before.has(n.key)).length;
+   return {added:nights.length-updated,updated};
+  }catch(e){
+   await backend.discard(operation).catch(()=>{});
+   throw e?.name==='QuotaExceededError'?fail('NO_SPACE','Spazio insufficiente nel browser.'):e;
+  }
+ }
+
+ // files: [{path, file}]. Finché l'import non si conclude l'archivio resta com'era.
  function importSources(files,{onProgress}={}){
   return navigator.locks.request(backend.lock,async()=>{
-   if(await backend.exists())throw fail('ARCHIVE_EXISTS','L\'archivio contiene già dei dati. L\'aggiunta di nuove notti arriverà più avanti.');
-   const found=await read(files);
-   const operation=await backend.begin(found.size);
-   try{return await store(found,operation,onProgress);}
-   catch(e){
-    await backend.discard(operation).catch(()=>{});
-    throw e?.name==='QuotaExceededError'?fail('NO_SPACE','Spazio insufficiente nel browser.'):e;
+   const state=await backend.state(),{picked,serials,errors,ignored}=await read(files),[serial]=serials;
+   if(serial&&state.serial&&serial!==state.serial)throw fail('OTHER_DEVICE','La cartella è di un altro apparecchio: un archivio ne contiene uno solo.');
+   const stored=await backend.sources(),found=await newFiles(asStored(picked,stored),stored,onProgress);
+   errors.push(...found.errors);
+   try{
+    if(!found.fresh.length&&!state.revision)throw fail('NO_NIGHTS','Nessuna notte leggibile nella cartella scelta.');
+    const nights=found.fresh.length?await store(state,stored,found.fresh,serial,onProgress):{added:0,updated:0};
+    return {...nights,saved:found.fresh.length,replaced:found.fresh.filter(f=>f.previous).length,present:found.present,ignored,empty:found.empty,errors};
+   }catch(e){
+    if(e.code==='NO_NIGHTS')e.errors=errors;
+    throw e;
    }
   });
  }

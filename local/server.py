@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-SCHEMA = 1
+SCHEMA = 2
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css'}
 FILES = {'/' + f.relative_to(ROOT).as_posix(): f
@@ -75,6 +75,9 @@ class Store:
             db.close()
             if version > SCHEMA:
                 sys.exit('L\'archivio è di una versione più recente di Sleep Guardian: non viene toccato.')
+            if version == 1:
+                sys.exit(f'L\'archivio in {folder} è di una versione di prova precedente: non viene toccato. '
+                         'Spostalo altrove e reimporta la scheda SD.')
         self.sources = folder / 'sources'
         self.sources.mkdir(parents=True, exist_ok=True)
         self.handle = open(folder / 'archive.lock', 'a')
@@ -86,10 +89,10 @@ class Store:
         self.db = sqlite3.connect(database, check_same_thread=False, isolation_level=None)
         with self.transaction() as db:
             db.execute('CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, '
-                       'operation TEXT NOT NULL, device TEXT NOT NULL, imported INTEGER NOT NULL)')
+                       'operation TEXT NOT NULL, device TEXT NOT NULL, serial TEXT NOT NULL, imported INTEGER NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS sources (operation TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, '
                        'size INTEGER NOT NULL, sha256 TEXT NOT NULL, reader TEXT NOT NULL, imported INTEGER NOT NULL, '
-                       'PRIMARY KEY (operation, path))')
+                       'revision INTEGER NOT NULL, keys TEXT, PRIMARY KEY (operation, path))')
             db.execute('CREATE TABLE IF NOT EXISTS catalog (key TEXT PRIMARY KEY, payload TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS pending (operation TEXT PRIMARY KEY, expected INTEGER NOT NULL)')
             db.execute(f'PRAGMA user_version = {SCHEMA}')
@@ -134,8 +137,17 @@ class Store:
 
     def status(self):
         with self.transaction() as db:
-            return {'app': 'sleep-guardian', 'version': SCHEMA, 'revision': self.revision(db), 'dataDir': str(self.folder),
-                    'docker': Path('/.dockerenv').exists()}
+            device, serial = db.execute('SELECT device, serial FROM meta').fetchone() or ('', '')
+            return {'app': 'sleep-guardian', 'version': SCHEMA, 'revision': self.revision(db), 'device': device,
+                    'serial': serial, 'dataDir': str(self.folder), 'docker': Path('/.dockerenv').exists()}
+
+    def saved(self):
+        # Solo le versioni definitive: quelle dell'operazione aperta non contano.
+        names = ('operation', 'path', 'name', 'size', 'sha256', 'reader', 'imported', 'revision', 'keys')
+        with self.transaction() as db:
+            rows = db.execute(f'SELECT {", ".join(names)} FROM sources '
+                              'WHERE operation NOT IN (SELECT operation FROM pending)').fetchall()
+        return [{**dict(zip(names, row)), 'keys': json.loads(row[-1])} for row in rows]
 
     def catalog(self, start, end):
         with self.transaction() as db:
@@ -145,12 +157,10 @@ class Store:
     def begin(self, expected, size):
         with self.transaction() as db:
             current = self.revision(db)
-            if current:
-                raise Refused(409, 'ARCHIVE_EXISTS', 'L\'archivio contiene già dei dati. L\'aggiunta di nuove notti arriverà più avanti.')
             if expected != current:
                 raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
-            # Resti di un import interrotto o superato.
-            for (operation,) in db.execute('SELECT operation FROM pending UNION SELECT operation FROM sources').fetchall():
+            # Resti di un import interrotto o superato. Le operazioni concluse non si toccano.
+            for (operation,) in db.execute('SELECT operation FROM pending').fetchall():
                 self.forget(db, operation)
             self.remove_temporary()
             if size > shutil.disk_usage(self.folder).free:
@@ -176,9 +186,10 @@ class Store:
             with self.lock:
                 # Prima il riferimento, poi il file: un arresto in mezzo non lascia originali sconosciuti.
                 with self.transaction() as db:
-                    self.require(db, operation)
-                    db.execute('INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?, ?, ?, ?)',
-                               (operation, source['path'], source['name'], size, sha256, source['reader'], int(source['imported'])))
+                    revision = self.require(db, operation) + 1
+                    db.execute('INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)',
+                               (operation, source['path'], source['name'], size, sha256, source['reader'],
+                                int(source['imported']), revision))
                 os.replace(temporary.name, self.sources / sha256)
         finally:
             try:
@@ -188,31 +199,42 @@ class Store:
 
     def load(self, operation, path):
         with self.transaction() as db:
-            self.require(db, operation)
             row = db.execute('SELECT sha256 FROM sources WHERE operation = ? AND path = ?', (operation, path)).fetchone()
             if not row:
+                self.require(db, operation)
                 raise Refused(404, 'MISSING', 'Originale non trovato.')
             return (self.sources / row[0]).read_bytes()
 
     def commit(self, operation, request):
-        nights, paths = request['nights'], request['sources']
-        if not nights or not paths or not all(re.fullmatch(r'\d{4}-\d{2}-\d{2}', night['key']) for night in nights):
+        nights, sources = request['nights'], request['sources']
+        day = re.compile(r'\d{4}-\d{2}-\d{2}')
+        keys = [night['key'] for night in nights] + [key for source in sources for key in source['keys']]
+        if not sources or not all(day.fullmatch(key) for key in keys):
             raise ValueError('Conclusione incompleta.')
         with self.transaction() as db:
             expected = self.require(db, operation)
             if not request['expected'] == expected == self.revision(db):
                 raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
+            # Un archivio nuovo senza notti non esiste.
+            if not expected and not nights:
+                raise ValueError('Conclusione incompleta.')
             stored = {path: (sha256, size) for path, sha256, size in
                       db.execute('SELECT path, sha256, size FROM sources WHERE operation = ?', (operation,))}
-            for path in paths:
+            for source in sources:
+                path = source['path']
                 file = self.sources / stored[path][0] if path in stored else None
                 if not file or not file.is_file() or file.stat().st_size != stored[path][1]:
                     raise Refused(409, 'MISSING', f'Originale mancante: {path}')
+                db.execute('UPDATE sources SET keys = ? WHERE operation = ? AND path = ?',
+                           (json.dumps(source['keys']), operation, path))
+            # Un originale salvato ma non elencato resterebbe senza i suoi giorni.
+            if db.execute('SELECT 1 FROM sources WHERE operation = ? AND keys IS NULL', (operation,)).fetchone():
+                raise Refused(409, 'MISSING', 'Originali non elencati nella conclusione.')
             for night in nights:
-                db.execute('INSERT INTO catalog VALUES (?, ?)',
+                db.execute('INSERT OR REPLACE INTO catalog VALUES (?, ?)',
                            (night['key'], json.dumps(night, allow_nan=False, separators=(',', ':'))))
-            db.execute('INSERT INTO meta VALUES (1, ?, ?, ?, ?)',
-                       (expected + 1, operation, str(request['device']), int(request['imported'])))
+            db.execute('INSERT OR REPLACE INTO meta VALUES (1, ?, ?, ?, ?, ?)',
+                       (expected + 1, operation, str(request['device']), str(request['serial']), int(request['imported'])))
             db.execute('DELETE FROM pending')
 
     def discard(self, operation):
@@ -277,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(self.store.status())
         if command == 'GET' and path == '/api/catalog':
             return self.reply(200, self.store.catalog(query.get('from', ''), query.get('to', '9999')).encode())
+        if command == 'GET' and path == '/api/sources':
+            return self.json(self.store.saved())
         if command == 'POST' and path == '/api/import':
             request = self.request_json()
             return self.json(self.store.begin(request['expected'], request['size']))

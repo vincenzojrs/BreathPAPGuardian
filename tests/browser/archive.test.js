@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
-const {sampleNight} = require('../synthetic/sample-night.js');
+const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEVE} = require('../synthetic/edf.js');
 
 let browser;
@@ -34,7 +34,7 @@ const importFiles = (page, files) => page.evaluate(list => window.archive.import
 const nights = page => page.evaluate(() => window.archive.listNights());
 
 async function fresh(name, run) {
-  const env = await BACKENDS[name](browser);
+  const env = Object.assign(await BACKENDS[name](browser), {name});
   try { await run(env, await open(env)); } finally { await env.close(); }
 }
 // Lo stesso contratto sui due archivi.
@@ -43,7 +43,7 @@ const only = (name, title, run) => test(`${name}: ${title}`, () => fresh(name, r
 
 both('dopo un import, la riapertura dà le stesse notti', async (env, page) => {
   const {result} = await importFiles(page, sample());
-  assert.deepEqual(result, {nights: 2, saved: sample().length, ignored: 0, empty: 0, errors: []});
+  assert.deepEqual(result, {added: 2, updated: 0, saved: sample().length, replaced: 0, present: 0, ignored: 0, empty: 0, errors: []});
   const first = await nights(page);
   assert.deepEqual(first.map(n => [n.key, n.usage, n.intervals.length]), [['2026-12-19', 4, 0], ['2026-12-20', 3, 3]]);
   assert.ok(first[1].channels.includes('Flow.40ms'));
@@ -70,11 +70,150 @@ both('gli originali sono salvati byte per byte, con percorso logico e impronta',
   assert.deepEqual(stored.sort(byPath), expected.sort(byPath));
 });
 
-both('un secondo import è rifiutato e lascia tutto com\'era', async (env, page) => {
+both('la stessa SD due volte, anche scelta da una sottocartella, non aggiunge nulla', async (env, page) => {
   await importFiles(page, sample());
   const before_ = await env.dump(page);
-  assert.equal((await importFiles(page, sample().slice(0, 2))).code, 'ARCHIVE_EXISTS');
+  const flat = sample().map(f => ({...f, path: f.path.split('/').at(-1)}));
+  for (const files of [sample(), flat]) {
+    assert.deepEqual((await importFiles(page, files)).result,
+      {added: 0, updated: 0, saved: 0, replaced: 0, present: files.length, ignored: 0, empty: 0, errors: []});
+    assert.deepStrictEqual(await env.dump(page), before_);
+  }
+});
+
+const START = Date.UTC(2026, 11, 20, 22);
+const DAYS = Date.UTC(2026, 11, 19, 12);
+const str = minutes => ({path: 'STR.edf', data: summaryFile(DAYS, minutes)});
+const pld = (day, seconds = 60) => {
+  const start = START + (day - 20) * 86400000;
+  return {path: `DATALOG/202612${day}/${stamp(start)}_PLD.edf`, data: therapyFile('PLD', 0, start, seconds)};
+};
+const catalog = async (env, page) => (await env.dump(page)).catalog;
+// Il catalogo che darebbe un import unico degli stessi file.
+async function once(name, files) {
+  let result;
+  await fresh(name, async (env, page) => { await importFiles(page, files); result = await catalog(env, page); });
+  return result;
+}
+
+for (const name of Object.keys(BACKENDS)) test(`${name}: metà SD e poi tutta dà lo stesso catalogo di un import unico`, async () => {
+  await fresh(name, async (env, page) => {
+    const files = sample();
+    await importFiles(page, files.slice(0, 4));
+    const {result} = await importFiles(page, files);
+    assert.deepEqual([result.saved, result.present, result.replaced], [files.length - 4, 4, 0]);
+    assert.deepStrictEqual(await catalog(env, page), await once(name, files));
+  });
+});
+
+for (const name of Object.keys(BACKENDS)) test(`${name}: un file aggiornato e lo STR cambiato in un giorno rigenerano solo le notti coinvolte`, async () => {
+  await fresh(name, async (env, page) => {
+    const before_ = [str([240, 180, 100]), pld(20), pld(21)];
+    await importFiles(page, before_);
+    // Un file cresciuto.
+    let {result} = await importFiles(page, [before_[0], pld(20), pld(21, 120)]);
+    assert.deepEqual([result.added, result.updated, result.saved, result.replaced], [0, 1, 1, 1]);
+    // Lo STR cambia a ogni lettura: qui solo nel terzo giorno.
+    ({result} = await importFiles(page, [str([240, 180, 130]), pld(20), pld(21, 120)]));
+    assert.deepEqual([result.added, result.updated, result.saved, result.replaced], [0, 1, 1, 1]);
+    assert.deepStrictEqual(await catalog(env, page), await once(name, [str([240, 180, 130]), pld(20), pld(21, 120)]));
+    // Le versioni precedenti restano.
+    assert.equal((await env.dump(page)).sources.length, 5);
+  });
+});
+
+both('una SD senza i file vecchi li conserva e li usa, e uno STR accorciato non toglie giorni', async (env, page) => {
+  await importFiles(page, [str([240, 180]), pld(20)]);
+  const later = {path: 'DATALOG/20261220/20261220_230000_PLD.edf', data: therapyFile('PLD', 0, START + 3600000, 60)};
+  // Sulla scheda resta solo il file nuovo, e lo STR non ha più il primo giorno.
+  const short = {path: 'STR.edf', data: summaryFile(DAYS + 86400000, [200])};
+  const {result} = await importFiles(page, [short, later]);
+  assert.deepEqual([result.added, result.updated], [0, 1]);
+  const stored = await catalog(env, page);
+  assert.deepEqual(stored.map(n => [n.key, n.intervals.length]), [['2026-12-19', 0], ['2026-12-20', 2]]);
+  assert.equal(stored[0].usage, 4);
+});
+
+both('un file aggiornato ma illeggibile lascia la versione precedente', async (env, page) => {
+  await importFiles(page, sample());
+  const before_ = await env.dump(page);
+  const {result} = await importFiles(page, [{path: sample()[0].path, data: Buffer.from('troncato')}]);
+  assert.deepEqual([result.saved, result.errors.length], [0, 1]);
   assert.deepStrictEqual(await env.dump(page), before_);
+});
+
+both('un file aggiornato scelto dalla cartella della notte sostituisce quello di prima, in entrambi gli ordini', async (env, page) => {
+  const bare = f => ({...f, path: f.path.split('/').at(-1)});
+  for (const [first, second, day] of [[pld(20), bare(pld(20, 120)), 20], [bare(pld(21)), pld(21, 120), 21]]) {
+    await importFiles(page, [first]);
+    const {result} = await importFiles(page, [second]);
+    assert.deepEqual([result.saved, result.replaced], [1, 1]);
+    const night = (await catalog(env, page)).find(n => n.key === `2026-12-${day}`);
+    assert.ok(Math.abs(night.usage - 120 / 3600) < 1e-9, `${day}: ${night.usage}`);
+  }
+});
+
+const at = (folder, f) => ({...f, path: folder + '/' + f.path.split('/').at(-1)});
+
+both('due file con lo stesso nome non si fondono in uno', async (env, page) => {
+  await importFiles(page, [{...pld(20), path: pld(20).path.split('/').at(-1)}]);
+  const {result} = await importFiles(page, [pld(20, 120), at('DATALOG/20261220 copia', pld(20, 180))]);
+  assert.deepEqual([result.saved, result.present, result.errors], [2, 0, []]);
+});
+
+both('con due copie già salvate, l\'aggiornamento va su quella con lo stesso percorso', async (env, page) => {
+  await importFiles(page, [pld(20)]);
+  await importFiles(page, [pld(20), at('copia', pld(20))]);
+  await importFiles(page, [pld(20, 7200)]);
+  assert.equal((await catalog(env, page))[0].usage, 2);
+});
+
+both('un contenuto uguale a quello di un altro file non lo fa saltare', async (env, page) => {
+  const events = writeEVE({start: START, events: [{onset: 10, duration: 12, text: 'Obstructive apnea'}]});
+  const at = kind => ({path: `DATALOG/20261220/20261220_220000_${kind}.edf`, data: events});
+  await importFiles(page, [pld(20), at('CSL')]);
+  assert.equal((await importFiles(page, [at('EVE')])).result.saved, 1);
+});
+
+both('una copia più vecchia della SD torna a valere, e le versioni restano tutte', async (env, page) => {
+  const old = [str([240, 180]), pld(20)], recent = [str([240, 200]), pld(20, 120)];
+  await importFiles(page, old);
+  await importFiles(page, recent);
+  const {result} = await importFiles(page, old);
+  assert.deepEqual([result.saved, result.replaced, result.updated], [2, 2, 1]);
+  assert.deepStrictEqual(await catalog(env, page), await once(env.name, old));
+  assert.equal((await env.dump(page)).sources.length, 6);
+});
+
+both('la SD di un altro apparecchio è rifiutata', async (env, page) => {
+  const serial = n => text('Identification.tgt', `#SRN ${n}\n#PNA AirSense_10\n`);
+  await importFiles(page, [serial(1), pld(20)]);
+  const before_ = await env.dump(page);
+  assert.equal((await importFiles(page, [serial(2), pld(21)])).code, 'OTHER_DEVICE');
+  assert.deepStrictEqual(await env.dump(page), before_);
+  // Senza numero di serie nella cartella si accetta, e l'archivio ricorda il suo.
+  assert.equal((await importFiles(page, [pld(21)])).result.added, 1);
+  assert.equal((await importFiles(page, [serial(2)])).code, 'OTHER_DEVICE');
+  assert.deepEqual((await env.dump(page)).meta.find(m => m.revision).device, 'AirSense 10');
+});
+
+both('un secondo import interrotto, anche alla conclusione, non tocca ciò che c\'era', async (env, page) => {
+  const first = [str([240, 180]), pld(20)];
+  await importFiles(page, first);
+  const before_ = await env.dump(page);
+  await page.evaluate(list => { window.archive.importSources(window.toFiles(list), {onProgress: p => {
+    if (p.phase === 'nights') { window.stuck = true; return new Promise(() => {}); }
+  }}); }, encode([...first, pld(21)]));
+  await page.waitForFunction(() => window.stuck);
+  await page.close();
+  await env.restart?.();
+  const again = await open(env);
+  const after_ = await env.dump(again);
+  assert.deepStrictEqual(after_.catalog, before_.catalog);
+  assert.deepStrictEqual(after_.meta.filter(m => m.revision), before_.meta);
+  assert.equal((await importFiles(again, [...first, pld(21)])).result.added, 1);
+  assert.equal((await env.dump(again)).sources.length, 3);
+  assert.deepStrictEqual(await catalog(env, again), await once(env.name, [...first, pld(21)]));
 });
 
 both('un import interrotto lascia l\'archivio vuoto e si può rifare senza resti', async (env, page) => {
@@ -86,7 +225,7 @@ both('un import interrotto lascia l\'archivio vuoto e si può rifare senza resti
   const again = await open(env);
   assert.deepEqual(await nights(again), []);
   assert.equal((await env.dump(again)).sources.length, sample().length);
-  assert.equal((await importFiles(again, sample())).result.nights, 2);
+  assert.equal((await importFiles(again, sample())).result.added, 2);
   assert.equal((await env.dump(again)).sources.length, sample().length);
 });
 
@@ -105,7 +244,7 @@ both('i file illeggibili, vuoti, ripetuti o estranei non bloccano gli altri', as
   assert.equal(result.ignored, 2);
   assert.deepEqual(result.errors.map(e => e.path), [files[0].path.toUpperCase(), 'DATALOG/20261220/20261220_230000_BRP.EDF', 'DATALOG/20261222/20261222_220000_EVE.EDF']);
   assert.match(result.errors[0].message, /ripetuto/);
-  assert.equal(result.nights, 2);
+  assert.equal(result.added, 2);
 });
 
 both('due apparecchi, Philips o nessuna notte: nessun archivio', async (env, page) => {
@@ -120,7 +259,7 @@ both('due apparecchi, Philips o nessuna notte: nessun archivio', async (env, pag
   assert.deepEqual(await nights(page), []);
   assert.equal((await env.dump(page)).sources.length, 0);
   await importFiles(page, [...sample(), serial(1)]);
-  assert.equal((await env.dump(page)).meta[0].device, 'AirSense 10');
+  assert.equal((await env.dump(page)).meta.find(m => m.revision).device, 'AirSense 10');
 });
 
 only('browser', 'senza spazio non si salva nulla', async (env, page) => {
@@ -132,17 +271,31 @@ only('browser', 'senza spazio non si salva nulla', async (env, page) => {
 only('browser', 'un archivio di una versione più recente non si apre e non si tocca', async (env, page) => {
   await page.evaluate(() => new Promise(resolve => {
     window.archive.close();
-    const request = indexedDB.open('sleep-guardian', 2);
+    const request = indexedDB.open('sleep-guardian', 3);
     request.onsuccess = () => { request.result.close(); resolve(); };
   }));
   const error = await page.evaluate(async () => (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code));
   assert.equal(error, 'ARCHIVE_NEWER');
 });
 
-both('due import insieme: uno entra, l\'altro è rifiutato', async (env, page) => {
+only('browser', 'un archivio di prova della versione precedente non si apre e non si tocca', async (env, page) => {
+  const outcome = await page.evaluate(async () => {
+    window.archive.close();
+    await new Promise(resolve => { indexedDB.deleteDatabase('sleep-guardian').onsuccess = resolve; });
+    await new Promise(resolve => {
+      const request = indexedDB.open('sleep-guardian', 1);
+      request.onsuccess = () => { request.result.close(); resolve(); };
+    });
+    const code = await (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code);
+    return [code, (await indexedDB.databases()).find(d => d.name === 'sleep-guardian').version];
+  });
+  assert.deepEqual(outcome, ['ARCHIVE_OLD', 1]);
+});
+
+both('due import insieme: il secondo non aggiunge nulla', async (env, page) => {
   const other = await open(env);
   const outcomes = await Promise.all([importFiles(page, sample()), importFiles(other, sample())]);
-  assert.deepEqual(outcomes.map(o => o.code ?? 'ok').sort(), ['ARCHIVE_EXISTS', 'ok']);
+  assert.deepEqual(outcomes.map(o => o.result?.saved).sort((a, b) => a - b), [0, sample().length]);
   assert.equal((await env.dump(page)).sources.length, sample().length);
 });
 
@@ -160,10 +313,21 @@ only('browser', 'lo spazio finito durante la scrittura è segnalato come tale, a
     assert.deepEqual(await nights(page), []);
     assert.equal((await env.dump(page)).sources.length, 0);
   }
+  // Lo stesso al secondo import: resta ciò che c'era.
+  await importFiles(page, sample().slice(0, 3));
+  const before_ = await env.dump(page);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'catalog') throw new DOMException('pieno', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+  });
+  assert.equal((await importFiles(page, sample())).code, 'NO_SPACE');
+  assert.deepStrictEqual(await env.dump(page), before_);
 });
 
 both('escludendo gli zeri cambia la media della frequenza respiratoria', async (env, page) => {
-  const {therapyFile} = require('../synthetic/sample-night.js');
   const values = therapyFile('PLD', 0, Date.UTC(2026, 11, 20, 22), 60, {'RespRate.2s': 0});
   await importFiles(page, [{path: 'DATALOG/20261220/20261220_220000_PLD.edf', data: values}]);
   const mean = excludeZeros => page.evaluate(excludeZeros => window.archive.getTrend({}, ['mean:RespRate.2s'], {excludeZeros}).then(t => t.rows[0]['mean:RespRate.2s']), excludeZeros);
@@ -180,7 +344,7 @@ only('portatile', 'il server chiuso a forza a metà import lascia l\'archivio vu
   await env.restart();
   const again = await open(env);
   assert.deepEqual(await nights(again), []);
-  assert.equal((await importFiles(again, sample())).result.nights, 2);
+  assert.equal((await importFiles(again, sample())).result.added, 2);
   assert.equal((await env.dump(again)).sources.length, sample().length);
   assert.deepEqual(fs.readdirSync(path.join(env.server.dir, 'sources')).sort(),
     [...new Set(sample().map(f => createHash('sha256').update(f.data).digest('hex')))].sort());

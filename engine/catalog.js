@@ -32,7 +32,7 @@ export function nightKeys(p){
  return [...keys].sort();
 }
 // Dello STR si passano solo i record del giorno.
-function onlyDay(p,key){
+export function onlyDay(p,key){
  const records=Array.from({length:p.records},(_,r)=>r).filter(r=>recordKey(p,r)===key);
  return records.map(r=>({...p,start:p.start+r*p.recordDuration*1000,records:1,
   signals:p.signals.map(s=>({...s,values:s.values.slice(r*s.samplesPerRecord,(r+1)*s.samplesPerRecord)}))}));
