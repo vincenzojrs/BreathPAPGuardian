@@ -464,3 +464,12 @@ test('un archivio di versione 4 si converte senza toccare il resto', async () =>
     assert.deepEqual(await catalog(server), [NIGHT]);
   }, {dir});
 });
+
+test('un import aperto prima di un\'esclusione non si conclude', () => withServer(async server => {
+  await imported(server);
+  const {json: {operation}} = await begin(server, {expected: 1, size: DATA.length});
+  await call(server, 'PUT', source(operation), {body: DATA});
+  await exclude(server, 1);
+  assert.equal((await commit(server, operation, {expected: 1})).json.code, 'CONFLICT');
+  assert.deepEqual(await excluded(server), [NIGHT.key]);
+}));
