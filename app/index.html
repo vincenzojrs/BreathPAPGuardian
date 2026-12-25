@@ -59,6 +59,23 @@
     <p id="night-summary"></p>
     <p id="night-status" role="status"></p>
     <ul id="night-problems"></ul>
+    <details id="night-stats" hidden>
+      <summary>Statistiche della notte intera</summary>
+      <label><input id="stats-zeros" type="checkbox"> Escludi gli zeri da frequenza respiratoria, volume e ventilazione</label>
+      <table id="stats">
+        <thead><tr><th>Segnale</th><th>Unità</th><th>Minimo</th><th>Mediana</th><th>95%</th><th>99,5%</th><th>Media</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+    <details id="night-settings">
+      <summary>Impostazioni dell'apparecchio</summary>
+      <p id="settings-note"></p>
+      <table id="settings"><tbody></tbody></table>
+      <details id="raw-settings" hidden>
+        <summary>Tutti i campi</summary>
+        <table id="raw-table"><tbody></tbody></table>
+      </details>
+    </details>
     <div id="night-body" hidden>
       <details open>
         <summary>Segnali</summary>

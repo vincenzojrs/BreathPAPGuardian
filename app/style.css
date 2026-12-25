@@ -1,5 +1,5 @@
 /* Colori e spazi stanno solo qui: il design si sceglie con SG-42. */
-:root { --ink: #1c2b33; --paper: #fff; --line: #d5dee2; --selected: #e6eef2; --curve: #1f6f8b; --event: #b4581a; --error: #a32020; --space: 0.5rem; }
+:root { --ink: #1c2b33; --paper: #fff; --line: #d5dee2; --selected: #e6eef2; --curve: #1f6f8b; --epap: #7a4fa3; --event: #b4581a; --error: #a32020; --space: 0.5rem; }
 body { font-family: system-ui, sans-serif; color: var(--ink); background: var(--paper); margin: calc(var(--space) * 4); }
 table { border-collapse: collapse; margin-top: calc(var(--space) * 2); }
 th, td { border-bottom: 1px solid var(--line); padding: var(--space); text-align: right; }
@@ -28,3 +28,6 @@ summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 .plot .cursor span { position: absolute; top: 0; left: 4px; padding: 0 4px; white-space: nowrap; background: var(--paper); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .plot .cursor.left span { left: auto; right: 5px; }
 .plot .zoom { background: var(--curve); opacity: 0.2; }
+.legend { display: flex; gap: calc(var(--space) * 2); margin: 0 0 0 60px; }
+.legend span::before { content: ""; display: inline-block; width: 1.2em; margin-right: 0.3em; vertical-align: middle; border-top: 3px solid var(--curve); }
+.legend .epap::before { border-color: var(--epap); }

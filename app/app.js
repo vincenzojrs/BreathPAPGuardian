@@ -3,11 +3,12 @@
 import {openArchive} from '../archive/open.js';
 import {createTrend,catalogMetrics} from './trend.js';
 import {createNight} from './night.js';
-import {number,duration} from './format.js';
+import {number,duration,unitName} from './format.js';
 
 const $=id=>document.getElementById(id);
 const status=text=>$('status').textContent=text;
 const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressione media'],['mean:Leak.2s','Perdite medie'],['mean:FlowLim.2s','Limitazione di flusso media']];
+const PHILIPS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:PRS1.Pressure','Pressione media'],['mean:PRS1.TotalLeak','Perdite totali medie']];
 
 const row=(tag,values)=>{const tr=document.createElement('tr');for(const value of values){const cell=document.createElement(tag);cell.textContent=value;tr.append(cell);}return tr;};
 
@@ -15,12 +16,12 @@ const night=createNight({onClose(){$('home').hidden=false;$('open-night').focus(
 const trend=createTrend({onOpen(key){$('home').hidden=true;night.open(key);}});
 
 async function show(archive){
- const nights=await archive.listNights();
- const read=await archive.getTrend({},[...new Set([...catalogMetrics(nights),...COLUMNS.map(([metric])=>metric)])]),{units,rows}=read;
- const heading=([metric,name])=>metric.startsWith('mean:')&&units[metric]?`${name} (${units[metric]==='index'?'indice':units[metric]})`:name;
- $('nights').tHead.replaceChildren(row('th',['Notte','Uso','Dati',...COLUMNS.map(heading)]));
+ const nights=await archive.listNights(),columns=nights.some(n=>n.channels.some(c=>c.startsWith('PRS1.')))?PHILIPS:COLUMNS;
+ const read=await archive.getTrend({},[...new Set([...catalogMetrics(nights),...columns.map(([metric])=>metric)])]),{units,rows}=read;
+ const heading=([metric,name])=>metric.startsWith('mean:')&&units[metric]?`${name} (${unitName(units[metric])})`:name;
+ $('nights').tHead.replaceChildren(row('th',['Notte','Uso','Dati',...columns.map(heading)]));
  const data=nights.map((night,i)=>row('td',[night.key,duration(night.usage),night.channels.length?night.channels.length+' segnali':'solo riepilogo',
-  ...COLUMNS.map(([metric])=>number(rows[i][metric]))]));
+  ...columns.map(([metric])=>number(rows[i][metric]))]));
  $('nights').tBodies[0].replaceChildren(...data.reverse());
  $('nights').hidden=!nights.length;
  night.load(nights.map(n=>n.key));

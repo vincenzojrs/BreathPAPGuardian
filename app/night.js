@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Vista di una notte: richieste al worker, zoom, cursore, eventi, scelta e ordine dei segnali.
 import {createPlot} from './plot.js';
-import {number,duration,clock,eventName,NAMES} from './format.js';
+import {number,duration,clock,eventName,unitName,NAMES} from './format.js';
+import {settingRows,rawRows} from './settings.js';
 
 const $=id=>document.getElementById(id);
-const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','FlowLim.2s'],SHORTEST=200;
+const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','FlowLim.2s','PRS1.Flow','PRS1.Pressure','PRS1.TotalLeak'],SHORTEST=200;
+// Sopra la pressione si disegna l'EPAP, come nella v1.
+const EPAP='EprPress.2s',PRESSURES={'Press.2s':'IPAP','Press.40ms':'Pressione'};
 const nameOf=label=>NAMES[label]??label;
 const item=text=>{const li=document.createElement('li');li.append(text);return li;};
+const row=(tag,values)=>{const tr=document.createElement('tr');tr.append(...values.map(v=>{const cell=document.createElement(tag);cell.textContent=v;return cell;}));return tr;};
 function button(text,label,onclick){const b=document.createElement('button');b.type='button';b.textContent=text;if(label)b.ariaLabel=label;b.onclick=onclick;return b;}
 
 function saved(){
@@ -43,6 +47,10 @@ export function createNight({onClose}){
  const rank=label=>{const i=order.indexOf(label);return i<0?order.length:i;};
  const ordered=()=>labels().sort((a,b)=>rank(a)-rank(b));
  const visible=()=>ordered().filter(label=>shown.has(label));
+ const pressures=name=>PRESSURES[name]&&labels().includes(EPAP);
+ // I segnali da chiedere: quelli scelti e l'EPAP da sovrapporre.
+ const needed=list=>[...new Set([...list,...(list.some(pressures)?[EPAP]:[])])];
+ const unitOf=name=>night.channels.find(c=>c.label===name).unit;
  const save=()=>{try{localStorage.setItem(STORE,JSON.stringify({shown:[...shown],order}));}catch{}};
 
  function wipe(){
@@ -50,6 +58,7 @@ export function createNight({onClose}){
   night=view=cursor=answered=null;history=[];
   for(const {plot} of cards.values())plot.clear();
   $('night-body').hidden=true;$('night-summary').textContent='';$('night-problems').replaceChildren();
+  $('night-stats').hidden=true;clearSettings('');
  }
  async function open(wanted,focus=true){
   wipe();key=wanted;
@@ -60,21 +69,48 @@ export function createNight({onClose}){
   try{night=await ask(signal,'getNight',key);}
   catch(e){if(!signal.aborted)$('night-status').textContent=e.message;return;}
   describe();
-  if(!night.channels.length)return;
-  $('night-body').hidden=false;
-  choices();events();arrange();go(night.origin,night.end-night.origin,false);
+  stats();
+  if(night.channels.length){
+   $('night-body').hidden=false;
+   choices();events();arrange();go(night.origin,night.end-night.origin,false).then(()=>settings(signal));
+  }else settings(signal);
  }
  function describe(){
   const {usage,intervals,origin,end,channels,missing,gaps}=night;
-  $('night-summary').textContent=`${duration(usage)} di uso`+(intervals.length?` · ${intervals.length} ${intervals.length===1?'tratto':'tratti'} · dalle ${clock(origin)} alle ${clock(end)}, ora dell'apparecchio`:'');
+  $('night-summary').textContent=`${duration(usage)} ${night.estimated?'registrate, riepilogo assente':'di uso'}`+(intervals.length?` · ${intervals.length} ${intervals.length===1?'tratto':'tratti'} · dalle ${clock(origin)} alle ${clock(end)}, ora dell'apparecchio`:'');
   $('night-status').textContent=channels.length?'':missing.length||gaps.length?'Nessun segnale leggibile per questa notte.':'Di questa notte c\'è solo il riepilogo: nessun segnale da mostrare.';
   $('night-problems').replaceChildren(...missing.map(({path,message})=>item(`Originale non letto: ${path}. ${message}`)),
    ...gaps.map(([a,b])=>item(`Dati mancanti dalle ${clock(a)} alle ${clock(b)}: all'import c'erano.`)));
  }
  function events(){
-  $('events-note').textContent=!night.events?'Eventi non disponibili.':night.partialEvents?'Elenco incompleto: manca un file degli eventi.':night.events.length?'':'Nessun evento registrato.';
+  $('events-note').textContent=!night.events?'Eventi non disponibili.':night.partialEvents?'Elenco incompleto: mancano gli eventi di una parte della notte.':night.events.length?'':'Nessun evento registrato.';
   $('events').replaceChildren(...(night.events??[]).map(({time,duration,text})=>
    item(button(`${clock(time)} · ${eventName(text)}${duration?` · ${number(duration)} s`:''}`,'',()=>go(time-60000,120000)))));
+ }
+
+ // Dal catalogo: la notte intera, qualunque sia lo zoom.
+ function stats(){
+  const list=Object.entries(night.stats),values=c=>$('stats-zeros').checked&&c.withoutZeros!==undefined?c.withoutZeros:c.all;
+  $('night-stats').hidden=!list.length;
+  $('stats').tBodies[0].replaceChildren(...list.map(([name,c])=>row('td',[nameOf(name),unitName(c.unit),...['min','med','p95','p995','mean'].map(k=>number(values(c)?.[k]))])));
+ }
+ function clearSettings(note){
+  $('settings-note').textContent=note;$('raw-settings').hidden=true;
+  for(const id of ['settings','raw-table'])$(id).tBodies[0].replaceChildren();
+ }
+ // Dopo i grafici, per non farli aspettare.
+ async function settings(signal){
+  if(signal.aborted)return;
+  clearSettings('Lettura delle impostazioni.');
+  let found;
+  try{found=await ask(signal,'getSettings',key);}
+  catch(e){if(!signal.aborted)clearSettings(`Impostazioni non lette. ${e.message}`);return;}
+  if(!found)return clearSettings('Impostazioni non disponibili per questa notte.');
+  $('settings-note').textContent=found.vendor!=='Philips'?'':(found.sessions.length>1?'Impostazioni dell\'ultima sessione: le altre sono nell\'elenco completo. ':'')
+   +'Le perdite totali comprendono lo sfiato della maschera. La pressione Flex è una media, non un\'EPAP misurata.';
+  $('settings').tBodies[0].replaceChildren(...settingRows(found).map(r=>row('td',r)));
+  $('raw-table').tBodies[0].replaceChildren(...rawRows(found).map(r=>row('td',r)));
+  $('raw-settings').hidden=false;
  }
 
  function choices(){
@@ -112,10 +148,16 @@ export function createNight({onClose}){
  function arrange(){
   const list=visible();
   $('plots').replaceChildren(...list.map(name=>{
-   const {element,title,plot}=card(name),{unit}=night.channels.find(c=>c.label===name);
+   const {element,title,plot}=card(name);
    // Tornando visibile non mostra l'intervallo di quando era stato tolto.
    if(!element.isConnected)plot.clear();
-   title.textContent=nameOf(name)+(unit==='index'?' (indice)':` (${unit})`);
+   title.textContent=`${nameOf(name)} (${unitName(unitOf(name))})`;
+   element.querySelector('.legend')?.remove();
+   if(pressures(name)){
+    const legend=document.createElement('p');legend.className='legend';
+    legend.append(...[[PRESSURES[name],'curve'],['EPAP','epap']].map(([text,color])=>{const span=document.createElement('span');span.className=color;span.textContent=text;return span;}));
+    plot.element.before(legend);
+   }
    return element;
   }));
   if(!list.length)$('plots').textContent='Scegli almeno un segnale.';
@@ -130,7 +172,7 @@ export function createNight({onClose}){
   $('span').value=whole?'all':fixed?String(span/1000):'custom';
   $('range').textContent=`${clock(start,span<10000)} - ${clock(view.end,span<10000)}`;
   $('undo-zoom').disabled=!history.length;$('earlier').disabled=start<=night.origin;$('later').disabled=view.end>=night.end;
-  draw();
+  return draw();
  }
  const whole=()=>{if(view&&view.end-view.start<night.end-night.origin)go(night.origin,Infinity);};
  const shift=by=>go(view.start+by*.8*(view.end-view.start),view.end-view.start,false);
@@ -139,14 +181,17 @@ export function createNight({onClose}){
   drawing.abort();
   width=$('plots').clientWidth;
   if(!view||!width)return;
-  const {signal}=drawing=new AbortController(),{start,end}=view,list=visible(),events=night.events??[];
+  const {signal}=drawing=new AbortController(),{start,end}=view,list=visible(),asked=needed(list),events=night.events??[];
+  // I grafici sono larghi uguali. L'EPAP sovrapposta può non averne uno suo.
+  const pixels=list.length?card(list[0]).plot.pixels:0;
   let windows;
-  try{windows=await Promise.all(list.map(name=>ask(signal,'getSignalWindow',key,name,start,end,card(name).plot.pixels)));}
+  try{windows=await Promise.all(asked.map(name=>ask(signal,'getSignalWindow',key,name,start,end,pixels)));}
   catch(e){if(!signal.aborted)$('night-status').textContent=e.message;return;}
   // Anche se le risposte erano già arrivate tutte quando è stata annullata.
   if(signal.aborted)return;
   $('night-status').textContent='';
-  list.forEach((name,i)=>card(name).plot.show({start,end,window:windows[i],events}));
+  const of=name=>windows[asked.indexOf(name)];
+  for(const name of list)card(name).plot.show({start,end,window:of(name),overlay:pressures(name)?of(EPAP):null,events});
   answered=null;follow();
  }
  // Linea, ora e valori si spostano insieme, a risposta arrivata: mai il valore di un altro punto.
@@ -156,15 +201,16 @@ export function createNight({onClose}){
   if(asking||cursor===answered)return;
   const time=answered=cursor,{signal}=opening;
   asking=true;
-  const list=visible();
+  const list=visible(),asked=needed(list);
   let samples=[];
-  try{samples=await ask(signal,'getSamples',key,list,time);}
+  try{samples=await ask(signal,'getSamples',key,asked,time);}
   catch(e){if(!signal.aborted)$('night-status').textContent=e.message;}
   asking=false;
-  if(!signal.aborted&&cursor!==null&&samples.length)list.forEach((name,i)=>{
-   const {unit}=night.channels.find(c=>c.label===name),at=clock(time,view.end-view.start<60000);
-   card(name).plot.cursor(time,`${at} · ${samples[i]?number(samples[i].value)+(unit==='index'?'':' '+unit):'nessun dato'}`);
-  });
+  if(!signal.aborted&&cursor!==null&&samples.length){
+   const at=clock(time,view.end-view.start<60000);
+   const value=name=>{const found=samples[asked.indexOf(name)],unit=unitOf(name);return found?number(found.value)+(unit==='index'?'':' '+unitName(unit)):'nessun dato';};
+   for(const name of list)card(name).plot.cursor(time,[at,...pressures(name)?[`${PRESSURES[name]} ${value(name)}`,`EPAP ${value(EPAP)}`]:[value(name)]].join(' · '));
+  }
   follow();
  }
 
@@ -172,6 +218,7 @@ export function createNight({onClose}){
  $('night-close').onclick=close;
  $('night-previous').onclick=()=>open(keys[keys.indexOf(key)-1]);
  $('night-next').onclick=()=>open(keys[keys.indexOf(key)+1]);
+ $('stats-zeros').onchange=stats;
  $('span').onchange=()=>go(view.start,$('span').value==='all'?Infinity:$('span').value*1000);
  $('earlier').onclick=()=>shift(-1);
  $('later').onclick=()=>shift(1);
