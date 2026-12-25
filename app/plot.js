@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Il grafico di un segnale in un intervallo. Cursore e selezione stanno sopra il canvas: la curva non si ridisegna.
+import {number,clock} from './format.js';
+const HEIGHT=180,LEFT=60,RIGHT=12,TOP=10,BASE=150;
+
+// onZoom(da, a), onPan(inizio), onCursor(istante|null). Tempi in ms.
+export function createPlot({onZoom,onPan,onCursor}){
+ const element=document.createElement('div'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+ const line=document.createElement('div'),label=document.createElement('span'),zoom=document.createElement('div');
+ element.className='plot';line.className='cursor';zoom.className='zoom';line.append(label);line.hidden=zoom.hidden=true;
+ element.append(canvas,line,zoom);
+ let view=null,drag=null;
+ const width=()=>element.clientWidth-LEFT-RIGHT;
+ const xOf=time=>LEFT+(time-view.start)/(view.end-view.start)*width();
+ const timeAt=e=>view.start+Math.max(0,Math.min(1,(e.clientX-element.getBoundingClientRect().left-LEFT)/width()))*(view.end-view.start);
+
+ // shown: {start, end, window, events}, con window come la dà getSignalWindow.
+ function show(shown){
+  view=shown;
+  const {start,end,window:{lo,hi,extremes,segments},events}=view,dpr=devicePixelRatio||1,w=element.clientWidth,css=getComputedStyle(element);
+  canvas.width=Math.round(w*dpr);canvas.height=Math.round(HEIGHT*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='11px system-ui';ctx.fillStyle=css.color;
+  ctx.textAlign='center';
+  for(let i=0;i<5;i++)ctx.fillText(clock(start+(end-start)*i/4,end-start<10000),Math.min(w-34,LEFT+width()*i/4),BASE+18);
+  if(lo===null){ctx.textAlign='left';ctx.fillText('Nessun dato in questo intervallo.',LEFT+8,(TOP+BASE)/2);}
+  const pad=lo===hi?1:(hi-lo)*.08,min=lo-pad,max=hi+pad,y=v=>BASE-(v-min)/(max-min)*(BASE-TOP);
+  if(lo!==null){
+   ctx.textAlign='right';
+   for(let i=0;i<5;i++){const v=min+(max-min)*i/4;ctx.fillStyle=css.color;ctx.fillText(number(v),LEFT-6,y(v)+4);ctx.fillStyle=css.getPropertyValue('--line');ctx.fillRect(LEFT,y(v),width(),1);}
+  }
+  ctx.save();ctx.beginPath();ctx.rect(LEFT,TOP,width(),BASE-TOP);ctx.clip();
+  ctx.strokeStyle=css.getPropertyValue('--event');ctx.setLineDash([4,4]);ctx.beginPath();
+  for(const {time} of events)if(time>=start&&time<=end){ctx.moveTo(xOf(time),TOP);ctx.lineTo(xOf(time),BASE);}
+  ctx.stroke();ctx.setLineDash([]);
+  ctx.strokeStyle=ctx.fillStyle=css.getPropertyValue('--curve');
+  if(extremes){
+   const columns=extremes.length/2,step=width()/columns;
+   for(let i=0;i<columns;i++){
+    let low=extremes[2*i],high=extremes[2*i+1];if(Number.isNaN(low))continue;
+    // Due colonne vicine si toccano, come farebbe la linea tra i loro campioni.
+    if(i&&!Number.isNaN(extremes[2*i-1])){low=Math.min(low,extremes[2*i-1]);high=Math.max(high,extremes[2*i-2]);}
+    ctx.fillRect(LEFT+i*step,y(high)-.5,step,y(low)-y(high)+1);
+   }
+  }else{
+   ctx.beginPath();
+   for(const s of segments){
+    let pen=false;
+    s.values.forEach((v,i)=>{
+     if(Number.isNaN(v)){pen=false;return;}
+     const x=xOf(s.start+i*s.dt*1000);
+     if(pen)ctx.lineTo(x,y(v));
+     // Un campione isolato è un punto, non sparisce.
+     else{ctx.fillRect(x-.75,y(v)-.75,1.5,1.5);ctx.moveTo(x,y(v));}
+     pen=true;
+    });
+   }
+   ctx.stroke();
+  }
+  ctx.restore();
+ }
+ function cursor(time,text=''){
+  line.hidden=!view||time===null||time<view.start||time>view.end;
+  if(line.hidden)return;
+  const x=xOf(time);
+  line.style.left=x+'px';line.classList.toggle('left',x>element.clientWidth/2);label.textContent=text;
+ }
+ function clear(){view=drag=null;canvas.width=canvas.width;cursor(null);zoom.hidden=true;}
+
+ element.onpointerdown=e=>{
+  if(!view||e.button)return;
+  drag={x:e.clientX,time:timeAt(e),pan:e.shiftKey,start:view.start,span:view.end-view.start};
+  element.setPointerCapture(e.pointerId);
+ };
+ element.onpointermove=e=>{
+  if(!view)return;
+  onCursor(timeAt(e));
+  if(drag?.pan)onPan(drag.start-(e.clientX-drag.x)/width()*drag.span);
+  else if(drag){
+   const a=xOf(drag.time),b=xOf(timeAt(e));
+   zoom.hidden=false;zoom.style.left=Math.min(a,b)+'px';zoom.style.width=Math.abs(a-b)+'px';
+  }
+ };
+ element.onpointerup=e=>{
+  const done=drag;drag=null;zoom.hidden=true;
+  if(!done||done.pan||Math.abs(e.clientX-done.x)<5)return;
+  const time=timeAt(e);onZoom(Math.min(done.time,time),Math.max(done.time,time));
+ };
+ element.onpointercancel=()=>{drag=null;zoom.hidden=true;};
+ element.onpointerleave=()=>{if(!drag)onCursor(null);};
+
+ // Colonne in pixel del dispositivo.
+ return {element,show,cursor,clear,get pixels(){return Math.max(1,Math.round(width()*(devicePixelRatio||1)));}};
+}

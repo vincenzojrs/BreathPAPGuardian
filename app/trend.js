@@ -2,10 +2,9 @@
 // Trend: metriche, filtri come nella v1 ed episodi calcolati su richiesta.
 import {movingMean} from '../engine/stats.js';
 import {createChart} from './chart.js';
-import {number,duration} from './format.js';
+import {number,duration,NAMES} from './format.js';
 
 const $=id=>document.getElementById(id);
-const NAMES={'Flow.40ms':'Flusso','Press.40ms':'Pressione ad alta risoluzione','MaskPress.2s':'Pressione in maschera','Press.2s':'Pressione IPAP','EprPress.2s':'Pressione EPAP','Leak.2s':'Perdite','RespRate.2s':'Frequenza respiratoria','TidVol.2s':'Volume corrente','MinVent.2s':'Ventilazione al minuto','TgtVent.2s':'Ventilazione obiettivo','Snore.2s':'Russamento','FlowLim.2s':'Limitazione di flusso'};
 const EPISODES=[
  {metric:'snore',label:'Episodi di russamento',unit:'episodi',channel:'Snore.2s',field:'count',input:'snore-threshold'},
  {metric:'snoreMinutes',label:'Russamento sopra soglia',unit:'min',channel:'Snore.2s',field:'minutes',input:'snore-threshold'},
@@ -22,10 +21,12 @@ function saved(){
  return new Set(['usage']);
 }
 
-export function createTrend(){
+// onOpen(key): si apre la notte scelta nel grafico.
+export function createTrend({onOpen}){
  const chosen=saved(),counted=new Map();
  let archive,nights=[],rows=[],units={},definitions=[],active=[],hovered=null,selected=null,job=null,timer=0,failure='',turn=0,withoutZeros=false;
- const chart=createChart({host:$('chart'),onHover:key=>{hovered=key;readout();},onSelect:key=>{selected=key;readout();}});
+ const chart=createChart({host:$('chart'),onHover:key=>{hovered=key;readout();},onSelect:key=>{selected=key;$('open-night').disabled=key===null;readout();}});
+ $('open-night').onclick=()=>onOpen(selected);
  const threshold=d=>Math.max(0,$(d.input).valueAsNumber||0);
  const id=(key,channel,limit)=>`${key}|${channel}|${limit}`;
  const text=(d,v)=>d.metric==='usage'?duration(v):`${number(v)} ${d.unit}`;
