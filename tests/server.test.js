@@ -171,7 +171,7 @@ test('spazio insufficiente all\'inizio, su un file o alla conclusione: NO_SPACE 
 });
 
 test('un archivio di un\'altra versione non parte e non viene toccato', async () => {
-  for (const [version, message] of [[5, /più recente/], [1, /versione di prova/]]) {
+  for (const [version, message] of [[6, /più recente/], [1, /versione di prova/]]) {
     const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
     const db = new DatabaseSync(file);
     db.exec('PRAGMA user_version=' + version);
@@ -385,7 +385,7 @@ test('un archivio di versione 3 si converte senza toccare il resto', async () =>
   const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
   await withServer(async server => { await imported(server); await save(server, 1); }, {dir});
   let db = new DatabaseSync(file);
-  db.exec('DROP TABLE polar; PRAGMA user_version=3');
+  db.exec('DROP TABLE polar; DROP TABLE excluded; PRAGMA user_version=3');
   db.close();
   await withServer(async server => {
     assert.deepEqual(await recordings(server), []);
@@ -393,7 +393,7 @@ test('un archivio di versione 3 si converte senza toccare il resto', async () =>
     assert.deepEqual(await catalog(server), [NIGHT]);
   }, {dir});
   db = new DatabaseSync(file, {readOnly: true});
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
   db.close();
 });
 
@@ -401,12 +401,12 @@ test('un archivio di versione 2 si converte senza toccare originali e catalogo, 
   const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
   await withServer(imported, {dir});
   const db = new DatabaseSync(file);
-  db.exec('DROP TABLE glasgow; DROP TABLE polar; PRAGMA user_version=2');
+  db.exec('DROP TABLE glasgow; DROP TABLE polar; DROP TABLE excluded; PRAGMA user_version=2');
   db.close();
   const read = () => {
     const db = new DatabaseSync(file, {readOnly: true});
     const result = ['meta', 'sources', 'catalog'].map(t => db.prepare(`SELECT * FROM ${t}`).all().map(row => ({...row})));
-    result.push(db.prepare('PRAGMA user_version').get().user_version, db.prepare("SELECT name FROM sqlite_master WHERE name IN ('glasgow', 'polar')").all().length);
+    result.push(db.prepare('PRAGMA user_version').get().user_version, db.prepare("SELECT name FROM sqlite_master WHERE name IN ('glasgow', 'polar', 'excluded')").all().length);
     db.close();
     return result;
   };
@@ -422,5 +422,45 @@ sqlite3.connect=lambda *a,**k:real(*a,factory=Broken,**k)`;
   await assert.rejects(startServer({dir, wrapper}), e => /interrotta/.test(e.output));
   assert.deepEqual(read(), before);
   await withServer(async server => assert.deepEqual(await saved(server), []), {dir});
-  assert.deepEqual(read(), [...before.slice(0, 3), 4, 2]);
+  assert.deepEqual(read(), [...before.slice(0, 3), 5, 3]);
+});
+
+const excluded = async server => (await call(server, 'GET', '/api/excluded')).json;
+const exclude = (server, expected, key = NIGHT.key, excluded = true) => call(server, 'POST', '/api/excluded', {body: {expected, key, excluded}});
+
+test('una notte si esclude e si ripristina solo sulla revisione attesa, e l\'elenco resta dopo il riavvio', async () => {
+  const dir = tempDir();
+  await withServer(async server => {
+    await imported(server);
+    assert.deepEqual(await excluded(server), []);
+    assert.equal((await exclude(server, 0)).json.code, 'CONFLICT');
+    for (const args of [['2026-12-21'], ['domani'], [3], [NIGHT.key, 'si'], [NIGHT.key, false]])
+      assert.equal((await exclude(server, 1, ...args)).status, 400, JSON.stringify(args));
+    assert.deepEqual(await excluded(server), []);
+    assert.equal(await revision(server), 1);
+    assert.equal((await exclude(server, 1)).status, 200);
+    assert.deepEqual(await excluded(server), [NIGHT.key]);
+    assert.equal(await revision(server), 2);
+  }, {dir});
+  await withServer(async server => {
+    assert.deepEqual(await excluded(server), [NIGHT.key]);
+    // Il catalogo conserva la riga: il filtro è nel client.
+    assert.deepEqual(await catalog(server), [NIGHT]);
+    assert.equal((await exclude(server, 2, NIGHT.key, false)).status, 200);
+    assert.deepEqual(await excluded(server), []);
+    assert.equal(await revision(server), 3);
+  }, {dir});
+});
+
+test('un archivio di versione 4 si converte senza toccare il resto', async () => {
+  const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
+  await withServer(async server => { await imported(server); await save(server, 1); }, {dir});
+  const db = new DatabaseSync(file);
+  db.exec('DROP TABLE excluded; PRAGMA user_version=4');
+  db.close();
+  await withServer(async server => {
+    assert.deepEqual(await excluded(server), []);
+    assert.deepEqual(await saved(server), [RESULT]);
+    assert.deepEqual(await catalog(server), [NIGHT]);
+  }, {dir});
 });

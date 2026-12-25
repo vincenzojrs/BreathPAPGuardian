@@ -32,6 +32,8 @@ export function openPortable({dataDir,docker}){
   discard:operation=>api('DELETE',`/api/import/${operation}`),
   glasgow:()=>json('GET','/api/glasgow'),
   saveGlasgow:(expected,result)=>api('POST','/api/glasgow',JSON.stringify({expected,result})),
+  excluded:()=>json('GET','/api/excluded'),
+  saveExcluded:(expected,key,excluded)=>api('POST','/api/excluded',JSON.stringify({expected,key,excluded})),
   polar:()=>json('GET','/api/polar'),
   savePolar:(expected,row)=>api('POST','/api/polar',JSON.stringify({expected,row}))
  });

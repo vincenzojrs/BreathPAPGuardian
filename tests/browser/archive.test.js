@@ -278,7 +278,7 @@ only('browser', 'senza spazio non si salva nulla', async (env, page) => {
 only('browser', 'un archivio di una versione più recente non si apre e non si tocca', async (env, page) => {
   await page.evaluate(() => new Promise(resolve => {
     window.archive.close();
-    const request = indexedDB.open('sleep-guardian', 5);
+    const request = indexedDB.open('sleep-guardian', 6);
     request.onsuccess = () => { request.result.close(); resolve(); };
   }));
   const error = await page.evaluate(async () => (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code));
@@ -913,6 +913,27 @@ only('browser', 'un archivio di versione 3 si converte tenendo catalogo e Glasgo
   });
   const again = await open(env);
   assert.deepEqual(keys(await nights(again)), ['2026-12-20']);
+});
+
+only('browser', 'un archivio di versione 4 si converte tenendo catalogo, Glasgow e registrazioni', async (env, page) => {
+  await page.evaluate(async () => {
+    window.archive.close();
+    await new Promise(resolve => { indexedDB.deleteDatabase('sleep-guardian').onsuccess = resolve; });
+    await new Promise(resolve => {
+      const request = indexedDB.open('sleep-guardian', 4);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('meta', {keyPath: 'id'});
+        request.result.createObjectStore('sources', {keyPath: ['operation', 'path']});
+        request.result.createObjectStore('catalog', {keyPath: 'key'}).put({key: '2026-12-20', usage: 3, intervals: [], channels: {}});
+        request.result.createObjectStore('glasgow', {keyPath: 'key'});
+        request.result.createObjectStore('polar', {keyPath: 'id'}).put({id: 'a', night: '2026-12-20', start: 1, hidden: false});
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+    });
+  });
+  const again = await open(env);
+  assert.deepEqual(keys(await nights(again)), ['2026-12-20']);
+  assert.equal((await recordings(again)).length, 1);
 });
 
 // La fascia Polar: nove minuti dalle 22 sull'orologio PAP, dentro la notte campione.

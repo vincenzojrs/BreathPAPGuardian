@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-SCHEMA = 4
+SCHEMA = 5
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css'}
 FILES = {'/' + f.relative_to(ROOT).as_posix(): f
@@ -99,6 +99,8 @@ class Store:
             db.execute('CREATE TABLE IF NOT EXISTS glasgow (key TEXT PRIMARY KEY, payload TEXT NOT NULL)')
             # Versione 4: registrazioni Polar. Anche qui solo la tabella vuota.
             db.execute('CREATE TABLE IF NOT EXISTS polar (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+            # Versione 5: notti escluse, in un elenco a parte: un import che riscrive il catalogo non le riabilita.
+            db.execute('CREATE TABLE IF NOT EXISTS excluded (key TEXT PRIMARY KEY)')
             db.execute(f'PRAGMA user_version = {SCHEMA}')
         self.remove_temporary()
 
@@ -193,6 +195,22 @@ class Store:
             if not db.execute('SELECT 1 FROM polar WHERE id = ?', (row['id'],)).fetchone():
                 raise ValueError('Registrazione non presente.')
             self.put_polar(db, row)
+            db.execute('UPDATE meta SET revision = revision + 1')
+
+    def excluded(self):
+        with self.transaction() as db:
+            return [row[0] for row in db.execute('SELECT key FROM excluded ORDER BY key')]
+
+    def save_excluded(self, expected, key, excluded):
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', key) or not isinstance(excluded, bool):
+            raise ValueError('Richiesta non valida.')
+        with self.transaction() as db:
+            if expected != self.revision(db):
+                raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
+            table = 'catalog' if excluded else 'excluded'
+            if not db.execute(f'SELECT 1 FROM {table} WHERE key = ?', (key,)).fetchone():
+                raise ValueError('Notte non presente.')
+            db.execute('INSERT OR IGNORE INTO excluded VALUES (?)' if excluded else 'DELETE FROM excluded WHERE key = ?', (key,))
             db.execute('UPDATE meta SET revision = revision + 1')
 
     def begin(self, expected, size):
@@ -367,6 +385,12 @@ class Handler(BaseHTTPRequestHandler):
         if command == 'POST' and path == '/api/polar':
             request = self.request_json()
             self.store.save_polar(request['expected'], request['row'])
+            return self.json({})
+        if command == 'GET' and path == '/api/excluded':
+            return self.json(self.store.excluded())
+        if command == 'POST' and path == '/api/excluded':
+            request = self.request_json()
+            self.store.save_excluded(request['expected'], request['key'], request['excluded'])
             return self.json({})
         if command == 'POST' and path == '/api/import':
             request = self.request_json()

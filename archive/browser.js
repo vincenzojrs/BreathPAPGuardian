@@ -5,7 +5,7 @@ import {createArchive,fail} from './archive.js';
 const result=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
 const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('Salvataggio annullato'));});
 export async function openArchive(name='sleep-guardian'){
- const opening=indexedDB.open(name,4);let old=false;
+ const opening=indexedDB.open(name,5);let old=false;
  opening.onupgradeneeded=({oldVersion})=>{
   // Gli archivi di prova della versione 1 non si convertono e non si toccano.
   if(oldVersion===1){old=true;opening.transaction.abort();return;}
@@ -17,7 +17,9 @@ export async function openArchive(name='sleep-guardian'){
   // Versione 3: risultati Glasgow. Un archivio 2 riceve solo lo spazio vuoto, o resta com'era.
   if(oldVersion<3)opening.result.createObjectStore('glasgow',{keyPath:'key'});
   // Versione 4: registrazioni Polar.
-  opening.result.createObjectStore('polar',{keyPath:'id'});
+  if(oldVersion<4)opening.result.createObjectStore('polar',{keyPath:'id'});
+  // Versione 5: notti escluse.
+  opening.result.createObjectStore('excluded',{keyPath:'key'});
  };
  const db=await result(opening).catch(e=>{
   if(old)throw fail('ARCHIVE_OLD','L\'archivio di questo browser è di una versione di prova precedente: non viene toccato. Per ricominciare cancella i dati del sito e reimporta la scheda SD.');
@@ -93,6 +95,15 @@ export async function openArchive(name='sleep-guardian'){
    const archive=await result(tx.objectStore('meta').get('archive'));
    if(archive?.revision!==expected){finished.catch(()=>{});tx.abort();throw fail('CONFLICT','L\'archivio è cambiato nel frattempo.');}
    tx.objectStore('glasgow').put(row);
+   await finished;
+  },
+  excluded:async()=>(await read('excluded','getAll')).map(r=>r.key),
+  async saveExcluded(expected,key,excluded){
+   const tx=db.transaction(['meta','excluded'],'readwrite'),finished=done(tx),meta=tx.objectStore('meta');
+   const archive=await result(meta.get('archive'));
+   if(archive?.revision!==expected){finished.catch(()=>{});tx.abort();throw fail('CONFLICT','L\'archivio è cambiato nel frattempo.');}
+   if(excluded)tx.objectStore('excluded').put({key});else tx.objectStore('excluded').delete(key);
+   meta.put({...archive,revision:expected+1});
    await finished;
   },
   polar:()=>read('polar','getAll'),
