@@ -1,6 +1,6 @@
 # Sleep Guardian
 
-Riscrittura di BreathPAPGuardian, in corso: `main` non contiene ancora un'applicazione utilizzabile. Vedi il [piano della 2.0](docs/superpowers/plans/2026-12-22-sleep-guardian-2.md).
+Riscrittura di BreathPAPGuardian, in corso: `main` contiene solo una prima pagina di prova, non ancora un'applicazione da usare. Vedi il [piano della 2.0](docs/superpowers/plans/2026-12-22-sleep-guardian-2.md).
 
 ## Quale versione usare
 
@@ -13,13 +13,25 @@ Serve Node 22. Test, dalla radice:
 ```sh
 node --test tests/*.test.js
 node tools/check-v1.js
+npm ci && npx playwright install chromium
+node --test tests/browser/*.test.js
 ```
 
-Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sintetici e, se divergono, indica caso e grandezza. Gira anche in CI. Legge la v1 dal commit fissato in `tools/v1.js`, che deve essere nella cronologia locale.
+Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sintetici e, se divergono, indica caso e grandezza. Gira anche in CI. Legge la v1 dal commit fissato in `tools/v1.js`, che deve essere nella cronologia locale. Gli ultimi due provano l'archivio e la pagina in Chromium.
+
+## Pagina di prova
+
+Importa la scheda SD ResMed nel browser e mostra le notti. Alla riapertura legge solo il catalogo. Per ora si importa una sola volta: l'aggiunta di notti arriverà dopo, e per ricominciare si cancellano i dati del sito dal browser. Si avvia dalla radice:
+
+```sh
+python3 -m http.server 8766 --bind 127.0.0.1
+```
+
+Poi apri `http://localhost:8766/app/`. I dati restano nel browser, non cifrati: usa dati sintetici finché la 2.0 non è rilasciata. È un avvio provvisorio, il server locale arriva con SG-13.
 
 Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
 
-`engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti, il calcolo Glasgow, le statistiche e le medie mobili.
+`archive/` contiene l'archivio nel browser (IndexedDB), `app/` la pagina. `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili e i riepiloghi per notte.
 
 Nella repository entrano solo dati sintetici. L'esplorazione dei dati non è una diagnosi.
 

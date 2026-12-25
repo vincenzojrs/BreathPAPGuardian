@@ -8,7 +8,7 @@ const {sampleNight, dstSession, summaryFile} = require('../tests/synthetic/sampl
 const {CASES} = require('../tests/synthetic/edge-cases.js');
 const {envelope} = require('../tests/synthetic/dreamstation2.js');
 const {wave, varied} = require('../tests/synthetic/waves.js');
-const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js'), ...require('../engine/stats.js')};
+const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js'), ...require('../engine/stats.js'), ...require('../engine/catalog.js')};
 const enginePhilips = require('../engine/philips.js');
 const engineDS2 = require('../engine/dreamstation2.js');
 const enginePolar = require('../engine/polar.js');
@@ -74,6 +74,18 @@ async function main() {
     const sampleFiles = options => sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => [f.path, f.data, 1]);
     for (const [what, files] of Object.entries({...CASES, completa: sampleFiles(), 'senza BRP': sampleFiles({missing: 'brp'})}))
       sameNights('ResMed, ' + what, buildWith(engine, files), buildWith({readEDF, buildNights}, files));
+    // Riepiloghi del catalogo, notte per notte, contro le statistiche della v1 sulle notti intere.
+    const zeros = /^(RespRate|TidVol|MinVent)/;
+    for (const [what, files] of Object.entries({...CASES, completa: sampleFiles()})) {
+      const parsed = files.map(([name, data, imported]) =>
+        ({path: name, imported, parsed: engine.readEDF(new Uint8Array(data).slice().buffer, path.basename(name))}));
+      const keys = [...new Set(parsed.flatMap(f => engine.nightKeys(f.parsed)))].sort();
+      const actual = keys.map(key => engine.buildNight(key, parsed)).filter(Boolean).map(night => engine.summarizeNight(night, parsed))
+        .map(({key, usage, channels}) => ({key, usage, channels: Object.fromEntries(Object.entries(channels).map(([label, {unit, ...values}]) => [label, values]))}));
+      const expected = buildWith({readEDF, buildNights}, files).nights.map(({key, usage, channels}) => ({key, usage, channels: Object.fromEntries(Object.entries(channels)
+        .map(([label, ch]) => [label, {all: stats(ch), ...(zeros.test(label) && {withoutZeros: stats(ch, true)})}]))}));
+      same('catalogo, ' + what, actual, expected);
+    }
     // Sessione mai chiusa dal ventilatore: solo intestazione, stesso rifiuto.
     // Due forme: con le intestazioni dei segnali e con la sola intestazione principale.
     for (const length of [256 * 6, 256]) {

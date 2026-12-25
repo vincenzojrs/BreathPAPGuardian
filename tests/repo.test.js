@@ -13,7 +13,7 @@ test('nessun file sanitario o locale è tracciato', () => {
 });
 
 test('la pagina iniziale è quella di Sleep Guardian', () => {
-  assert.match(fs.readFileSync(path.join(root, 'web/index.html'), 'utf8'), /<title>Sleep Guardian<\/title>/);
+  assert.match(fs.readFileSync(path.join(root, 'app/index.html'), 'utf8'), /<title>Sleep Guardian<\/title>/);
 });
 
 test('i formati sanitari della v1 sono vietati', () => {
