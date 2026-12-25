@@ -2,13 +2,14 @@
 // Logica comune agli archivi: lettura dei trend dal solo catalogo e import degli originali.
 // Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard.
 // Un originale concluso non si cancella più: un file cambiato è una versione in più.
-import {readEDF,readTags,isSummary,VERSION} from '../engine/edf.js';
-import {buildNights,uncovered} from '../engine/nights.js';
+import {isSummary} from '../engine/edf.js';
+import {buildNights,uncovered,unionIntervals} from '../engine/nights.js';
 import {episodes as count,displayUnit} from '../engine/stats.js';
 import {nightKeys,onlyDay,buildNight,summarizeNight,eventCounts} from '../engine/catalog.js';
 import {signalWindow,sampleAt} from '../engine/window.js';
 import {createCache} from './cache.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
+import {interpret,identify,readerOf,isPhilips,encrypted} from './reader.js';
 
 // Circa cinque notti da 8 ore. Una da 24 ore occupa 38 MB: ci sta sempre.
 const CACHE=64*1024*1024;
@@ -39,21 +40,34 @@ export function createArchive(backend){
    rows:nights.map(night=>Object.fromEntries([['key',night.key],...metrics.map(m=>[m,value(night,m)])]))};
  }
 
- async function read(files){
-  const errors=[],picked=new Map(),serials=new Set();let ignored=0;
+ // Le cartelle degli apparecchi Philips: quelle con PROP.TXT o PROP.BIN.
+ async function philipsFolders(files){
+  const folders=[];
   for(const {path,file} of files){
-   const base=path.split('/').at(-1);
-   if(hidden(path)){ignored++;continue;}
-   if(isProperties(base)||isData(base))throw fail('PHILIPS','I dati Philips non si possono ancora importare.');
-   if(!/\.(edf|tgt)$/i.test(base)){ignored++;continue;}
+   if(hidden(path)||!isProperties(path))continue;
+   try{folders.push({folder:path.slice(0,path.lastIndexOf('/')+1),ds2:encrypted(path),serial:(await identify(path,await file.arrayBuffer())).SRN});}
+   catch(e){throw fail('PHILIPS',`${path}: ${e.message}`);}
+  }
+  return folders.sort((a,b)=>b.folder.length-a.folder.length);
+ }
+ async function read(files){
+  const errors=[],picked=new Map(),folders=await philipsFolders(files),serials=new Set(folders.map(f=>f.serial)),vendors=new Set();let ignored=0;
+  for(const {path,file} of files){
+   const base=path.split('/').at(-1),philips=isPhilips(base);
+   if(hidden(path)||!philips&&!/\.(edf|tgt)$/i.test(base)){ignored++;continue;}
+   vendors.add(philips);
+   const device=philips&&folders.find(f=>path.startsWith(f.folder));
+   if(philips&&!device)throw fail('PHILIPS','Per i dati Philips scegli la cartella che contiene PROP.TXT o PROP.BIN: dice di quale apparecchio sono.');
+   if(isData(base)&&encrypted(base)!==device.ds2)throw fail('PHILIPS',`${path}: il formato Philips non è quello dell'apparecchio indicato in PROP.`);
    // Prima di scartare i percorsi ripetuti: due copie di schede hanno gli stessi nomi.
-   if(/\.tgt$/i.test(base)){const {SRN}=readTags(await file.arrayBuffer().catch(()=>new ArrayBuffer(0)));if(SRN)serials.add(SRN);}
-   const logical=logicalPath(path);
+   if(/\.tgt$/i.test(base)){const {SRN}=await identify(base,await file.arrayBuffer().catch(()=>new ArrayBuffer(0)));if(SRN)serials.add(SRN);}
+   // Philips: dalla cartella dell'apparecchio in giù, qualunque sia quella scelta.
+   const logical=device?path.slice(device.folder.length).toUpperCase():logicalPath(path);
    if(picked.has(logical))errors.push({path:logical,message:'Percorso ripetuto: vale il primo file.'});
    else picked.set(logical,file);
   }
-  if(serials.size>1)throw fail('TWO_DEVICES','Ci sono file di due apparecchi diversi: un archivio ne contiene uno solo.',errors);
-  return {picked,serials,errors,ignored};
+  if(serials.size>1||vendors.size>1)throw fail('TWO_DEVICES','Ci sono file di due apparecchi diversi: un archivio ne contiene uno solo.',errors);
+  return {picked,serials,philips:vendors.has(true),errors,ignored};
  }
 
  const id=source=>source.operation+'/'+source.path;
@@ -86,9 +100,9 @@ export function createArchive(backend){
     const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
     if(latest.get(path)?.sha256===sha256){present++;continue;}
     const source={path,file,sha256,size:bytes.byteLength,keys:[],previous:latest.get(path)};
-    if(path.endsWith('.TGT'))source.tags=readTags(bytes);
+    if(path.endsWith('.TGT')||isProperties(path))source.tags=await identify(path,bytes);
     else{
-     const parsed=readEDF(bytes,file.name);source.keys=nightKeys(parsed);
+     const parsed=await interpret(file.name,bytes);source.keys=nightKeys(parsed);
      // In memoria resta solo lo STR: gli altri si rileggono notte per notte.
      if(parsed.summary)source.parsed=parsed;
     }
@@ -105,13 +119,13 @@ export function createArchive(backend){
   try{
    const added=[],imported=Date.now();
    for(const [i,f] of fresh.entries()){
-    const source={operation,path:f.path,name:f.file.name,size:f.size,sha256:f.sha256,reader:VERSION,imported:imported+i,revision:state.revision+1,keys:f.keys};
+    const source={operation,path:f.path,name:f.file.name,size:f.size,sha256:f.sha256,reader:readerOf(f.file.name),imported:imported+i,revision:state.revision+1,keys:f.keys};
     await backend.save(operation,source,await f.file.arrayBuffer());
     added.push(source);
    }
 
    const summaries=new Map(fresh.filter(f=>f.parsed).map(f=>[operation+'/'+f.path,f.parsed]));
-   const parsedOf=async v=>summaries.get(id(v))??readEDF(await backend.load(v.operation,v.path),v.name);
+   const parsedOf=async v=>summaries.get(id(v))??interpret(v.name,await backend.load(v.operation,v.path));
    const day=(parsed,key)=>JSON.stringify(onlyDay(parsed,key).map(p=>p.signals.map(s=>[s.label,Array.from(s.values)])));
    // Notti coinvolte. Lo STR cambia a ogni lettura della scheda: contano solo i giorni con valori diversi.
    const affected=new Set();
@@ -151,9 +165,11 @@ export function createArchive(backend){
  // files: [{path, file}]. Finché l'import non si conclude l'archivio resta com'era.
  function importSources(files,{onProgress}={}){
   return navigator.locks.request(backend.lock,async()=>{
-   const state=await backend.state(),{picked,serials,errors,ignored}=await read(files),[serial]=serials;
-   if(serial&&state.serial&&serial!==state.serial)throw fail('OTHER_DEVICE','La cartella è di un altro apparecchio: un archivio ne contiene uno solo.');
-   const stored=await backend.sources(),found=await newFiles(asStored(picked,stored),stored,onProgress);
+   const state=await backend.state(),{picked,serials,philips,errors,ignored}=await read(files),[serial]=serials;
+   const stored=await backend.sources(),other=picked.size&&stored.some(v=>isPhilips(v.name)!==philips);
+   if(other||serial&&state.serial&&serial!==state.serial)throw fail('OTHER_DEVICE','La cartella è di un altro apparecchio: un archivio ne contiene uno solo.');
+   // I percorsi Philips sono già gli stessi da qualunque cartella.
+   const found=await newFiles(philips?picked:asStored(picked,stored),stored,onProgress);
    errors.push(...found.errors);
    try{
     if(!found.fresh.length&&!state.revision)throw fail('NO_NIGHTS','Nessuna notte leggibile nella cartella scelta.');
@@ -173,7 +189,7 @@ export function createArchive(backend){
   const own=[],missing=[];
   for(const v of versions){
    if(!v.keys.includes(key))continue;
-   try{own.push({path:v.path,imported:own.length,parsed:readEDF(await backend.load(v.operation,v.path,signal),v.name)});}
+   try{own.push({path:v.path,imported:own.length,parsed:await interpret(v.name,await backend.load(v.operation,v.path,signal))});}
    catch(e){
     // Senza server non risponde nessuna notte: non è un problema di questa.
     if(e.code==='SERVER_GONE')throw e;
@@ -197,37 +213,65 @@ export function createArchive(backend){
  }
 
  // Notti aperte, con i campioni. Valgono per la revisione dell'archivio in cui sono state lette.
- const cache=createCache(CACHE);let revision=null,files=[];
+ const cache=createCache(CACHE);let revision=null,files=[],summaries=[];
  async function openNight(key,signal){
   const found=cache.get(key);if(found)return found;
   const from=revision,[entry]=await backend.catalog({from:key,to:key});
   if(!entry)throw fail('NO_NIGHT',`La notte ${key} non è nell'archivio.`);
   const {own,missing}=await originals(key,files,signal),night=buildNight(key,own),channels=night?.channels??{};
   // Asse e uso vengono dal catalogo: un originale perso non li cambia. Il primo segnale è quello che dà gli intervalli, come in buildNights.
-  const main=['Flow.40ms','Press.2s'].find(label=>entry.channels[label])??Object.keys(entry.channels)[0];
-  const covered=(channels[main]?.segments??[]).map(s=>[s.start,s.start+s.values.length*s.dt*1000]);
+  const main=['Flow.40ms','PRS1.Flow','Press.2s'].find(label=>entry.channels[label])??Object.keys(entry.channels)[0];
+  const span=s=>[s.start,s.start+s.values.length*s.dt*1000];
+  const segments=channels[main]?.segments??[],covered=segments.map(span);
+  // Una sessione Philips può non avere mai avuto il flusso: manca solo se all'import i campioni erano di più.
+  const lost=segments.reduce((sum,s)=>sum+s.values.length,0)<(entry.channels[main]?.all?.count??0);
   // Nel browser un file sparito non è più in elenco: gli eventi in meno si riconoscono dal conteggio dell'import.
-  const counts=night&&eventCounts(night,own),known=entry.events;
-  const partialEvents=!!counts&&(missing.some(({path})=>/_EVE\./.test(path))||!!known&&(counts.apnea<known.apnea||counts.hypopnea<known.hypopnea));
-  const opened={channels,summary:{key,usage:entry.usage,intervals:entry.intervals,origin:entry.intervals[0]?.[0]??null,end:entry.intervals.at(-1)?.[1]??null,
-   events:counts?night.events.map(({time,duration,text})=>({time,duration,text})):null,partialEvents,
-   channels:Object.values(channels).map(({label,unit})=>({label,unit:displayUnit(unit)})),missing,gaps:uncovered(entry.intervals,covered)}};
+  const counts=night&&eventCounts(night,own),before=entry.events;
+  const philips=night?.vendor==='Philips',events=(philips?night.eventCoverage.length||night.events.length:counts)?night.events.map(({time,duration,text})=>({time,duration,text})):null;
+  const partialEvents=philips?!!events&&!night.eventsComplete:!!counts&&(missing.some(({path})=>/_EVE\./.test(path))||!!before&&(counts.apnea<before.apnea||counts.hypopnea<before.hypopnea));
+  // Una sessione Philips senza il suo .001 non conta nell'uso, ma si deve vedere.
+  const known=new Set(night?.sessionSettings.map(s=>s.id));
+  const loose=philips?Object.values(channels).flatMap(ch=>ch.segments).filter(s=>!entry.intervals.length||!known.has(s.sessionId)).map(span):[];
+  const unsummarized=uncovered(unionIntervals(loose),entry.intervals),shown=unionIntervals([...entry.intervals,...unsummarized]);
+  const lostSummary=missing.some(({path})=>/\.[0B]01$/.test(path)),estimated=philips&&!night.hasTherapySummary&&!lostSummary&&!entry.events;
+  const opened={channels,sessions:night?.sessionSettings??[],summary:{key,usage:entry.usage,intervals:entry.intervals,origin:shown[0]?.[0]??null,end:shown.at(-1)?.[1]??null,
+   events,partialEvents,estimated,unsummarized:estimated||lostSummary?[]:unsummarized,vendor:files.some(v=>isPhilips(v.name))?'Philips':'ResMed',
+   // Calcolate all'import, sulla notte intera.
+   stats:entry.channels,
+   channels:Object.values(channels).map(({label,unit})=>({label,unit:displayUnit(unit)})),missing,gaps:lost?uncovered(entry.intervals,covered):[]}};
   signal?.throwIfAborted();
   // Una lettura iniziata prima di un import non vale più.
   if(from===revision)cache.set(key,opened,Object.values(channels).reduce((sum,ch)=>ch.segments.reduce((n,s)=>n+s.values.byteLength,sum),0));
   return opened;
  }
- async function getNight(key,signal){
+ // Dopo un import valgono i file nuovi.
+ async function renew(signal){
   const now=(await backend.state()).revision;
   if(now!==revision){
-   const versions=latest((await backend.sources()).filter(v=>!isSummary(v.name)));
+   const versions=await backend.sources();
    signal?.throwIfAborted();
-   cache.clear();files=versions;revision=now;
+   cache.clear();files=latest(versions.filter(v=>!isSummary(v.name)));summaries=versions.filter(v=>isSummary(v.name));revision=now;
   }
   signal?.throwIfAborted();
+ }
+ async function getNight(key,signal){
+  await renew(signal);
   // Un originale non letto si ritenta a ogni apertura.
   if(cache.get(key)?.summary.missing.length)cache.delete(key);
   return (await openNight(key,signal)).summary;
+ }
+ // Impostazioni dell'apparecchio: dal giorno dello STR, o dalle sessioni Philips. null se non ci sono.
+ async function getSettings(key,signal){
+  await renew(signal);
+  const {sessions}=await openNight(key,signal);
+  if(sessions.length)return {vendor:'Philips',settings:sessions.at(-1).settings,sessions:sessions.map(({id,start,settings,rawSettings})=>({id,start,settings,rawSettings}))};
+  // Con più STR vale l'ultimo, come nel catalogo.
+  const source=current(summaries,key).at(-1);
+  if(!source)return null;
+  try{
+   const night=buildNight(key,[{path:source.path,imported:0,parsed:await interpret(source.name,await backend.load(source.operation,source.path,signal))}]);
+   return {vendor:'ResMed',settings:night.settings,summary:night.summary};
+  }catch(e){signal?.throwIfAborted();throw Error(`${source.path}: ${e.message}`);}
  }
  async function getSignalWindow(key,label,start,end,pixels,signal){
   signal?.throwIfAborted();
@@ -239,5 +283,5 @@ export function createArchive(backend){
   return labels.map(label=>channels[label]?sampleAt(channels[label],time):null);
  }
 
- return {listNights,getTrend,getNight,getSignalWindow,getSamples,episodes,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ return {listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }

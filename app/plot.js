@@ -14,10 +14,11 @@ export function createPlot({onZoom,onPan,onCursor}){
  const xOf=time=>LEFT+(time-view.start)/(view.end-view.start)*width();
  const timeAt=e=>view.start+Math.max(0,Math.min(1,(e.clientX-element.getBoundingClientRect().left-LEFT)/width()))*(view.end-view.start);
 
- // shown: {start, end, window, events}, con window come la dà getSignalWindow.
+ // shown: {start, end, window, overlay, events}, con window e overlay come li dà getSignalWindow. Una scala sola per i due.
  function show(shown){
   view=shown;
-  const {start,end,window:{lo,hi,extremes,segments},events}=view,dpr=devicePixelRatio||1,w=element.clientWidth,css=getComputedStyle(element);
+  const {start,end,window,overlay,events}=view,both=[window,overlay].filter(w=>w&&w.lo!==null),dpr=devicePixelRatio||1,w=element.clientWidth,css=getComputedStyle(element);
+  const lo=both.length?Math.min(...both.map(w=>w.lo)):null,hi=both.length?Math.max(...both.map(w=>w.hi)):null;
   canvas.width=Math.round(w*dpr);canvas.height=Math.round(HEIGHT*dpr);
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='11px system-ui';ctx.fillStyle=css.color;
   ctx.textAlign='center';
@@ -30,30 +31,35 @@ export function createPlot({onZoom,onPan,onCursor}){
    for(let i=0;i<5;i++){const v=min+(max-min)*i/4;ctx.fillStyle=css.color;ctx.fillText(number(v),LEFT-6,y(v)+4);ctx.fillStyle=css.getPropertyValue('--line');ctx.fillRect(LEFT,y(v),width(),1);}
   }
   ctx.save();ctx.beginPath();ctx.rect(LEFT,TOP,width(),BASE-TOP);ctx.clip();
-  ctx.strokeStyle=ctx.fillStyle=css.getPropertyValue('--curve');
-  if(extremes){
-   const columns=extremes.length/2,step=width()/columns;
-   for(let i=0;i<columns;i++){
-    let low=extremes[2*i],high=extremes[2*i+1];if(Number.isNaN(low))continue;
-    // Due colonne vicine si toccano, come farebbe la linea tra i loro campioni.
-    if(i&&!Number.isNaN(extremes[2*i-1])){low=Math.min(low,extremes[2*i-1]);high=Math.max(high,extremes[2*i-2]);}
-    ctx.fillRect(LEFT+i*step,y(high)-.5,step,y(low)-y(high)+1);
+  const curve=({extremes,segments},color)=>{
+   ctx.strokeStyle=ctx.fillStyle=css.getPropertyValue(color);
+   if(extremes){
+    const columns=extremes.length/2,step=width()/columns;
+    for(let i=0;i<columns;i++){
+     let low=extremes[2*i],high=extremes[2*i+1];if(Number.isNaN(low))continue;
+     // Due colonne vicine si toccano, come farebbe la linea tra i loro campioni.
+     if(i&&!Number.isNaN(extremes[2*i-1])){low=Math.min(low,extremes[2*i-1]);high=Math.max(high,extremes[2*i-2]);}
+     ctx.fillRect(LEFT+i*step,y(high)-.5,step,y(low)-y(high)+1);
+    }
+   }else{
+    ctx.beginPath();
+    for(const s of segments){
+     let pen=false;
+     // Un intervallo Philips è un tratto orizzontale lungo quanto dura.
+     if(s.step){s.values.forEach((v,i)=>{ctx.moveTo(xOf(s.start+i*s.dt*1000),y(v));ctx.lineTo(xOf(s.start+(i+1)*s.dt*1000),y(v));});continue;}
+     s.values.forEach((v,i)=>{
+      if(Number.isNaN(v)){pen=false;return;}
+      const x=xOf(s.start+i*s.dt*1000);
+      if(pen)ctx.lineTo(x,y(v));
+      // Un campione isolato è un punto, non sparisce.
+      else{ctx.fillRect(x-.75,y(v)-.75,1.5,1.5);ctx.moveTo(x,y(v));}
+      pen=true;
+     });
+    }
+    ctx.stroke();
    }
-  }else{
-   ctx.beginPath();
-   for(const s of segments){
-    let pen=false;
-    s.values.forEach((v,i)=>{
-     if(Number.isNaN(v)){pen=false;return;}
-     const x=xOf(s.start+i*s.dt*1000);
-     if(pen)ctx.lineTo(x,y(v));
-     // Un campione isolato è un punto, non sparisce.
-     else{ctx.fillRect(x-.75,y(v)-.75,1.5,1.5);ctx.moveTo(x,y(v));}
-     pen=true;
-    });
-   }
-   ctx.stroke();
-  }
+  };
+  curve(window,'--curve');if(overlay)curve(overlay,'--epap');
   // Sopra la curva: il flusso di una notte intera le coprirebbe.
   ctx.strokeStyle=css.getPropertyValue('--event');ctx.setLineDash([4,4]);ctx.beginPath();
   for(const {time} of events)if(time>=start&&time<=end){ctx.moveTo(xOf(time),TOP);ctx.lineTo(xOf(time),BASE);}

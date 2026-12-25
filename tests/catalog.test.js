@@ -58,3 +58,45 @@ test('una notte per volta dà le stesse notti di tutti i file insieme', () => {
     assert.deepStrictEqual(single, whole, what);
   }
 });
+
+const Philips = require('../engine/philips.js');
+const {chunk, summary, eventFile, start} = require('./synthetic/philips.js');
+const philips = (bytes, ext, id = '0000002A') => ({path: `P0/${id}.${ext}`, imported: 0, parsed: Philips.parse(bytes, `${id}.${ext}`)});
+const session = summary({on: 0, use: 120});
+const noon = Date.UTC(2024, 0, 2, 12) / 1000;
+const PHILIPS = {
+  completa: [philips(session, '001'), philips(eventFile(), '002'), philips(chunk(5), '005')],
+  'copertura parziale': [philips(session, '001'), philips(eventFile(), '002'), philips(summary({start: start + 3600, id: 43, on: 0, use: 120}), '001', '0000002B')],
+  'solo flusso ed eventi': [philips(eventFile(), '002'), philips(chunk(5), '005')],
+  'a cavallo delle 12': [philips(summary({start: noon - 60, on: 0, use: 120}), '001'), philips(eventFile({start: noon - 60}), '002'), philips(chunk(5, [], {start: noon - 1}), '005')],
+  'sessione cominciata il giorno prima': [philips(summary({start: noon - 60, on: 100, use: 120}), '001')],
+};
+
+test('Philips: conteggi solo con la copertura completa, altrimenti non si sanno', () => {
+  const [night] = summaries(PHILIPS.completa);
+  // Apnea ostruttiva, apnea a vie aperte e ipopnea.
+  assert.deepEqual(night.events, {apnea: 2, hypopnea: 1});
+  close(night.usage, 120 / 3600);
+  assert.equal(night.channels['PRS1.TotalLeak'].unit, 'L/min');
+  assert.equal(night.channels['PRS1.TotalLeak'].all.mean, 25);
+  for (const partial of ['copertura parziale', 'solo flusso ed eventi']) assert.equal(summaries(PHILIPS[partial])[0].events, null, partial);
+});
+
+test('Philips: eventi di una sessione senza riepilogo rendono il conteggio non disponibile', () => {
+  const loose = {start: start + 3600, id: 43}, night = more => summaries([...PHILIPS.completa, ...more])[0];
+  assert.equal(night([philips(eventFile(loose), '002', '0000002B')]).events, null);
+  // Con il suo riepilogo si contano tutti. Il solo flusso non aggiunge eventi.
+  assert.deepEqual(night([philips(eventFile(loose), '002', '0000002B'), philips(summary({...loose, on: 0, use: 120}), '001', '0000002B')]).events, {apnea: 4, hypopnea: 2});
+  assert.deepEqual(night([philips(chunk(5, [], loose), '005', '0000002B')]).events, {apnea: 2, hypopnea: 1});
+});
+
+test('Philips: una notte per volta dà le stesse notti di tutti i file insieme, anche a cavallo delle 12', () => {
+  for (const [what, files] of Object.entries(PHILIPS)) {
+    const keys = [...new Set(files.flatMap(f => nightKeys(f.parsed)))].sort();
+    const single = keys.map(key => buildNight(key, files.filter(f => nightKeys(f.parsed).includes(key)))).filter(Boolean);
+    assert.deepStrictEqual(single, buildNights(files).nights, what);
+  }
+  const halves = summaries(PHILIPS['a cavallo delle 12']);
+  assert.deepEqual(halves.map(n => n.key), ['2024-01-01', '2024-01-02']);
+  for (const half of halves) close(half.usage, 60 / 3600);
+});

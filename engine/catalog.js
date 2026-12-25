@@ -7,8 +7,9 @@ const recordKey=(p,r)=>nightKey(p.start+r*p.recordDuration*1000);
 // Come nella v1: solo per questi segnali lo zero può valere "nessuna misura".
 const ZEROS=/^(RespRate|TidVol|MinVent)/;
 // Come nella v1: senza un file EVE leggibile gli eventi non si sanno, non sono zero.
+// Philips: contano solo se gli eventi coprono tutto l'uso e, a differenza della v1, se vengono tutti da sessioni con il riepilogo.
 export function eventCounts(night,files){
- const known=night.events.some(e=>/apnea|hypopnea/i.test(e.text))||files.some(f=>f.parsed&&!f.parsed.summary&&/EVE/i.test(f.parsed.name)&&nightKey(f.parsed.start)===night.key);
+ const known=night.vendor==='Philips'?night.eventsComplete&&night.events.every(e=>night.sessionSettings.some(s=>s.id===e.sessionId)):night.events.some(e=>/apnea|hypopnea/i.test(e.text))||files.some(f=>f.parsed&&!f.parsed.summary&&/EVE/i.test(f.parsed.name)&&nightKey(f.parsed.start)===night.key);
  if(!known)return null;
  const apnea=night.events.filter(e=>/apnea/i.test(e.text)&&!/hypopnea/i.test(e.text)).length;
  return {apnea,hypopnea:night.events.filter(e=>/hypopnea/i.test(e.text)).length};
@@ -26,8 +27,12 @@ export function nightKeys(p){
   duration?.values.forEach((v,i)=>{if(Number.isFinite(v))keys.add(recordKey(p,Math.floor(i/duration.samplesPerRecord)));});
  }else{
   keys.add(nightKey(p.start));
-  for(const s of p.signals)for(let t=Date.parse(nightKey(s.start)),end=Date.parse(nightKey(s.start+s.values.length*s.dt*1000));t<=end;t+=DAY)keys.add(new Date(t).toISOString().slice(0,10));
+  const span=(a,b)=>{for(let t=Date.parse(nightKey(a)),end=Date.parse(nightKey(b));t<=end;t+=DAY)keys.add(new Date(t).toISOString().slice(0,10));};
+  for(const s of p.signals)span(s.start,s.start+s.values.length*s.dt*1000);
   for(const e of p.events)keys.add(nightKey(e.time));
+  // Philips: sessioni e copertura possono finire nella notte dopo.
+  for(const s of p.sessions??[])keys.add(nightKey(s.start));
+  for(const [a,b] of [...(p.sessions??[]).flatMap(s=>s.intervals),...p.eventCoverage??[]])span(a,b);
  }
  return [...keys].sort();
 }

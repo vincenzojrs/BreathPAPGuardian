@@ -9,6 +9,8 @@ const path = require('node:path');
 const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
+const {writeEDF} = require('../synthetic/edf.js');
+const {philipsCard, flow, events: philipsEvents, later, laterSummary} = require('../synthetic/philips-card.js');
 
 const START = Date.UTC(2026, 11, 20, 22);
 let browser;
@@ -130,9 +132,14 @@ for (const scale of [1, 2]) both(`dalla barra al flusso, poi fino ai campioni, a
   // Flusso da -30 a 30 con un margine dell'8%: da 19,7 a 140,3 px. Vuoto tra 1:00 e 1:15 di registrazione.
   near(await curve(page, 'Flow.40ms', 0.1), [20, 140], 'flusso intero');
   assert.equal(await curve(page, 'Flow.40ms', 4000 / 12600), null);
-  // Pressione 6, 8 e 10: in basso, al centro, in alto.
-  near(await curve(page, 'Press.2s', 0.1), [140, 140], 'pressione 6');
-  near(await curve(page, 'Press.2s', 0.5), [80, 80], 'pressione 8');
+  // Una scala sola per EPAP 4 e IPAP 6, 8 e 10: da 3,52 a 10,48.
+  near(await curve(page, 'Press.2s', 0.1), [100, 100], 'pressione 6');
+  near(await curve(page, 'Press.2s', 0.5), [60, 60], 'pressione 8');
+  for (const fraction of [0.1, 0.5, 0.95]) near(await curve(page, 'Press.2s', fraction, '--epap'), [140, 140], 'EPAP 4');
+  assert.equal(await curve(page, 'Press.2s', 4000 / 12600, '--epap'), null);
+  assert.equal(await curve(page, 'Flow.40ms', 0.1, '--epap'), null);
+  assert.equal(await page.locator('.signal[data-signal="Press.2s"] .legend').textContent(), 'IPAPEPAP');
+  assert.equal(await page.locator('.signal[data-signal="Flow.40ms"] .legend').count(), 0);
   near(await curve(page, 'Press.2s', 0.95), [20, 20], 'pressione 10');
 
   // La linea dell'evento a 600 s sta sopra il flusso.
@@ -207,12 +214,12 @@ test('il cursore dice il campione, le curve non si ridisegnano, nelle lacune res
       const seconds = (x - box.x - 60) / (box.width - 72) * 12600, tract = seconds < 3600 ? 0 : seconds < 9900 ? 4500 : 10800;
       const index = Math.round((seconds - tract) / 0.04);
       assert.equal(value, index % 100 < 50 ? '30 L/min' : '-30 L/min', `${fraction} ${clock}`);
-      assert.equal(shown['Press.2s'], `${clock} · ${{0: 6, 4500: 8, 10800: 10}[tract]} cmH2O`);
+      assert.equal(shown['Press.2s'], `${clock} · IPAP ${{0: 6, 4500: 8, 10800: 10}[tract]} cmH2O · EPAP 4 cmH2O`);
       assert.match(shown['FlowLim.2s'], /· 0(,2)?$/);
     }
     // Lacuna tra le 23:00 e le 23:15.
     const gap = await hover(page, 'Press.2s', 4050 / 12600);
-    for (const signal of DEFAULTS) assert.match(gap[signal], /^23:07:[23]\d · nessun dato$/);
+    for (const signal of DEFAULTS) assert.match(gap[signal], signal === 'Press.2s' ? /^23:07:[23]\d · IPAP nessun dato · EPAP nessun dato$/ : /^23:07:[23]\d · nessun dato$/);
     const lines = await page.locator('.cursor').evaluateAll(list => new Set(list.map(e => e.style.left)).size);
     assert.equal(lines, 1);
 
@@ -240,14 +247,14 @@ test('una risposta in ritardo del cursore non mette il valore di prima nel punto
     const width = (await plot(page, 'Press.2s').boundingBox()).width - 72;
     let [left, value] = await state();
     assert.ok(Math.abs(left - 60 - 0.1 * width) < 1);
-    assert.equal(value, '6 cmH2O');
+    assert.equal(value, 'IPAP 6 cmH2O');
     // Una sola domanda in corso, poi solo l'ultima posizione.
     const asked = await page.evaluate(() => { window.hold = null; const n = window.held.length; window.held.splice(0).forEach(f => f()); return n; });
     assert.equal(asked, 1);
     await settle(page);
     [left, value] = await state();
     assert.ok(Math.abs(left - 60 - 0.95 * width) < 1);
-    assert.equal(value, '10 cmH2O');
+    assert.equal(value, 'IPAP 10 cmH2O');
   });
 });
 
@@ -268,7 +275,7 @@ both('cambiando notte i grafici si svuotano e la risposta di prima non entra', a
   await settle(page);
   assert.equal(await page.evaluate(() => window.draws), drawn);
   assert.equal(await text(page, 'range'), '22:00:00 - 22:10:00');
-  assert.match((await hover(page, 'Press.2s', 0.5))['Press.2s'], / · 9 cmH2O$/);
+  assert.match((await hover(page, 'Press.2s', 0.5))['Press.2s'], / · IPAP 9 cmH2O · EPAP 4 cmH2O$/);
   // Nella notte del 21 il flusso non c'è, e tornando indietro ricompare al suo posto.
   assert.deepEqual(await signals(page), DEFAULTS.slice(1));
   assert.equal(await text(page, 'events-note'), 'Eventi non disponibili.');
@@ -314,7 +321,7 @@ both('segnali scelti e riordinati si ritrovano alla riapertura', async (page, en
   await drag(page, 'Flow.40ms', 0.9, 1);
   await page.locator('#signals input[value="Press.2s"]').check();
   await settle(page);
-  near(await curve(page, 'Press.2s', 0.5), [80, 80], 'solo pressione 10');
+  near(await curve(page, 'Press.2s', 0.5), [20, 20], 'solo pressione 10');
 
   // Una notte senza flusso non ne perde il posto.
   await page.locator('#night-next').click();
@@ -351,7 +358,7 @@ test('un originale perso è nominato e il resto si vede', async () => {
     assert.equal(await text(page, 'events-note'), 'Eventi non disponibili.');
     assert.equal(await curve(page, 'Flow.40ms', 0.5), null);
     near(await curve(page, 'Flow.40ms', 0.1), [20, 140], 'flusso rimasto');
-    near(await curve(page, 'Press.2s', 0.5), [80, 80], 'pressione');
+    near(await curve(page, 'Press.2s', 0.5), [60, 60], 'pressione');
   });
 });
 
@@ -370,7 +377,7 @@ test('se il server si ferma si dice, e quando torna la notte si apre', async () 
 both('dopo un import la notte aperta si rilegge', async page => {
   await openNight(page, '2026-12-21');
   await page.locator('#span').selectOption('120');
-  assert.match((await hover(page, 'Press.2s', 0.5))['Press.2s'], / · 9 cmH2O$/);
+  assert.match((await hover(page, 'Press.2s', 0.5))['Press.2s'], / · IPAP 9 cmH2O · EPAP 4 cmH2O$/);
   const card = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sd-')), file = path.join(card, other().path);
   fs.mkdirSync(path.dirname(file), {recursive: true});
   fs.writeFileSync(file, therapyFile('PLD', 0, START + 86400000, 1200, {'Press.2s': 11}));
@@ -380,7 +387,7 @@ both('dopo un import la notte aperta si rilegge', async page => {
     await page.waitForFunction(() => /0 h 20 min/.test(document.getElementById('night-summary').textContent));
     await settle(page);
     assert.equal(await text(page, 'range'), '22:00:00 - 22:20:00');
-    assert.match((await hover(page, 'Press.2s', 0.5))['Press.2s'], / · 11 cmH2O$/);
+    assert.match((await hover(page, 'Press.2s', 0.5))['Press.2s'], / · IPAP 11 cmH2O · EPAP 4 cmH2O$/);
   } finally { fs.rmSync(card, {recursive: true, force: true}); }
 });
 
@@ -423,14 +430,14 @@ test('due zoom di fila: vale il secondo, e in vista a linee la lacuna resta vuot
     await page.locator('#span').selectOption('3600');
     await settle(page);
     const drawn = await page.evaluate(() => window.draws);
-    assert.equal(await page.evaluate(() => { const n = window.held.length; window.held.splice(0).forEach(f => f()); return n; }), 4);
+    assert.equal(await page.evaluate(() => { const n = window.held.length; window.held.splice(0).forEach(f => f()); return n; }), 5);
     await settle(page);
     assert.equal(await page.evaluate(() => window.draws), drawn);
 
     await page.locator('#later').click();
     await settle(page);
     assert.equal(await text(page, 'range'), '22:48:00 - 23:48:00');
-    near(await curve(page, 'Press.2s', 0.1), [140, 140], 'pressione 6');
+    near(await curve(page, 'Press.2s', 0.1), [80, 80], 'pressione 6');
     near(await curve(page, 'Press.2s', 0.6), [20, 20], 'pressione 8');
     // Le 23:07:30, a metà della lacuna.
     assert.equal(await curve(page, 'Press.2s', 0.325), null);
@@ -471,4 +478,142 @@ test('un import senza novità non sposta il fuoco, Esc vale anche dai comandi', 
       }
     } finally { fs.rmSync(card, {recursive: true, force: true}); }
   });
+});
+
+const rows = (page, id) => page.locator(`#${id} tbody tr`).evaluateAll(list => list.map(tr => [...tr.cells].map(c => c.textContent)));
+const show = (page, id) => page.locator(`#${id}`).evaluate(e => { e.open = true; });
+
+test('senza EPAP la pressione resta sola, e l\'EPAP ha anche il suo grafico', async () => {
+  const start = START + 2 * 86400000;
+  const alone = {path: `DATALOG/20261222/${stamp(start)}_PLD.edf`, data: writeEDF({start, recordSeconds: 60, signals: [{label: 'Press.2s', unit: 'cmH2O', samples: 30, values: new Float64Array(300).fill(9)}]})};
+  await withNights('browser', async page => {
+    await page.locator('#chart').press('End');
+    await page.locator('#open-night').click();
+    await page.waitForFunction(() => document.getElementById('night-summary').textContent);
+    await settle(page);
+    near(await curve(page, 'Press.2s', 0.5), [80, 80], 'solo IPAP');
+    assert.equal(await page.locator('.legend').count(), 0);
+    assert.match((await hover(page, 'Press.2s', 0.5))['Press.2s'], /^\S+ · 9 cmH2O$/);
+    await page.locator('#night-previous').click();
+    await page.waitForFunction(() => /2026-12-21/.test(document.getElementById('night-title').textContent) && document.querySelector('.legend'));
+    await page.locator('#signals input[value="EprPress.2s"]').check();
+    await settle(page);
+    near(await curve(page, 'EprPress.2s', 0.5), [80, 80], 'EPAP da sola');
+    near(await curve(page, 'Press.2s', 0.5, '--epap'), [140, 140], 'EPAP sovrapposta');
+    assert.match((await hover(page, 'Press.2s', 0.5))['EprPress.2s'], / · 4 cmH2O$/);
+  }, {files: [...sample(), other(), alone]});
+});
+
+both('statistiche della notte intera, con gli zeri esclusi solo a richiesta', async page => {
+  await openNight(page, '2026-12-20');
+  await show(page, 'night-stats');
+  const table = async () => Object.fromEntries((await rows(page, 'night-stats')).map(([name, ...rest]) => [name, rest]));
+  const whole = await table();
+  assert.deepEqual(whole['Pressione IPAP'], ['cmH2O', '6', '8', '10', '10', '7,67']);
+  assert.deepEqual(whole['Pressione EPAP'], ['cmH2O', '4', '4', '4', '4', '4']);
+  assert.deepEqual(whole['Flusso'], ['L/min', '-30', '0', '30', '30', '0']);
+  assert.deepEqual(whole['Perdite'], ['L/min', '6', '6', '6', '6', '6']);
+  assert.equal(whole['Volume corrente'][0], 'mL');
+  assert.equal(whole['Limitazione di flusso'][0], 'indice');
+  assert.equal(Object.keys(whole).length, 11);
+  await page.locator('#span').selectOption('120');
+  await settle(page);
+  assert.deepEqual(await table(), whole);
+  // Il solo riepilogo non ha statistiche.
+  await page.locator('#night-previous').click();
+  await page.waitForFunction(() => /4 h 00 min/.test(document.getElementById('night-summary').textContent));
+  assert.equal(await page.locator('#night-stats').isVisible(), false);
+});
+
+test('gli zeri si escludono da frequenza respiratoria, volume e ventilazione', async () => {
+  const start = START + 86400000, values = v => Float64Array.from({length: 300}, (_, i) => i < 150 ? 0 : v);
+  const file = {path: `DATALOG/20261221/${stamp(start)}_PLD.edf`, data: writeEDF({start, recordSeconds: 60, signals: [
+    {label: 'RespRate.2s', unit: 'bpm', samples: 30, values: values(16)}, {label: 'Snore.2s', unit: '', samples: 30, values: values(2)}]})};
+  await withNights('browser', async page => {
+    await openNight(page, '2026-12-21');
+    await show(page, 'night-stats');
+    const means = async () => (await rows(page, 'night-stats')).map(r => r.at(-1));
+    assert.deepEqual(await means(), ['8', '1']);
+    await page.locator('#stats-zeros').check();
+    assert.deepEqual(await means(), ['16', '1']);
+  }, {files: [file]});
+});
+
+both('impostazioni dell\'apparecchio, e mai quelle di un\'altra notte', async page => {
+  await openNight(page, '2026-12-19');
+  await show(page, 'night-settings');
+  await page.waitForFunction(() => document.querySelector('#settings tr'));
+  assert.deepEqual(await rows(page, 'settings'), [['Modalità', 'ASV'], ['EPAP', '6 cmH2O'], ['PS minima', '3 cmH2O'], ['PS massima', '12 cmH2O'], ['IPAP massima (calcolata)', '18 cmH2O']]);
+  assert.deepEqual((await rows(page, 'raw-settings')).find(([field]) => field === 'Duration'), ['Duration', '240']);
+  // La risposta della notte del 20 arriva quando si guarda già quella del 21, che non è nello STR.
+  await page.evaluate(() => { window.hold = m => m.method === 'getSettings' && m.args[0] === '2026-12-20'; });
+  await page.locator('#night-next').click();
+  await page.waitForFunction(() => window.held.length);
+  assert.deepEqual(await rows(page, 'settings'), []);
+  await page.locator('#night-next').click();
+  await page.waitForFunction(() => /non disponibili/.test(document.getElementById('settings-note').textContent));
+  await page.evaluate(() => { window.held.splice(0).forEach(f => f()); });
+  await settle(page);
+  assert.deepEqual([await rows(page, 'settings'), await rows(page, 'raw-settings')], [[], []]);
+  assert.equal(await page.locator('#raw-settings').isVisible(), false);
+});
+
+both('una notte Philips: intervalli, eventi, statistiche e impostazioni', async page => {
+  await page.locator('#chart').press('End');
+  await page.locator('#open-night').click();
+  await page.waitForFunction(() => document.getElementById('night-summary').textContent);
+  await settle(page);
+  assert.equal(await text(page, 'night-summary'), '0 h 04 min di uso · 2 tratti · dalle 22:00:00 alle 23:02:00, ora dell\'apparecchio');
+  assert.deepEqual(await signals(page), ['PRS1.Flow', 'PRS1.Pressure', 'PRS1.TotalLeak']);
+  assert.equal(await text(page, 'events-note'), 'Elenco incompleto: mancano gli eventi di una parte della notte.');
+  assert.deepEqual(await page.locator('#events button').allTextContents(), ['22:00:23 · Apnea ostruttiva', '22:01:27 · Ipopnea', '22:01:40 · Respiro periodico · 8 s']);
+  assert.equal(await page.locator('#night-problems li').count(), 0);
+
+  await page.locator('#span').selectOption('120');
+  await settle(page);
+  // Pressione 8 per un minuto, poi 10: due tratti orizzontali, niente che li unisca.
+  near(await curve(page, 'PRS1.Pressure', 0.25), [140, 140], 'pressione 8');
+  near(await curve(page, 'PRS1.Pressure', 0.75), [20, 20], 'pressione 10');
+  assert.ok((await Promise.all([-2, -1, 0, 1, 2].map(px => curve(page, 'PRS1.Pressure', 0.5 + px / 1100)))).every(c => !c || c[1] - c[0] < 5));
+  // Dentro un solo intervallo si vede ancora.
+  await page.locator('#span').selectOption('10');
+  await page.locator('#later').click();
+  await settle(page);
+  near(await curve(page, 'PRS1.TotalLeak', 0.5), [80, 80], 'perdite 20');
+  assert.match((await hover(page, 'PRS1.TotalLeak', 0.9))['PRS1.TotalLeak'], / · 20 L\/min$/);
+
+  await show(page, 'night-stats');
+  assert.deepEqual((await rows(page, 'night-stats')).find(([name]) => /^Perdite totali/.test(name)).slice(1), ['L/min', '20', '20', '40', '40', '30']);
+  await show(page, 'night-settings');
+  assert.deepEqual(await rows(page, 'settings'), [['Modalità', 'AutoCPAP'], ['Pressione minima', '6 cmH2O'], ['Pressione massima', '14 cmH2O']]);
+  assert.match(await text(page, 'settings-note'), /sfiato/);
+  const raw = await rows(page, 'raw-settings');
+  assert.deepEqual(raw[0], ['22:00:00 · sessione 42', 'Mode', 'CPAP']);
+  assert.deepEqual(raw.at(-1), ['23:00:00 · sessione 43', '0x0d', '60, 140']);
+}, {files: philipsCard({more: [['0000002B', '001', laterSummary]]})});
+
+test('Philips: la sessione senza riepilogo è segnalata e i suoi eventi si raggiungono, anche con scelte fatte per ResMed', async () => {
+  await withNights('browser', async (page, env) => {
+    await page.evaluate(() => localStorage.setItem('sleep-guardian:night', '{"shown":["Flow.40ms"],"order":["Flow.40ms","Press.2s"]}'));
+    await openApp(page, env);
+    await page.locator('#chart').press('End');
+    await page.locator('#open-night').click();
+    await page.waitForFunction(() => document.getElementById('night-summary').textContent);
+    await settle(page);
+    assert.deepEqual(await signals(page), ['PRS1.Flow', 'PRS1.Pressure', 'PRS1.TotalLeak']);
+    assert.deepEqual(await page.locator('#night-problems li').allTextContents(), ['Registrazione senza riepilogo dalle 23:00:00 alle 23:02:00: non conta nell\'uso.']);
+    await page.locator('#events button').nth(3).click();
+    await settle(page);
+    assert.equal(await text(page, 'range'), '22:59:23 - 23:01:23');
+    near(await curve(page, 'PRS1.Pressure', 0.6), [140, 140], 'pressione 8');
+    // Aperta prima una notte con il solo flusso, le altre mostrano comunque pressione e perdite.
+    await page.evaluate(() => localStorage.setItem('sleep-guardian:night', '{"shown":["Flow.40ms"],"order":["Flow.40ms","Press.2s"]}'));
+    await openApp(page, env);
+    await page.locator('#chart').press('Home');
+    await page.locator('#open-night').click();
+    await page.waitForFunction(() => document.querySelector('.signal'));
+    await page.locator('#night-next').click();
+    await page.waitForFunction(() => document.querySelectorAll('.signal').length > 1);
+    assert.deepEqual(await signals(page), ['PRS1.Flow', 'PRS1.Pressure', 'PRS1.TotalLeak']);
+  }, {files: philipsCard({more: [['0000002B', '002', philipsEvents(later)], ['00000001', '005', flow(60, {start: later.start - 90000, id: 1})]]})});
 });

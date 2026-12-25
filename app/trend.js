@@ -2,7 +2,7 @@
 // Trend: metriche, filtri come nella v1 ed episodi calcolati su richiesta.
 import {movingMean} from '../engine/stats.js';
 import {createChart} from './chart.js';
-import {number,duration,NAMES} from './format.js';
+import {number,duration,unitName,NAMES} from './format.js';
 
 const $=id=>document.getElementById(id);
 const EPISODES=[
@@ -35,7 +35,7 @@ export function createTrend({onOpen}){
   const channels=channelsOf(nights);
   definitions=[{metric:'usage',label:'Uso',unit:'h'},{metric:'apnea',label:'Apnee',unit:'eventi'},{metric:'hypopnea',label:'Ipopnee',unit:'eventi'},
    ...EPISODES.filter(d=>channels.includes(d.channel)),
-   ...channels.map(c=>({metric:'mean:'+c,label:`${NAMES[c]??c} - media`,unit:units['mean:'+c]==='index'?'(indice)':units['mean:'+c]}))];
+   ...channels.map(c=>({metric:'mean:'+c,label:`${NAMES[c]??c} - media`,unit:units['mean:'+c]==='index'?'(indice)':unitName(units['mean:'+c])}))];
   $('metrics').replaceChildren(...definitions.map((d,i)=>{
    const label=document.createElement('label'),input=document.createElement('input'),swatch=document.createElement('span');
    input.type='checkbox';input.value=d.metric;input.checked=chosen.has(d.metric);
