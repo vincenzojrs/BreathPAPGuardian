@@ -5,7 +5,7 @@ import {createArchive,fail} from './archive.js';
 const result=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
 const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('Salvataggio annullato'));});
 export async function openArchive(name='sleep-guardian'){
- const opening=indexedDB.open(name,5);let old=false;
+ const opening=indexedDB.open(name,6);let old=false;
  opening.onupgradeneeded=({oldVersion})=>{
   // Gli archivi di prova della versione 1 non si convertono e non si toccano.
   if(oldVersion===1){old=true;opening.transaction.abort();return;}
@@ -19,7 +19,10 @@ export async function openArchive(name='sleep-guardian'){
   // Versione 4: registrazioni Polar.
   if(oldVersion<4)opening.result.createObjectStore('polar',{keyPath:'id'});
   // Versione 5: notti escluse.
-  opening.result.createObjectStore('excluded',{keyPath:'key'});
+  if(oldVersion<5)opening.result.createObjectStore('excluded',{keyPath:'key'});
+  // Versione 6: note e loro allegati.
+  opening.result.createObjectStore('annotations',{keyPath:'id'}).createIndex('night','night');
+  opening.result.createObjectStore('media',{keyPath:'sha256'});
  };
  const db=await result(opening).catch(e=>{
   if(old)throw fail('ARCHIVE_OLD','L\'archivio di questo browser è di una versione di prova precedente: non viene toccato. Per ricominciare cancella i dati del sito e reimporta la scheda SD.');
@@ -43,6 +46,24 @@ export async function openArchive(name='sleep-guardian'){
   const tx=db.transaction(['meta','sources'],'readwrite'),finished=done(tx);
   const open=await result(tx.objectStore('meta').get('pending'));
   if(open&&(!operation||open.operation===operation))remove(tx,open.operation);
+  await finished;
+ }
+
+ // Cambia la nota id sulla sua revisione; row null la toglie. Nota e allegati in una sola transazione.
+ async function writeNote(expected,id,row,files=[]){
+  const tx=db.transaction(['annotations','media'],'readwrite'),finished=done(tx),notes=tx.objectStore('annotations'),media=tx.objectStore('media');
+  try{
+   const old=await result(notes.get(id));
+   if((old?.revision??0)!==expected||!row&&!old)throw fail('CONFLICT','La nota è cambiata nel frattempo.');
+   for(const file of files)media.put(file);
+   if(row){
+    for(const {sha256} of row.media)
+     if(!files.some(f=>f.sha256===sha256)&&!await result(media.getKey(sha256)))throw fail('MEDIA_LOST','Un allegato non c\'è più: riprova.');
+    notes.put({...row,revision:expected+1});
+   }else notes.delete(id);
+   const used=new Set((await result(notes.getAll())).flatMap(n=>n.media.map(m=>m.sha256)));
+   for(const {sha256} of old?.media??[])if(!used.has(sha256))media.delete(sha256);
+  }catch(e){finished.catch(()=>{});tx.abort();throw e;}
   await finished;
  }
 
@@ -106,6 +127,10 @@ export async function openArchive(name='sleep-guardian'){
    meta.put({...archive,revision:expected+1});
    await finished;
   },
+  annotations:night=>result(db.transaction('annotations').objectStore('annotations').index('night').getAll(night)),
+  saveAnnotation:(expected,row,files)=>writeNote(expected,row.id,row,files),
+  removeAnnotation:(id,expected)=>writeNote(expected,id,null),
+  media:async sha256=>(await read('media','get',sha256))?.blob,
   polar:()=>read('polar','getAll'),
   // Cambia una registrazione che c'è già: è una modifica, la revisione avanza.
   async savePolar(expected,row){

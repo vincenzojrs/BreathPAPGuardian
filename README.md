@@ -12,6 +12,8 @@ Importa la scheda SD ResMed o Philips (DreamStation 1 e 2) e mostra le notti in 
 
 Dalla notte, "Escludi la notte" la toglie da grafico, tabella, calcoli e fascia Polar, anche dopo aver riletto la scheda SD; le altre notti non cambiano. "Ripristina", nella pagina iniziale, la riporta com'è, con ciò che nel frattempo è stato importato. Se nel frattempo si reimporta la stessa registrazione Polar, si può collegare solo a un'altra notte, e lì resta. Escludere non cancella nulla: i dati restano nell'archivio e sul disco, e non si libera spazio.
 
+Nella notte si scrivono note: doppio clic su un grafico per un istante, o "Annota l'intervallo visibile", e si possono correggere gli orari a mano. Una nota ha titolo, testo e immagini, audio o video (fino a 200 MB ciascuno), conservati come sono (gli SVG non si accettano, perché possono contenere codice): se il browser non sa mostrare un formato (per esempio HEIC in Chrome) resta "Scarica". Gli allegati si leggono solo aprendo la nota. Le note restano dopo un reimport e spariscono e tornano con la notte esclusa; se finiscono fuori dai tratti registrati sono segnalate, non spostate. "Rimuovi" le cancella per sempre, con i loro allegati: non si recuperano.
+
 Scelta una barra, "Apri la notte" mostra le curve dei segnali, rilette dagli originali. Si trascina per ingrandire e, con Maiusc, per spostarsi; le frecce spostano, Esc torna alla notte intera e un clic su un evento porta ai due minuti attorno. Da lontano ogni pixel mostra minimo e massimo, da vicino i campioni; il valore sotto il cursore è sempre un campione originale. I segnali si scelgono con le caselle e si riordinano trascinandoli o con i pulsanti: la scelta resta nel browser. Se manca un originale la notte si apre lo stesso e dice cosa manca.
 
 Per le notti con il flusso ResMed a 25 Hz si calcola il Glasgow Index, un indice sperimentale sulla forma del flusso (non è una diagnosi). Parte da solo all'apertura e dopo ogni import, dalle notti più recenti: nel grafico c'è il totale (0-9), nella notte anche le nove componenti e le ore analizzate. Il riepilogo si salva nell'archivio: alla riapertura non si rilegge il flusso, e si ricalcola solo se cambiano il flusso di quella notte o l'algoritmo. Senza flusso, o con quello Philips a 5 Hz, è "non disponibile".
@@ -22,7 +24,7 @@ Sulla pressione è sovrapposta l'EPAP, con la stessa scala. Due riquadri mostran
 
 Per Philips si sceglie la cartella che contiene `PROP.TXT` o `PROP.BIN`, o una che la comprende; gli ZIP vanno prima estratti. Se gli eventi non coprono tutto l'uso, o se una sessione ha eventi ma non il riepilogo `.001`, il numero di apnee e ipopnee è "non disponibile". Un archivio contiene un solo apparecchio. DreamStation 2 è provata solo con dati sintetici.
 
-Gli archivi di prova dei formati 2, 3 e 4 (prima di SG-20) si convertono da soli, senza toccare originali e catalogo; dopo non si aprono più con le versioni precedenti. Quelli ancora più vecchi non si convertono: l'app li segnala senza toccarli. Spostare la cartella dell'archivio (sul Mac), eliminare il volume (Docker) o cancellare i dati del sito (browser), poi reimportare.
+Gli archivi di prova dei formati da 2 a 5 (prima di SG-21) si convertono da soli, senza toccare originali e catalogo; dopo non si aprono più con le versioni precedenti. Quelli ancora più vecchi non si convertono: l'app li segnala senza toccarli. Spostare la cartella dell'archivio (sul Mac), eliminare il volume (Docker) o cancellare i dati del sito (browser), poi reimportare.
 
 I dati non sono cifrati: **usa dati sintetici** finché la 2.0 non è rilasciata.
 
@@ -56,7 +58,7 @@ Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sinteti
 
 Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
 
-`archive/` contiene i due archivi (browser e portatile; `reader.js` sceglie il lettore), `local/` il server, `app/` la pagina (`chart.js` e `trend.js` per l'andamento, `glasgow.js` per il calcolo in sottofondo, `polar.js` per l'import della fascia, `plot.js`, `night.js` e `settings.js` per la notte). `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), i blocchi compressi dell'ECG, la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili, i riepiloghi per notte e le finestre di segnale.
+`archive/` contiene i due archivi (browser e portatile; `reader.js` sceglie il lettore), `local/` il server, `app/` la pagina (`chart.js` e `trend.js` per l'andamento, `glasgow.js` per il calcolo in sottofondo, `polar.js` per l'import della fascia, `notes.js` per le note, `plot.js`, `night.js` e `settings.js` per la notte). `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), i blocchi compressi dell'ECG, la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili, i riepiloghi per notte e le finestre di segnale.
 
 Nella repository entrano solo dati sintetici. L'esplorazione dei dati non è una diagnosi.
 

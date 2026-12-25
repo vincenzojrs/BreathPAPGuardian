@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Logica comune agli archivi: lettura dei trend dal solo catalogo e import degli originali.
-// Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard, glasgow, saveGlasgow, polar, savePolar, excluded, saveExcluded.
+// Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard, glasgow, saveGlasgow, polar, savePolar, excluded, saveExcluded, annotations, saveAnnotation, removeAnnotation, media.
 // Un originale concluso non si cancella più: un file cambiato è una versione in più.
 import {isSummary} from '../engine/edf.js';
 import {buildNights,uncovered,unionIntervals} from '../engine/nights.js';
@@ -16,6 +16,10 @@ import {interpret,identify,readerOf,isPhilips,encrypted} from './reader.js';
 const NO_FLOW=/_(PLD|SAD|EVE|CSL)\.EDF$/;
 // Circa cinque notti da 8 ore. Una da 24 ore occupa 38 MB: ci sta sempre.
 const CACHE=64*1024*1024;
+// Un allegato passa intero in memoria.
+export const MEDIA_LIMIT=200*1024*1024;
+// Senza SVG e altri XML: aperti da soli eseguono il loro codice con i dati dell'app.
+const MEDIA_TYPE=/^(image|audio|video)\/(?!.*(svg|xml))/i;
 
 export const fail=(code,message,errors=[])=>Object.assign(Error(message),{code,errors});
 // Percorso logico come nella v1: da DATALOG o SETTINGS in giù, maiuscolo.
@@ -23,6 +27,8 @@ function logicalPath(path){
  const parts=path.replaceAll('\\','/').split('/').filter(Boolean),anchor=parts.findIndex(p=>/^(DATALOG|SETTINGS)$/i.test(p));
  return (anchor>=0?parts.slice(anchor).join('/'):parts.at(-1)).toUpperCase();
 }
+
+const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
 
 export function createArchive(backend){
  // Le notti escluse restano nel catalogo e non si vedono: tutte le letture passano di qui.
@@ -110,7 +116,7 @@ export function createArchive(backend){
    await onProgress?.({phase:'files',done:count++,total:picked.size});
    try{
     const bytes=await file.arrayBuffer();
-    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+    const sha256=await hash(bytes);
     if(latest.get(path)?.sha256===sha256){present++;continue;}
     const source={path,file,sha256,size:bytes.byteLength,keys:[],previous:latest.get(path)};
     if(path.endsWith('.TGT')||isProperties(path))source.tags=await identify(path,bytes);
@@ -351,5 +357,43 @@ export function createArchive(backend){
   if((await backend.excluded()).includes(key))await backend.saveExcluded(revision,key,false);
  });
 
- return {previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ // Note: hanno una revisione ciascuna e non toccano quella dell'archivio, quindi nemmeno import e calcoli in corso.
+ const getAnnotations=async key=>(await backend.excluded()).includes(key)?[]
+  :(await backend.annotations(key)).sort((a,b)=>a.start-b.start||(a.id<b.id?-1:1));
+ // change: la nota; in media le voci già salvate o i File nuovi. expected 0 per una nota nuova.
+ async function saveAnnotation({id,night,start,end,title,text,media},expected){
+  if(!(await catalog({from:night,to:night})).length)throw fail('NO_NIGHT',`La notte ${night} non è nell'archivio.`);
+  // Il giorno terapeutico va dalle 12 alle 12 successive, sull'orologio dell'apparecchio.
+  const noon=Date.parse(night+'T12:00:00Z');
+  if(!(start>=noon&&end>=start&&end<=noon+86400000))throw fail('BAD_NOTE','Inizio e fine devono stare nella notte, e la fine non prima dell\'inizio.');
+  if(!title.trim()&&!text.trim()&&!media.length)throw fail('BAD_NOTE','La nota è vuota: scrivi un titolo o un testo, o aggiungi un allegato.');
+  const files=new Map(),listed=[];
+  for(const item of media){
+   if(!(item instanceof Blob)){listed.push(item);continue;}
+   if(item.size>MEDIA_LIMIT)throw fail('TOO_LARGE',`${item.name}: un allegato arriva al massimo a ${MEDIA_LIMIT/1048576} MB.`);
+   if(!MEDIA_TYPE.test(item.type))throw fail('BAD_MEDIA',`${item.name}: si possono allegare solo immagini, audio e video. Gli SVG non sono accettati.`);
+   const sha256=await hash(await item.arrayBuffer());
+   files.set(sha256,item);
+   listed.push({name:item.name,type:item.type,size:item.size,sha256});
+  }
+  const row={id,night,start,end,title,text,media:listed};
+  try{await backend.saveAnnotation(expected,row,[...files].map(([sha256,blob])=>({sha256,blob})));}
+  catch(e){
+   if(e?.name==='QuotaExceededError')throw fail('NO_SPACE','Spazio insufficiente nel browser.');
+   // Un tentativo ripetuto dopo una risposta persa trova la sua stessa nota: è riuscito.
+   const stored=e.code==='CONFLICT'&&(await backend.annotations(night)).find(n=>n.id===id);
+   if(stored&&JSON.stringify({...stored,revision:undefined})===JSON.stringify(row))return stored;
+   throw e;
+  }
+  return {...row,revision:expected+1};
+ }
+ const removeAnnotation=(id,expected)=>backend.removeAnnotation(id,expected);
+ // L'allegato verificato contro la sua impronta: mai byte diversi da quelli aggiunti.
+ async function loadMedia({type,size,sha256},signal){
+  const blob=await backend.media(sha256,signal),bytes=blob?.size===size?await blob.arrayBuffer():null;
+  if(!bytes||await hash(bytes)!==sha256)throw fail('MEDIA_LOST','L\'allegato non è più disponibile o è rovinato.');
+  return new Blob([bytes],{type});
+ }
+
+ return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }
