@@ -43,7 +43,7 @@ engine/   lettori, notti, statistiche, Glasgow (JavaScript puro, provato in Node
 archive/  un contratto unico, tre implementazioni: browser, portatile, server
 app/      interfaccia
 local/    server locale Python, solo libreria standard
-cloud/    servizio UE
+cloud/    servizio su Cloudflare, dati in UE
 tests/    unità, browser, dati sintetici, confronto con la v1
 ```
 
@@ -85,7 +85,7 @@ Consentire una o più serie indipendenti. Per un CSV semplice offrire una mappat
 |---|---|---|
 | Browser | Consultazione leggera indipendente, con indicazione della quota ed export | IndexedDB, senza librerie salvo ADR. Verificare spazio e possibilità di salvataggio prima dell'import |
 | Portatile, principale iniziale | Uso offline sul Mac, con passaggio guidato tra computer | SQLite e file locali. Pubblicazioni immutabili cifrate nella cartella sincronizzata di Proton Drive, Google Drive o Dropbox. Un solo editor alla volta |
-| Server privato UE | Stesso archivio da dispositivi autorizzati, consultazione e annotazioni mobili | Da confermare in SG-32: servizio autenticato in FastAPI, PostgreSQL per versioni e permessi, storage S3 compatibile per blocchi cifrati. Distribuzione proposta con Docker Compose |
+| Server privato UE | Stesso archivio da dispositivi autorizzati, consultazione e annotazioni mobili | Cloudflare Workers per il servizio autenticato, D1 per versioni e permessi, R2 per i blocchi cifrati, con D1 e R2 in giurisdizione UE ([ADR 0003](../../architecture/decisions/0003-server-su-cloudflare.md)) |
 
 Ogni archivio ha una sola destinazione principale attiva. Trasferire mediante copia, verifica, conferma e disattivazione delle scritture sulla vecchia destinazione. Gli archivi del browser rimangono separati fino a import esplicito. Non sincronizzare un database SQLite aperto. Una cartella sincronizzata non dimostra che la pubblicazione visibile sia la più recente. Confermare la sincronizzazione prima del cambio di editor, conservare entrambe le versioni in conflitto. Sul server usare verifica atomica della revisione attesa.
 
@@ -93,8 +93,8 @@ Ogni archivio ha una sola destinazione principale attiva. Trasferire mediante co
 
 - Prima dell'invio cifrare e autenticare sui dispositivi originali, cataloghi, nomi, note, indici e backup tramite librerie consolidate. Chiavi separate per archivio e condivisione. Recupero offline sotto controllo del proprietario. Provare recupero e revoca dispositivo. Esplicitare il rischio di perdita definitiva delle chiavi.
 - Separare autenticazione con passkey e sblocco dei dati. Il server di sviluppo attuale rimane locale. Il servizio remoto richiede TLS, autorizzazioni per archivio, gestione delle sessioni e protezione degli aggiornamenti del client. Un client web alterato può leggere dati sbloccati. Approvare il modello di minaccia e la distribuzione verificabile prima di usare dati reali.
-- Verificare residenza di dati e backup in UE, contratto con il fornitore, subfornitori, trasferimenti, retention, cancellazione e gestione incidenti. Registrare solo dati tecnici minimi. Documentare metadati residui, tra cui dimensioni e tempi di accesso. La conformità richiede una valutazione sul servizio effettivo.
-- Backup indipendente cifrato giornaliero. Proposta iniziale di 30 giornalieri e 12 mensili, controllo completo mensile e prova di ripristino trimestrale. Se il dispositivo locale è spento, recuperare alla riapertura e indicare l'ultimo esito. Verificare anche sul browser mediante esportazione guidata, senza promettere esecuzione a browser chiuso.
+- Dati e backup risiedono in UE. L'elaborazione sul server può avvenire anche fuori UE, solo su blocchi cifrati e metadati (ADR 0003). Verificare residenza, contratto con il fornitore, subfornitori, trasferimenti, retention, cancellazione e gestione incidenti. Registrare solo dati tecnici minimi. Documentare metadati residui, tra cui dimensioni e tempi di accesso. La conformità richiede una valutazione sul servizio effettivo.
+- Backup indipendente cifrato mensile su un disco del proprietario. Conservare 12 copie mensili, con controllo completo mensile e prova di ripristino trimestrale. Dopo un mese senza backup valido avvisare e indicare l'ultimo esito. Verificare anche sul browser mediante esportazione guidata, senza promettere esecuzione a browser chiuso.
 
 ### Condivisione
 
@@ -102,7 +102,7 @@ Una selezione esplicita di notti, intervalli e segnali alimenta PDF, HTML intera
 
 **Prova di minimizzazione per SG-38, SG-39 e SG-40.** Selezionare due minuti di flusso. Includere nella sorgente una nota con titolo privato, un evento esterno ai due minuti e un canale nascosto. Verificare l'assenza di tutti e tre anche nei grafici disegnati, nei dati incorporati e nei metadati. Non includere statistiche riferite all'intera notte se la selezione è parziale. Costruire il report dalla selezione filtrata prima di disegnare o serializzare. Verificare anche il caso positivo con note autorizzate.
 
-Per il link, inviare al servizio UE solo la copia selezionata e cifrata con chiave indipendente, anche se la sorgente è portatile. Codice casuale generato dall'app, comunicato su un canale separato, senza account del destinatario. Scadenza modificabile di sette giorni per impostazione iniziale. Verificare scadenza e revoca a ogni accesso. Nessuna chiave nei log o negli URL. Le copie già ricevute restano al destinatario.
+Per il link, inviare al server solo la copia selezionata e cifrata con chiave indipendente, anche se la sorgente è portatile. Codice casuale generato dall'app, comunicato su un canale separato, senza account del destinatario. Scadenza modificabile di sette giorni per impostazione iniziale. Verificare scadenza e revoca a ogni accesso. Nessuna chiave nei log o negli URL. Le copie già ricevute restano al destinatario.
 
 ## Esperienza e direzione visiva
 
