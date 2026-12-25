@@ -16,7 +16,8 @@ function button(text,label,onclick){const b=document.createElement('button');b.t
 function saved(){
  try{
   const {shown,order}=JSON.parse(localStorage.getItem(STORE));
-  if(Array.isArray(shown)&&Array.isArray(order))return {shown:new Set(shown),order};
+  // Le scelte salvate possono non conoscere i segnali iniziali dell'altra marca.
+  if(Array.isArray(shown)&&Array.isArray(order)){const added=FIRST.filter(l=>!order.includes(l));return {shown:new Set([...shown,...added]),order:[...order,...added]};}
  }catch{}
  return {shown:new Set(FIRST),order:[...FIRST]};
 }
@@ -72,8 +73,6 @@ export function createNight({onClose}){
   stats();
   if(night.channels.length){
    $('night-body').hidden=false;
-   // Scelte fatte per un altro apparecchio: si parte dai segnali iniziali di questo.
-   if(!labels().some(l=>order.includes(l)))for(const l of FIRST)if(labels().includes(l)){shown.add(l);order.push(l);}
    choices();events();arrange();go(night.origin,night.end-night.origin,false).then(()=>settings(signal));
   }else settings(signal);
  }

@@ -10,7 +10,7 @@ const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEDF} = require('../synthetic/edf.js');
-const {philipsCard, events: philipsEvents, later, laterSummary} = require('../synthetic/philips-card.js');
+const {philipsCard, flow, events: philipsEvents, later, laterSummary} = require('../synthetic/philips-card.js');
 
 const START = Date.UTC(2026, 11, 20, 22);
 let browser;
@@ -606,5 +606,14 @@ test('Philips: la sessione senza riepilogo è segnalata e i suoi eventi si raggi
     await settle(page);
     assert.equal(await text(page, 'range'), '22:59:23 - 23:01:23');
     near(await curve(page, 'PRS1.Pressure', 0.6), [140, 140], 'pressione 8');
-  }, {files: philipsCard({more: [['0000002B', '002', philipsEvents(later)]]})});
+    // Aperta prima una notte con il solo flusso, le altre mostrano comunque pressione e perdite.
+    await page.evaluate(() => localStorage.setItem('sleep-guardian:night', '{"shown":["Flow.40ms"],"order":["Flow.40ms","Press.2s"]}'));
+    await openApp(page, env);
+    await page.locator('#chart').press('Home');
+    await page.locator('#open-night').click();
+    await page.waitForFunction(() => document.querySelector('.signal'));
+    await page.locator('#night-next').click();
+    await page.waitForFunction(() => document.querySelectorAll('.signal').length > 1);
+    assert.deepEqual(await signals(page), ['PRS1.Flow', 'PRS1.Pressure', 'PRS1.TotalLeak']);
+  }, {files: philipsCard({more: [['0000002B', '002', philipsEvents(later)], ['00000001', '005', flow(60, {start: later.start - 90000, id: 1})]]})});
 });

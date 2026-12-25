@@ -10,7 +10,7 @@ const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEVE} = require('../synthetic/edf.js');
-const {chunk} = require('../synthetic/philips.js');
+const {chunk, summary} = require('../synthetic/philips.js');
 const {philipsCard, events, flow, later, laterSummary, DEVICE} = require('../synthetic/philips-card.js');
 
 let browser;
@@ -730,9 +730,20 @@ both('Philips: una sessione senza riepilogo si vede e si dice', async (env, page
 });
 
 only('portatile', 'Philips: un riepilogo perso dopo l\'import si nomina e l\'uso resta', async (env, page) => {
+  // Maschera indossata dal decimo secondo: i primi 10 s di eventi non sono "senza riepilogo".
   const card = philipsCard();
+  card[1].data = summary({on: 10, use: 110});
   await importFiles(page, card);
   fs.rmSync(path.join(env.server.dir, 'sources', createHash('sha256').update(card[1].data).digest('hex')));
   const night = await page.evaluate(() => window.archive.getNight('2024-01-01'));
   assert.deepEqual([night.missing.map(m => m.path), night.estimated, night.unsummarized, night.partialEvents], [['P0/0000002A.001'], false, [], true]);
+  // Una notte stimata resta tale se si perdono gli eventi, e non elenca i tratti: il riepilogo manca per tutta.
+  const start = PHILIPS_DAY / 1000 + 86400, lost = events({start, id: 60});
+  await importFiles(page, philipsCard({more: [['0000003C', '002', lost], ['0000003C', '005', flow(118, {start, id: 60})]]}));
+  const estimated = () => page.evaluate(() => window.archive.getNight('2024-01-02').then(n => [n.missing.length, n.estimated, n.unsummarized]));
+  assert.deepEqual(await estimated(), [0, true, []]);
+  fs.rmSync(path.join(env.server.dir, 'sources', createHash('sha256').update(lost).digest('hex')));
+  await page.reload();
+  const again = await open(env);
+  assert.deepEqual(await again.evaluate(() => window.archive.getNight('2024-01-02').then(n => [n.missing.length, n.estimated, n.unsummarized])), [1, true, []]);
 });

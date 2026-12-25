@@ -233,8 +233,9 @@ export function createArchive(backend){
   const known=new Set(night?.sessionSettings.map(s=>s.id));
   const loose=philips?Object.values(channels).flatMap(ch=>ch.segments).filter(s=>!entry.intervals.length||!known.has(s.sessionId)).map(span):[];
   const unsummarized=uncovered(unionIntervals(loose),entry.intervals),shown=unionIntervals([...entry.intervals,...unsummarized]);
+  const lostSummary=missing.some(({path})=>/\.[0B]01$/.test(path)),estimated=philips&&!night.hasTherapySummary&&!lostSummary&&!entry.events;
   const opened={channels,sessions:night?.sessionSettings??[],summary:{key,usage:entry.usage,intervals:entry.intervals,origin:shown[0]?.[0]??null,end:shown.at(-1)?.[1]??null,
-   events,partialEvents,estimated:philips&&!night.hasTherapySummary&&!missing.length&&!entry.events,unsummarized,vendor:files.some(v=>isPhilips(v.name))?'Philips':'ResMed',
+   events,partialEvents,estimated,unsummarized:estimated||lostSummary?[]:unsummarized,vendor:files.some(v=>isPhilips(v.name))?'Philips':'ResMed',
    // Calcolate all'import, sulla notte intera.
    stats:entry.channels,
    channels:Object.values(channels).map(({label,unit})=>({label,unit:displayUnit(unit)})),missing,gaps:lost?uncovered(entry.intervals,covered):[]}};
