@@ -113,7 +113,7 @@ export function createNight({onClose,glasgow}){
   };
   $('night-glasgow').hidden=false;
   $('glasgow-note').textContent=note();
-  $('glasgow').hidden=!ok;
+  $('glasgow-parts').hidden=!ok;
   $('glasgow').tBodies[0].replaceChildren(...ok?COMPONENTS.map(([name,label])=>row('td',[label,number(found.components[name])])):[]);
  }
  function clearSettings(note){
