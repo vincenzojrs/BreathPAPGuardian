@@ -4,12 +4,14 @@ const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs');
+const zlib = require('node:zlib');
 const path = require('node:path');
 const {DatabaseSync} = require('node:sqlite');
 const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
 const {writePolar} = require('../synthetic/polar.js');
+const {writeManifest, writeLogger, sha256: digest, csv} = require('../synthetic/sensor.js');
 const {zip} = require('../synthetic/zip.js');
 const S = require('../synthetic/signals.js');
 const {writeEVE} = require('../synthetic/edf.js');
@@ -279,7 +281,7 @@ only('browser', 'senza spazio non si salva nulla', async (env, page) => {
 only('browser', 'un archivio di una versione più recente non si apre e non si tocca', async (env, page) => {
   await page.evaluate(() => new Promise(resolve => {
     window.archive.close();
-    const request = indexedDB.open('sleep-guardian', 7);
+    const request = indexedDB.open('sleep-guardian', 8);
     request.onsuccess = () => { request.result.close(); resolve(); };
   }));
   const error = await page.evaluate(async () => (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code));
@@ -469,7 +471,7 @@ both('la notte campione si apre con tratti, eventi e segnali attesi', async (env
   assert.deepEqual(await page.evaluate(t => window.archive.getSamples('2026-12-20', ['Flow.40ms', 'Press.2s'], t), moment(4000)), [null, null]);
 
   assert.deepEqual(await openNight(page, '2026-12-19'),
-    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, vendor: 'ResMed', events: null, partialEvents: false, estimated: false, unsummarized: [], channels: [], missing: [], gaps: [], stats: {}, polar: [], revision: 1});
+    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, vendor: 'ResMed', events: null, partialEvents: false, estimated: false, unsummarized: [], channels: [], missing: [], gaps: [], stats: {}, polar: [], sensors: [], revision: 1});
   assert.match(await openNight(page, '2020-01-01').catch(e => e.message), /non è nell'archivio/);
 });
 
@@ -1338,4 +1340,132 @@ only('browser', 'un archivio di versione 5 si converte tenendo le notti escluse'
   const again = await open(env);
   assert.deepEqual(await excluded(again), ['2026-12-19']);
   assert.deepEqual(await notes(again), []);
+});
+
+// Sensori esterni: sulla notte campione, dalle 22 sull'orologio PAP.
+const emg = (options = {}) => writeManifest({start: T0 - 3600000, ...options});
+const logger = (options = {}) => writeLogger({start: T0 - 3600000, ...options});
+const sensor = (page, files, options) => polar(page, 'importSensor', files, {night: '2026-12-20', ...options});
+const look = (page, files, options = {}) => polar(page, 'previewSensor', files, options);
+const nightOf = (page, key = '2026-12-20') => page.evaluate(key => window.archive.getNight(key), key);
+const window_ = (page, label, start = T0, end = T0 + 1000) => page.evaluate(([label, start, end]) => window.archive.getSignalWindow('2026-12-20', label, start, end, 2000)
+  .then(w => w.segments.map(s => ({times: Array.from(s.times), values: Array.from(s.values)}))), [label, start, end]);
+const LABEL = 'sensor:mV:EMG massetere';
+// L'originale com'è conservato, decompresso.
+const original = (env, page, source) => env.name === 'portatile'
+  ? (() => {
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true});
+    const {sha256} = db.prepare('SELECT sha256 FROM sources WHERE path = ?').get(source);
+    db.close();
+    return zlib.inflateSync(fs.readFileSync(path.join(env.server.dir, 'sources', sha256)));
+  })()
+  : page.evaluate(async source => {
+    const request = indexedDB.open('sleep-guardian');
+    const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+    const all = await new Promise(resolve => { const found = db.transaction('sources').objectStore('sources').getAll(); found.onsuccess = () => resolve(found.result); });
+    db.close();
+    const blob = all.find(s => s.path === source).blob;
+    return Array.from(new Uint8Array(await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()));
+  }, source).then(a => Buffer.from(a));
+
+both('un sensore si collega alla notte, e i punti riletti sono quelli del file', async (env, page) => {
+  await importFiles(page, sample());
+  const stored = (await env.dump(page)).sources.length;
+  const {result: seen, message} = await look(page, emg());
+  assert.equal(message, undefined);
+  assert.deepEqual([seen.kind, seen.night, seen.nights.map(n => n.key), seen.needsStart, seen.known], ['manifest', '2026-12-20', ['2026-12-20'], false, null]);
+  assert.deepEqual(seen.channels.map(c => [c.column, c.name, c.unit, c.rate, c.summary.count, c.error]), [['masseter', 'EMG massetere', 'mV', 100, 6, undefined]]);
+  assert.equal((await env.dump(page)).sources.length, stored);
+
+  const {result: row} = await sensor(page, emg());
+  assert.deepEqual([row.night, row.type, row.channels[0].summary.mean], ['2026-12-20', 'sensor', 1382.5]);
+  const sources = (await env.dump(page)).sources;
+  // manifest, due CSV e l'indice.
+  assert.equal(sources.length, stored + 4);
+  assert.ok(sources.every(s => s.actual === s.sha256));
+  assert.deepEqual(await original(env, page, `SENSOR/${row.id}/masseter.csv`), emg()[1].data);
+
+  await page.close();
+  const again = await open(env);
+  const night = await nightOf(again);
+  assert.deepEqual(night.channels.filter(c => c.label.startsWith('sensor:')), [{label: LABEL, unit: 'mV'}]);
+  assert.deepEqual([night.sensors.length, night.polar.length, night.sensors[0].events.map(e => [e.type, e.time - T0])], [1, 0, [['marcatore', 20]]]);
+  assert.deepEqual(await window_(again, LABEL), [{times: [0, 10, 20, 30, 40, 50].map(t => T0 + t), values: [1380, 1381, 1382, 1383, 1384, 1385]}]);
+  const [sample_] = await again.evaluate(([t, label]) => window.archive.getSamples('2026-12-20', [label], t), [T0 + 31, LABEL]);
+  assert.deepEqual([sample_.time - T0, sample_.value], [30, 1383]);
+  assert.deepEqual(await recordings(again), []);
+  assert.deepEqual((await again.evaluate(() => window.archive.getTrend({}, ['polar:hr']))).rows.map(r => r['polar:hr']), [null, null]);
+});
+
+both('un reimport non duplica: un file del logger più lungo aggiorna, la notte si sposta e il nascosto torna', async (env, page) => {
+  await importFiles(page, sample());
+  const stored = (await env.dump(page)).sources.length;
+  const {result: first, message} = await sensor(page, logger());
+  assert.equal(message, undefined);
+  const revision = await revisionOf(page);
+  assert.equal((await sensor(page, logger())).result.id, first.id);
+  assert.equal((await env.dump(page)).sources.length, stored + 2);
+
+  const {result: longer} = await sensor(page, logger({samples: 12}));
+  assert.deepEqual([longer.id, longer.channels[0].summary.count], [first.id, 12]);
+  assert.equal((await nightOf(page)).sensors.length, 1);
+  assert.ok(await revisionOf(page) > revision);
+
+  await page.evaluate(id => window.archive.hidePolar(id), first.id);
+  assert.deepEqual((await nightOf(page)).sensors, []);
+  assert.equal((await sensor(page, logger({samples: 12}))).result.id, first.id);
+  assert.equal((await nightOf(page)).sensors.length, 1);
+  // Lo stesso file con un altro nome è la stessa registrazione; un altro CSV semplice no.
+  assert.equal((await look(page, logger({samples: 12}))).result.known.night, '2026-12-20');
+});
+
+both('un sensore che non si salva non lascia niente', async (env, page) => {
+  await importFiles(page, sample());
+  const stored = (await env.dump(page)).sources.length, revision = await revisionOf(page);
+  assert.equal((await sensor(page, writeManifest({start: Date.UTC(2026, 6, 1)}))).code, 'NO_OVERLAP');
+  assert.equal((await sensor(page, emg(), {night: '2026-12-19'})).code, 'NO_OVERLAP');
+  assert.equal((await sensor(page, logger({anchor: null}))).code, 'SENSOR');
+  assert.equal((await sensor(page, emg(), {channels: []})).code, 'SENSOR');
+  assert.deepEqual((await look(page, logger({anchor: null}))).result.needsStart, true);
+  assert.equal((await env.dump(page)).sources.length, stored);
+  assert.equal(await revisionOf(page), revision);
+  // Con l'ora scritta a mano si salva, e resta segnata.
+  const {result: row} = await sensor(page, logger({anchor: null}), {start: T0 + 5000});
+  assert.deepEqual([row.anchor.kind, row.start - T0], ['manual', 5000]);
+});
+
+both('con un sensore presente la SD si reimporta, anche Philips, e la notte esclusa torna con lui', async (env, page) => {
+  await importFiles(page, philipsCard());
+  const [{key}] = await nights(page);
+  const {message} = await sensor(page, writeManifest({start: Date.UTC(2024, 0, 1, 21)}), {night: key});
+  assert.equal(message, undefined);
+  const again = await importFiles(page, philipsCard());
+  assert.equal(again.code, undefined, again.message);
+  assert.equal(again.result.saved, 0);
+  await page.evaluate(key => window.archive.excludeNight(key), key);
+  assert.equal((await nightOf(page, key).catch(() => null)), null);
+  await page.evaluate(key => window.archive.restoreNight(key), key);
+  assert.equal((await nightOf(page, key)).sensors.length, 1);
+});
+
+only('browser', 'un archivio di versione 6 si converte tenendo note e registrazioni', async (env, page) => {
+  await page.evaluate(async () => {
+    window.archive.close();
+    await new Promise(resolve => { indexedDB.deleteDatabase('sleep-guardian').onsuccess = resolve; });
+    await new Promise(resolve => {
+      const request = indexedDB.open('sleep-guardian', 6);
+      request.onupgradeneeded = () => {
+        for (const [name, keyPath] of [['meta', 'id'], ['sources', ['operation', 'path']], ['glasgow', 'key'], ['polar', 'id'], ['excluded', 'key'], ['media', 'sha256']])
+          request.result.createObjectStore(name, {keyPath});
+        request.result.createObjectStore('catalog', {keyPath: 'key'}).put({key: '2026-12-20', usage: 3, intervals: [], channels: {}});
+        const notes = request.result.createObjectStore('annotations', {keyPath: 'id'});
+        notes.createIndex('night', 'night');
+        notes.put({id: 'n', night: '2026-12-20', start: 1, end: 1, title: 'x', text: '', media: [], revision: 1});
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+    });
+  });
+  const again = await open(env);
+  assert.deepEqual(keys(await nights(again)), ['2026-12-20']);
+  assert.equal((await notes(again)).length, 1);
 });
