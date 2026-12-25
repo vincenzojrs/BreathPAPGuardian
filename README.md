@@ -17,7 +17,7 @@ npm ci && npx playwright install chromium
 node --test tests/browser/*.test.js
 ```
 
-Gli ultimi due comandi provano in Chromium l'archivio e la pagina. Il secondo confronta il motore nuovo con la v1 sugli stessi dati sintetici e, se divergono, indica caso e grandezza. Gira anche in CI. Legge la v1 dal commit fissato in `tools/v1.js`, che deve essere nella cronologia locale.
+Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sintetici e, se divergono, indica caso e grandezza. Gira anche in CI. Legge la v1 dal commit fissato in `tools/v1.js`, che deve essere nella cronologia locale. Gli ultimi due provano l'archivio e la pagina in Chromium.
 
 ## Pagina di prova
 
