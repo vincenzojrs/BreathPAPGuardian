@@ -1416,7 +1416,10 @@ both('un reimport non duplica: un file del logger più lungo aggiorna, la notte 
   assert.equal((await sensor(page, logger({samples: 12}))).result.id, first.id);
   assert.equal((await nightOf(page)).sensors.length, 1);
   // Lo stesso file con un altro nome è la stessa registrazione; un altro CSV semplice no.
-  assert.equal((await look(page, logger({samples: 12}))).result.known.night, '2026-12-20');
+  const renamed = logger({samples: 12}).map(f => ({...f, path: 'copia.csv'}));
+  assert.equal((await look(page, renamed)).result.known.night, '2026-12-20');
+  // Un'altra accensione, quindi un'altra ora_mac: è un'altra registrazione.
+  assert.equal((await look(page, writeLogger({start: T0 - 3000000}))).result.known, null);
 });
 
 both('un sensore che non si salva non lascia niente', async (env, page) => {
