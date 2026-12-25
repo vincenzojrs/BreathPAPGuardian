@@ -383,3 +383,82 @@ both('dopo un import la notte aperta si rilegge', async page => {
     assert.match((await hover(page, 'Press.2s', 0.5))['Press.2s'], / · 11 cmH2O$/);
   } finally { fs.rmSync(card, {recursive: true, force: true}); }
 });
+
+test('uscito il puntatore, una risposta in ritardo non lascia la linea sul grafico', async () => {
+  await withNights('browser', async page => {
+    await openNight(page, '2026-12-20');
+    await hover(page, 'Flow.40ms', 0.05);
+    await page.evaluate(() => { window.hold = m => m.method === 'getSamples'; });
+    await hover(page, 'Flow.40ms', 0.1);
+    await page.mouse.move(5, 5);
+    await page.locator('#span').selectOption('3600');
+    await settle(page);
+    assert.equal(await page.evaluate(() => { window.hold = null; const n = window.held.length; window.held.splice(0).forEach(f => f()); return n; }), 1);
+    await settle(page);
+    assert.equal(await page.locator('.cursor:visible').count(), 0);
+  });
+});
+
+test('dopo uno zoom la linea resta sul suo istante anche prima della risposta', async () => {
+  await withNights('browser', async page => {
+    await openNight(page, '2026-12-20');
+    await hover(page, 'Flow.40ms', 0.1);
+    await page.evaluate(() => { window.hold = m => m.method === 'getSamples'; });
+    await page.locator('#span').selectOption('3600');
+    await settle(page);
+    // 1.260 s su 3.600.
+    const width = (await plot(page, 'Flow.40ms').boundingBox()).width - 72;
+    const left = await plot(page, 'Flow.40ms').locator('.cursor').evaluate(e => parseFloat(e.style.left));
+    assert.ok(Math.abs(left - 60 - 0.35 * width) < 4, `${left}`);
+  });
+});
+
+test('due zoom di fila: vale il secondo, e in vista a linee la lacuna resta vuota', async () => {
+  await withNights('browser', async page => {
+    await openNight(page, '2026-12-20');
+    await page.evaluate(() => { window.hold = m => m.method === 'getSignalWindow'; });
+    await page.locator('#span').selectOption('600');
+    await settle(page);
+    await page.evaluate(() => { window.hold = null; });
+    await page.locator('#span').selectOption('3600');
+    await settle(page);
+    const drawn = await page.evaluate(() => window.draws);
+    assert.equal(await page.evaluate(() => { const n = window.held.length; window.held.splice(0).forEach(f => f()); return n; }), 4);
+    await settle(page);
+    assert.equal(await page.evaluate(() => window.draws), drawn);
+
+    await page.locator('#later').click();
+    await settle(page);
+    assert.equal(await text(page, 'range'), '22:48:00 - 23:48:00');
+    near(await curve(page, 'Press.2s', 0.1), [140, 140], 'pressione 6');
+    near(await curve(page, 'Press.2s', 0.6), [20, 20], 'pressione 8');
+    // Le 23:07:30, a metà della lacuna.
+    assert.equal(await curve(page, 'Press.2s', 0.325), null);
+
+    // Ridimensionando, il canvas segue la vista.
+    await page.setViewportSize({width: 700, height: 900});
+    await settle(page);
+    const [css, pixels] = await plot(page, 'Press.2s').evaluate(e => [e.clientWidth, e.querySelector('canvas').width]);
+    assert.ok(css < 700);
+    assert.equal(pixels, css);
+  });
+});
+
+test('un import senza novità non sposta il fuoco, Esc vale anche dai comandi', async () => {
+  await withNights('browser', async page => {
+    await openNight(page, '2026-12-21');
+    await page.locator('#span').selectOption('120');
+    await page.locator('#span').press('Escape');
+    assert.equal(await text(page, 'range'), '22:00:00 - 22:10:00');
+    const card = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sd-')), file = path.join(card, other().path);
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, other().data);
+    try {
+      await page.locator('#span').focus();
+      await page.locator('#folder').setInputFiles(card);
+      await page.waitForFunction(() => /Importate 0/.test(document.getElementById('status').textContent));
+      await settle(page);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'span');
+    } finally { fs.rmSync(card, {recursive: true, force: true}); }
+  });
+});

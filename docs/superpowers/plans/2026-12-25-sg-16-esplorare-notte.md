@@ -63,7 +63,7 @@ sampleAt(channel, time)                                     // -> {time, value} 
 
 // archive/archive.js, uguale nei due archivi. Sola lettura. signal: AbortSignal.
 archive.getNight(key, signal)
-// -> {key, usage, intervals, origin, end, events: [{time, duration, text}] | null,
+// -> {key, usage, intervals, origin, end, events: [{time, duration, text}] | null, partialEvents,
 //     channels: [{label, unit}], missing: [{path, message}], gaps: [[inizio, fine]]}
 archive.getSignalWindow(key, label, start, end, pixels, signal)   // -> come signalWindow
 archive.getSamples(key, labels, time)                             // -> [{time, value} | null]
@@ -89,7 +89,7 @@ Preferenza in `localStorage`, chiave `sleep-guardian:night`, valore `{shown:[...
 | `engine/window.js` (nuovo) | Finestra e campione |
 | `engine/stats.js` | Esporta `factor`, invariato |
 | `archive/cache.js` (nuovo) | Memoria con limite in byte |
-| `engine/nights.js`, `engine/catalog.js` | Tratti scoperti, eventi noti o no |
+| `engine/nights.js`, `engine/catalog.js` | Tratti scoperti, conteggio degli eventi riusato |
 | `archive/archive.js` | `getNight`, `getSignalWindow`, `getSamples`, memoria limitata. La lettura dei file di una notte diventa comune con `episodes` |
 | `archive/browser.js`, `archive/portable.js` | `load` accetta `signal`. Un originale assente dà un errore leggibile |
 | `app/night.js`, `app/plot.js`, `app/night-worker.js` (nuovi) | Come sopra |

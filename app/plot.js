@@ -9,7 +9,7 @@ export function createPlot({onZoom,onPan,onCursor}){
  const line=document.createElement('div'),label=document.createElement('span'),zoom=document.createElement('div');
  element.className='plot';line.className='cursor';zoom.className='zoom';line.append(label);line.hidden=zoom.hidden=true;
  element.append(canvas,line,zoom);
- let view=null,drag=null;
+ let view=null,drag=null,mark=[null];
  const width=()=>element.clientWidth-LEFT-RIGHT;
  const xOf=time=>LEFT+(time-view.start)/(view.end-view.start)*width();
  const timeAt=e=>view.start+Math.max(0,Math.min(1,(e.clientX-element.getBoundingClientRect().left-LEFT)/width()))*(view.end-view.start);
@@ -59,8 +59,11 @@ export function createPlot({onZoom,onPan,onCursor}){
   for(const {time} of events)if(time>=start&&time<=end){ctx.moveTo(xOf(time),TOP);ctx.lineTo(xOf(time),BASE);}
   ctx.stroke();ctx.setLineDash([]);
   ctx.restore();
+  // La linea resta sul suo istante anche se l'intervallo è cambiato.
+  cursor(...mark);
  }
  function cursor(time,text=''){
+  mark=[time,text];
   line.hidden=!view||time===null||time<view.start||time>view.end;
   if(line.hidden)return;
   const x=xOf(time);

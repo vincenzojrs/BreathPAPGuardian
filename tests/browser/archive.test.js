@@ -462,7 +462,7 @@ both('la notte campione si apre con tratti, eventi e segnali attesi', async (env
   assert.deepEqual(await page.evaluate(t => window.archive.getSamples('2026-12-20', ['Flow.40ms', 'Press.2s'], t), moment(4000)), [null, null]);
 
   assert.deepEqual(await openNight(page, '2026-12-19'),
-    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, events: null, channels: [], missing: [], gaps: []});
+    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, events: null, partialEvents: false, channels: [], missing: [], gaps: []});
   assert.match(await openNight(page, '2020-01-01').catch(e => e.message), /non è nell'archivio/);
 });
 
@@ -534,4 +534,32 @@ both('la memoria tiene le ultime notti e un import da un\'altra scheda la rinnov
   await importFiles(other, [{path: pld(20).path, data: therapyFile('PLD', 0, START, 120, {'Press.2s': 9})}]);
   assert.equal((await openNight(page, '2026-12-20')).end, moment(120));
   assert.equal((await windowOf(page, 'Press.2s', 0, 120, 800)).hi, 9);
+});
+
+both('con uno solo dei due file degli eventi l\'elenco è dichiarato incompleto', async (env, page) => {
+  const second = {path: `DATALOG/20261220/${stamp(moment(7200))}_EVE.edf`, data: writeEVE({start: moment(7200), events: [{onset: 60, duration: 10, text: 'Hypopnea'}]})};
+  await importFiles(page, [...sample(), second]);
+  const whole = await openNight(page, '2026-12-20');
+  assert.deepEqual([whole.events.length, whole.partialEvents], [11, false]);
+  await lose(env, page, second.path.toUpperCase());
+  // Una pagina nuova: l'elenco dei file si rilegge.
+  const night = await openNight(await open(env), '2026-12-20');
+  assert.deepEqual([night.events.length, night.partialEvents], [10, true]);
+});
+
+both('una lettura iniziata prima di un import non rimette in memoria la notte vecchia', async (env, page) => {
+  await importFiles(page, [pld(20)]);
+  await page.evaluate(() => {
+    const gate = new Promise(resolve => { window.release = resolve; }), read = Blob.prototype.arrayBuffer, get = window.fetch;
+    let first = true;
+    const wait = () => { if (!first) return undefined; first = false; window.stuck = true; return gate; };
+    Blob.prototype.arrayBuffer = async function () { const bytes = await read.call(this); await wait(); return bytes; };
+    window.fetch = async (url, ...rest) => { const response = await get(url, ...rest); if (String(url).includes('/source?')) await wait(); return response; };
+    window.early = window.archive.getNight('2026-12-20');
+  });
+  await page.waitForFunction(() => window.stuck);
+  await importFiles(await open(env), [{path: pld(20).path, data: therapyFile('PLD', 0, START, 120, {'Press.2s': 9})}]);
+  assert.equal((await openNight(page, '2026-12-20')).end, moment(120));
+  await page.evaluate(() => { window.release(); return window.early; });
+  assert.equal((await windowOf(page, 'Press.2s', 0, 60, 800)).hi, 9);
 });

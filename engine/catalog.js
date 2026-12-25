@@ -7,9 +7,9 @@ const recordKey=(p,r)=>nightKey(p.start+r*p.recordDuration*1000);
 // Come nella v1: solo per questi segnali lo zero può valere "nessuna misura".
 const ZEROS=/^(RespRate|TidVol|MinVent)/;
 // Come nella v1: senza un file EVE leggibile gli eventi non si sanno, non sono zero.
-export const eventsKnown=(night,files)=>night.events.some(e=>/apnea|hypopnea/i.test(e.text))||files.some(f=>f.parsed&&!f.parsed.summary&&/EVE/i.test(f.parsed.name)&&nightKey(f.parsed.start)===night.key);
-function eventCounts(night,files){
- if(!eventsKnown(night,files))return null;
+export function eventCounts(night,files){
+ const known=night.events.some(e=>/apnea|hypopnea/i.test(e.text))||files.some(f=>f.parsed&&!f.parsed.summary&&/EVE/i.test(f.parsed.name)&&nightKey(f.parsed.start)===night.key);
+ if(!known)return null;
  const apnea=night.events.filter(e=>/apnea/i.test(e.text)&&!/hypopnea/i.test(e.text)).length;
  return {apnea,hypopnea:night.events.filter(e=>/hypopnea/i.test(e.text)).length};
 }

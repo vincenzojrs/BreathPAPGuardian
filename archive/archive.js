@@ -5,7 +5,7 @@
 import {readEDF,readTags,isSummary,VERSION} from '../engine/edf.js';
 import {buildNights,uncovered} from '../engine/nights.js';
 import {episodes as count,displayUnit} from '../engine/stats.js';
-import {nightKeys,onlyDay,buildNight,summarizeNight,eventsKnown} from '../engine/catalog.js';
+import {nightKeys,onlyDay,buildNight,summarizeNight,eventCounts} from '../engine/catalog.js';
 import {signalWindow,sampleAt} from '../engine/window.js';
 import {createCache} from './cache.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
@@ -200,24 +200,28 @@ export function createArchive(backend){
  const cache=createCache(CACHE);let revision=null,files=[];
  async function openNight(key,signal){
   const found=cache.get(key);if(found)return found;
-  const [entry]=await backend.catalog({from:key,to:key});
+  const from=revision,[entry]=await backend.catalog({from:key,to:key});
   if(!entry)throw fail('NO_NIGHT',`La notte ${key} non è nell'archivio.`);
   const {own,missing}=await originals(key,files,signal),night=buildNight(key,own),channels=night?.channels??{};
   // Asse e uso vengono dal catalogo: un originale perso non li cambia. Il primo segnale è quello che dà gli intervalli, come in buildNights.
   const main=['Flow.40ms','Press.2s'].find(label=>entry.channels[label])??Object.keys(entry.channels)[0];
   const covered=(channels[main]?.segments??[]).map(s=>[s.start,s.start+s.values.length*s.dt*1000]);
+  // Nel browser un file sparito non è più in elenco: gli eventi in meno si riconoscono dal conteggio dell'import.
+  const counts=night&&eventCounts(night,own),known=entry.events;
+  const partialEvents=!!counts&&(missing.some(({path})=>/_EVE\./.test(path))||!!known&&(counts.apnea<known.apnea||counts.hypopnea<known.hypopnea));
   const opened={channels,summary:{key,usage:entry.usage,intervals:entry.intervals,origin:entry.intervals[0]?.[0]??null,end:entry.intervals.at(-1)?.[1]??null,
-   events:night&&eventsKnown(night,own)?night.events.map(({time,duration,text})=>({time,duration,text})):null,
+   events:counts?night.events.map(({time,duration,text})=>({time,duration,text})):null,partialEvents,
    channels:Object.values(channels).map(({label,unit})=>({label,unit:displayUnit(unit)})),missing,gaps:uncovered(entry.intervals,covered)}};
   signal?.throwIfAborted();
-  cache.set(key,opened,Object.values(channels).reduce((sum,ch)=>ch.segments.reduce((n,s)=>n+s.values.byteLength,sum),0));
+  // Una lettura iniziata prima di un import non vale più.
+  if(from===revision)cache.set(key,opened,Object.values(channels).reduce((sum,ch)=>ch.segments.reduce((n,s)=>n+s.values.byteLength,sum),0));
   return opened;
  }
  async function getNight(key,signal){
   const now=(await backend.state()).revision;
   if(now!==revision){
-   cache.clear();
-   files=latest((await backend.sources()).filter(v=>!isSummary(v.name)));revision=now;
+   const versions=latest((await backend.sources()).filter(v=>!isSummary(v.name)));
+   cache.clear();files=versions;revision=now;
   }
   signal?.throwIfAborted();
   // Un originale non letto si ritenta a ogni apertura.

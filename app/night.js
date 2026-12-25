@@ -27,8 +27,11 @@ function createClient(){
  }
  return (signal,method,...args)=>new Promise((resolve,reject)=>{
   if(!worker)start();
-  const id=++last;waiting.set(id,{resolve,reject});worker.postMessage({id,method,args});
-  signal.addEventListener('abort',()=>{if(waiting.delete(id)){worker?.postMessage({cancel:id});reject(signal.reason);}},{once:true});
+  const id=++last,cancel=()=>{if(waiting.delete(id)){worker?.postMessage({cancel:id});reject(signal.reason);}};
+  // A risposta arrivata non si ascolta più: il cursore fa molte domande nella stessa notte.
+  const ending=settle=>value=>{signal.removeEventListener('abort',cancel);settle(value);};
+  waiting.set(id,{resolve:ending(resolve),reject:ending(reject)});worker.postMessage({id,method,args});
+  signal.addEventListener('abort',cancel);
  });
 }
 
@@ -48,10 +51,10 @@ export function createNight({onClose}){
   for(const {plot} of cards.values())plot.clear();
   $('night-body').hidden=true;$('night-summary').textContent='';$('night-problems').replaceChildren();
  }
- async function open(wanted){
+ async function open(wanted,focus=true){
   wipe();key=wanted;
   const {signal}=opening=new AbortController(),i=keys.indexOf(key);
-  $('night').hidden=false;$('night-title').textContent='Notte del '+key;$('night-title').focus();
+  $('night').hidden=false;$('night-title').textContent='Notte del '+key;if(focus)$('night-title').focus();
   $('night-previous').disabled=i<=0;$('night-next').disabled=i===keys.length-1;
   $('night-status').textContent='Lettura della notte.';
   try{night=await ask(signal,'getNight',key);}
@@ -63,14 +66,13 @@ export function createNight({onClose}){
  }
  function describe(){
   const {usage,intervals,origin,end,channels,missing,gaps}=night;
-  $('night-summary').textContent=`${duration(usage)} di uso`+(intervals.length?` · ${intervals.length} tratti · dalle ${clock(origin)} alle ${clock(end)}, ora dell'apparecchio`:'');
+  $('night-summary').textContent=`${duration(usage)} di uso`+(intervals.length?` · ${intervals.length} ${intervals.length===1?'tratto':'tratti'} · dalle ${clock(origin)} alle ${clock(end)}, ora dell'apparecchio`:'');
   $('night-status').textContent=channels.length?'':missing.length||gaps.length?'Nessun segnale leggibile per questa notte.':'Di questa notte c\'è solo il riepilogo: nessun segnale da mostrare.';
   $('night-problems').replaceChildren(...missing.map(({path,message})=>item(`Originale non letto: ${path}. ${message}`)),
    ...gaps.map(([a,b])=>item(`Dati mancanti dalle ${clock(a)} alle ${clock(b)}: all'import c'erano.`)));
  }
  function events(){
-  const lost=night.missing.some(({path})=>/_EVE\./.test(path));
-  $('events-note').textContent=!night.events?'Eventi non disponibili.':lost?'Elenco incompleto: manca un file degli eventi.':night.events.length?'':'Nessun evento registrato.';
+  $('events-note').textContent=!night.events?'Eventi non disponibili.':night.partialEvents?'Elenco incompleto: manca un file degli eventi.':night.events.length?'':'Nessun evento registrato.';
   $('events').replaceChildren(...(night.events??[]).map(({time,duration,text})=>
    item(button(`${clock(time)} · ${eventName(text)}${duration?` · ${number(duration)} s`:''}`,'',()=>go(time-60000,120000)))));
  }
@@ -150,9 +152,9 @@ export function createNight({onClose}){
  // Linea, ora e valori si spostano insieme, a risposta arrivata: mai il valore di un altro punto.
  // Una domanda per volta, poi solo l'ultima posizione.
  async function follow(){
+  if(cursor===null){answered=null;for(const {plot} of cards.values())plot.cursor(null);return;}
   if(asking||cursor===answered)return;
   const time=answered=cursor,{signal}=opening;
-  if(time===null){for(const {plot} of cards.values())plot.cursor(null);return;}
   asking=true;
   const list=visible();
   let samples=[];
@@ -175,8 +177,9 @@ export function createNight({onClose}){
  $('later').onclick=()=>shift(1);
  $('undo-zoom').onclick=()=>{const {start,end}=history.pop();go(start,end-start,false);};
  document.addEventListener('keydown',e=>{
-  if(!view||e.altKey||e.ctrlKey||e.metaKey||/^(INPUT|SELECT)$/.test(e.target.tagName))return;
+  if(!view||e.altKey||e.ctrlKey||e.metaKey)return;
   if(e.key==='Escape')whole();
+  else if(/^(INPUT|SELECT)$/.test(e.target.tagName))return;
   else if(e.key==='ArrowLeft')shift(-1);
   else if(e.key==='ArrowRight')shift(1);
  });
@@ -187,6 +190,14 @@ export function createNight({onClose}){
  return {
   open,
   // Notti nell'archivio dopo un avvio o un import. Quella aperta si rilegge.
-  load(list){keys=list;if(key!==null)keys.includes(key)?open(key):close();}
+  async load(list){
+   keys=list;
+   if(key===null)return;
+   if(!keys.includes(key))return close();
+   // Durante la lettura i comandi spariscono e perdono il fuoco: si restituisce.
+   const focused=document.activeElement;
+   await open(key,false);
+   if(document.activeElement===document.body)focused.focus();
+  }
  };
 }
