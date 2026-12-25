@@ -29,7 +29,8 @@ Prezzi indicativi al mese, raccolti il 2026-12-25 e in parte da siti terzi.
 | Blocchi e manifesti cifrati | Cloudflare R2, classe Standard, giurisdizione `eu` |
 
 - La giurisdizione si imposta alla creazione di database e bucket e non si cambia.
-- **Residenza:** dati conservati in UE. L'elaborazione può avvenire anche fuori UE, ma solo su blocchi cifrati e metadati. Vincolare l'esecuzione all'UE richiede un add-on Enterprise.
+- **Residenza:** blocchi, manifesti e database conservati in UE. L'elaborazione può avvenire anche fuori UE, ma solo su blocchi cifrati e metadati. Vincolare l'esecuzione all'UE richiede un add-on Enterprise.
+- **Log:** la giurisdizione `eu` non copre i log tecnici del fornitore, che possono contenere indirizzo IP e URL ed essere conservati fuori UE. In SG-33 i log persistenti di Workers si disattivano.
 - La revisione attesa si verifica in D1 nella stessa scrittura che sposta il puntatore.
 - **Backup indipendente:** su un disco cifrato del proprietario, con cadenza mensile. L'app avvisa dopo un mese senza backup valido. Si conservano 12 copie mensili.
 - SG-32 non crea account e non spende: si attivano con SG-33.
@@ -41,13 +42,13 @@ Prezzi indicativi al mese, raccolti il 2026-12-25 e in parte da siti terzi.
 | Dati e chiavi (0002) | solo cifratura simmetrica a 256 bit (AES-GCM, HKDF, HMAC): adeguata, per quanto noto oggi. Il formato non cambia |
 | Codice dei report condivisi | almeno 128 bit: adeguato |
 | Collegamento al server | Cloudflare offre lo scambio di chiavi ibrido X25519MLKEM768 su TLS 1.3, attivo se il browser lo supporta |
-| Passkey | firme non post-quantum. Falsificarle richiede il computer quantistico al momento dell'accesso e dà solo blocchi cifrati. Da rivedere in SG-33 |
+| Passkey | firme non post-quantum. Falsificarle richiede il computer quantistico al momento dell'accesso: non dà i dati in chiaro, ma può alterare o cancellare la copia remota. Da rivedere in SG-33 |
 
 Nessuna libreria e nessun codice in più.
 
 ## Motivazione
 
-Costo vicino a zero con pochi dati e nessuna macchina da mantenere. La cifratura nel client non dipende dal fornitore.
+Nessuna macchina da mantenere e un costo basso. Stima del solo spazio in R2, senza compressione, per 1.825 notti di 8 ore: circa 16 GB per flusso PAP ed ECG, circa 105 GB in più con un EMG a 1 kHz ogni notte, cioè intorno a 2 dollari al mese. La cifratura nel client non dipende dal fornitore.
 
 ## Conseguenze
 
