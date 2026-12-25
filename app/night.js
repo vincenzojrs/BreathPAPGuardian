@@ -194,10 +194,10 @@ export function createNight({onClose}){
    keys=list;
    if(key===null)return;
    if(!keys.includes(key))return close();
-   // Durante la lettura i comandi spariscono e perdono il fuoco: si restituisce.
+   // Durante la lettura i comandi spariscono e perdono il fuoco: si restituisce, o va al titolo se non si può più.
    const focused=document.activeElement;
    await open(key,false);
-   if(document.activeElement===document.body)focused.focus();
+   if([document.body,focused].includes(document.activeElement))(focused.isConnected&&!focused.disabled?focused:$('night-title')).focus();
   }
  };
 }

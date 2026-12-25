@@ -459,6 +459,16 @@ test('un import senza novità non sposta il fuoco, Esc vale anche dai comandi', 
       await page.waitForFunction(() => /Importate 0/.test(document.getElementById('status').textContent));
       await settle(page);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'span');
+      // Una casella viene ricreata e il pulsante si disattiva: il fuoco va al titolo, non si perde.
+      for (const control of ['#signals input[value="Press.2s"]', '#later']) {
+        await page.locator('#span').selectOption('120');
+        await page.locator(control).focus();
+        await page.evaluate(() => { document.getElementById('status').textContent = ''; });
+        await page.locator('#folder:enabled').setInputFiles(card);
+        await page.waitForFunction(() => /Importate 0/.test(document.getElementById('status').textContent));
+        await settle(page);
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'night-title', control);
+      }
     } finally { fs.rmSync(card, {recursive: true, force: true}); }
   });
 });

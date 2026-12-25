@@ -221,6 +221,7 @@ export function createArchive(backend){
   const now=(await backend.state()).revision;
   if(now!==revision){
    const versions=latest((await backend.sources()).filter(v=>!isSummary(v.name)));
+   signal?.throwIfAborted();
    cache.clear();files=versions;revision=now;
   }
   signal?.throwIfAborted();
