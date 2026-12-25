@@ -155,7 +155,7 @@ test('logger: più canali, valore assente, colonna illeggibile, riga troncata e 
 
 test('l\'ora ripetuta sull\'orologio PAP rifiuta la registrazione', async () => {
   // 25 ottobre 2026: alle 01:00 UTC l'ora di Roma torna da 03:00 a 02:00.
-  await assert.rejects(read(writeLogger({start: Date.UTC(2026, 9, 25, 0, 59, 59, 960), anchor: 0}), {zone: 'Europe/Rome'}), /ripetuta|torna indietro/);
+  await assert.rejects(read(writeLogger({start: Date.UTC(2026, 9, 25, 0, 59, 59, 960), anchor: 0}), {zone: 'Europe/Rome', clock: 'follow'}), /ripetuta|torna indietro/);
 });
 
 test('il CSV semplice si mappa a mano: colonna, unità, frequenza e inizio', async () => {
@@ -232,7 +232,7 @@ test('revisione: avviso per CSV troncato; taglio nel cambio d\'ora', async () =>
   const cut = await read([{path: 'a.csv', data: Buffer.from(`t,v\n${WALL},1380\n${WALL + 10},13`)}], {});
   assert.match(cut.warnings.join(), /troncat/);
   // 29 marzo 2026: alle 01:00 UTC l'ora di Roma salta dalle 2 alle 3.
-  const spring = await read(writeLogger({start: Date.UTC(2026, 2, 29, 0, 59, 59, 960), anchor: 0}), {});
+  const spring = await read(writeLogger({start: Date.UTC(2026, 2, 29, 0, 59, 59, 960), anchor: 0}), {clock: 'follow'});
   assert.deepEqual(spring.channels[0].breaks, [4]);
   await read(writeLogger({header: ['# minimo_valido,__proto__,5']}), {});
   assert.equal({}.minimo_valido, undefined);
@@ -250,4 +250,44 @@ test('revisione: il validatore rifiuta ciò che l\'app rifiuta', t => {
 test('revisione: rate_hz e valid_range null valgono come assenti', async () => {
   const [channel] = (await read(edit(m => { m.channels[0].rate_hz = null; m.channels[0].valid_range = null; }), {})).channels;
   assert.deepEqual([channel.error, channel.rate, channel.range], [undefined, null, null]);
+});
+
+// Tre campioni prima delle 01:00 UTC del 25 ottobre 2026 e tre dopo.
+const CHANGE = Date.UTC(2026, 9, 25, 1) - 30;
+const autumn = {
+  manifest: () => writeManifest({start: CHANGE}),
+  logger: () => writeLogger({start: CHANGE, samples: 6}),
+  plain: () => [{path: 'x.csv', data: csv(['timestamp_unix_ms,value', ...Array.from({length: 6}, (_, i) => `${CHANGE + i * 10},1`)])}],
+};
+
+test('al cambio d\'ora i tre ingressi chiedono come si è comportato l\'orologio', async () => {
+  const two = Date.UTC(2026, 9, 25, 2);
+  for (const [kind, files] of Object.entries(autumn)) {
+    const asked = await read(files(), {zone: 'Europe/Rome'});
+    assert.deepEqual([asked.zone, asked.change.zone, asked.change.before, asked.change.after, asked.change.choice], ['+02:00', 'Europe/Rome', '+02:00', '+01:00', null], kind);
+    const before = await read(files(), {zone: 'Europe/Rome', clock: 'before'});
+    assert.deepEqual([before.start - two, before.end - two], [1000 * 3600 - 30, 1000 * 3600 + 20], kind);
+    assert.equal((await read(files(), {zone: 'Europe/Rome', clock: 'after'})).start - two, -30, kind);
+    await assert.rejects(() => read(files(), {zone: 'Europe/Rome', clock: 'follow'}), /ripetuta/, kind);
+  }
+  assert.equal((await read(autumn.manifest(), {clock: 'after'})).events[0].time - two, -10);
+  assert.equal((await read(writeManifest(), {})).change, null);
+});
+
+test('in primavera, seguendo il cambio, resta il vuoto di un\'ora', async () => {
+  const got = await read(writeManifest({start: Date.UTC(2026, 2, 29, 1) - 30}), {clock: 'follow'});
+  const [emg] = got.channels;
+  assert.deepEqual([emg.times[3] - emg.times[2], emg.breaks, got.zone], [3600010, [3], 'Europe/Rome']);
+});
+
+test('il cambio d\'ora vale per la registrazione intera, non canale per canale', async () => {
+  // Il primo canale comincia dopo il cambio, il secondo prima.
+  const late = csv(['timestamp_unix_ns,value', `${BigInt(CHANGE + 100) * 1000000n},1`]);
+  const files = writeManifest({start: CHANGE, change: m => {
+    m.channels.unshift({id: 'tardi', name: 'Tardi', unit: 'mV', kind: 'series', files: [{path: 'tardi.csv', sha256: sha256(late), rows: 1}]});
+    return m;
+  }});
+  const got = await read([...files, {path: 'tardi.csv', data: late}], {clock: 'before'});
+  const two = Date.UTC(2026, 9, 25, 3);
+  assert.deepEqual(got.channels.map(c => c.times[0] - two), [70, -30]);
 });

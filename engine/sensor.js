@@ -2,7 +2,7 @@
 // Sensori esterni (ADR 0004): formato con manifest, CSV del logger e CSV semplice, con un solo risultato.
 // Gli istanti restituiti sono quelli dell'orologio PAP, in ms.
 import {lines} from './csv.js';
-import {zoneClock} from './polar.js';
+import {zoneClock,clockChange,applyChange} from './polar.js';
 import {zipEntries} from './zip.js';
 
 export const LIMIT=128*1024**2;
@@ -101,14 +101,14 @@ function finish(c,times,breaks){
 const limitOf=rate=>rate?1000/rate+Math.max(5,500/rate):Infinity;
 
 // Un canale del manifest: i suoi file, uno dopo l'altro.
-async function series(entries,spec,channelName,clock){
+async function series(entries,spec,channelName){
  const c=channel({column:spec.id,name:channelName?.name??spec.name,unit:channelName?.unit??spec.unit,rate:spec.rate_hz??null,range:spec.valid_range??null});
  const {rate_hz:hz,valid_range:valid}=spec;
  const badRate=hz!=null&&!(typeof hz==='number'&&hz>0),badRange=valid!=null&&!(Array.isArray(valid)&&valid.length===2&&valid.every(v=>typeof v==='number')&&valid[0]<valid[1]);
  if(badRate)c.rate=null;
  if(badRange)c.range=null;
- const times=[],breaks=[],limit=limitOf(c.rate);
- let previous=null,wall=-Infinity,gap=false;
+ const times=[],breaks=[];
+ let previous=null,gap=false;
  const stop=error=>finish({...c,error},Float64Array.from(times),breaks);
  if(badRate)return stop('rate_hz è un numero positivo.');
  if(badRange)return stop('valid_range è [minimo, massimo].');
@@ -133,33 +133,31 @@ async function series(entries,spec,channelName,clock){
     const utc=Number(ns/1000000n)+Number(ns%1000000n)/1e6;
     if(!inRange(utc)){problem(c,number,'il tempo è fuori dall\'intervallo ammesso',path);gap=true;return;}
     previous=ns;
-    const time=clock(utc);
-    if(time<wall)throw fail('L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.');
-    if(times.length&&(gap||time-wall>limit))breaks.push(times.length);
-    wall=time;gap=false;times.push(time);
+    if(times.length&&gap)breaks.push(times.length);
+    gap=false;times.push(utc);
     push(c,row.value??'',row.quality,number);
    });
-  }catch(e){if(e.code==='SENSOR'&&!/ripetuta/.test(e.message))return stop(`${path}: ${e.message}`);throw e;}
+  }catch(e){if(e.code==='SENSOR')return stop(`${path}: ${e.message}`);throw e;}
   if(!header.includes('timestamp_unix_ns')||!header.includes('value')||header.some(h=>!['timestamp_unix_ns','value','quality'].includes(h)))return stop(path+': colonne attese timestamp_unix_ns,value e, facoltativa, quality.');
   if(rows!==part.rows)return stop(`${path}: attese ${part.rows} righe, trovate ${rows}.`);
  }
  return finish(c,Float64Array.from(times),breaks);
 }
 
-async function manifestEvents(entries,spec,clock){
+async function manifestEvents(entries,spec){
  if(!spec)return {events:[],warnings:[]};
  const events=[],warnings=[],path=spec.path;
  if(typeof path!=='string'||/[\/\\]/.test(path)||!entries.has(path))return {events,warnings:['Il file degli eventi manca o ha un percorso non valido.']};
  const blob=await entries.get(path).blob();
  if(await hex(await blob.arrayBuffer())!==spec.sha256)return {events,warnings:['Eventi non letti: l\'impronta sha256 non corrisponde.']};
- const wall=ns=>{const n=BigInt(ns);return clock(Number(n/1000000n)+Number(n%1000000n)/1e6);};
+ const utc=ns=>{const n=BigInt(ns);return Number(n/1000000n)+Number(n%1000000n)/1e6;};
  let rows=0;
  try{await table(blob,({number,cells},names)=>{
   rows++;
   const row=Object.fromEntries(names.map((n,i)=>[n,cells[i]])),{start_unix_ns:start,end_unix_ns:end='',type,value=''}=row;
   if(cells.length!==names.length||!INTEGER.test(start??'')||end&&!INTEGER.test(end)||!type){if(warnings.length<SHOWN)warnings.push(`Eventi, riga ${number}: illeggibile.`);return;}
   if(![start,end||start].every(n=>inRange(Number(BigInt(n)/1000000n)))){if(warnings.length<SHOWN)warnings.push(`Eventi, riga ${number}: tempo fuori dall'intervallo ammesso.`);return;}
-  events.push({type,time:wall(start),value,...(end&&{end:wall(end)})});
+  events.push({type,time:utc(start),value,...(end&&{end:utc(end)})});
  });}
  catch(e){return {events,warnings:['Eventi non letti: '+e.message]};}
  if(rows!==spec.rows)warnings.push(`Eventi: attese ${spec.rows} righe, trovate ${rows}.`);
@@ -167,10 +165,10 @@ async function manifestEvents(entries,spec,clock){
 }
 
 async function manifestRecord(entries,options){
- const manifest=await manifestOf(entries),zone=options.zone||manifest.time_zone,clock=clockOf(zone);
+ const manifest=await manifestOf(entries),zone=options.zone||manifest.time_zone;
  const chosen=options.channels?new Map(options.channels.map(c=>[c.column,c])):null,channels=[];
- for(const spec of manifest.channels)if(!chosen||chosen.has(spec.id))channels.push(await series(entries,spec,chosen?.get(spec.id),clock));
- const {events,warnings}=await manifestEvents(entries,manifest.events,clock),offsetNs=manifest.applied_shift_ns??'0';
+ for(const spec of manifest.channels)if(!chosen||chosen.has(spec.id))channels.push(await series(entries,spec,chosen?.get(spec.id)));
+ const {events,warnings}=await manifestEvents(entries,manifest.events),offsetNs=manifest.applied_shift_ns??'0';
  const cited=[...manifest.channels.flatMap(c=>Array.isArray(c.files)?c.files.map(f=>f?.path):[]),manifest.events?.path];
  return {kind:'manifest',cited,identity:['manifest',manifest.id],zone,channels,events,warnings,shift:{applied:BigInt(offsetNs)!==0n,offsetNs},
   source:{name:manifest.source?.name??'Sensore',version:manifest.source?.version??''},anchor:{kind:'absolute'},needsStart:false};
@@ -180,7 +178,7 @@ function clockOf(zone){
 }
 
 async function loggerRecord(file,options){
- const blob=await file.blob(),zone=options.zone||'Europe/Rome',clock=clockOf(zone);
+ const blob=await file.blob(),zone=options.zone||'Europe/Rome';
  const comments=[],limits=Object.create(null),marks=[],skipped=[];
  // Le colonne si leggono riga per riga: tenere le righe intere costerebbe gigabyte.
  let columns=null,rate=null,title='',previous=null,gap=false;
@@ -220,14 +218,7 @@ async function loggerRecord(file,options){
  const originOf=m=>Number(m.value)-ticks[m.row]+missedMs(m);
  // Istante UTC (o, senza ora_mac, sull'orologio PAP) dello zero di tempo_ms.
  const origin=first?originOf(first):(start??0)-ticks[0];
- const toWall=manual?t=>t:clock;
- const times=new Float64Array(sample.length),limit=limitOf(hz);
- for(let i=0;i<sample.length;i++){
-  times[i]=toWall(origin+ticks[i]);
-  if(i&&times[i]<times[i-1])throw fail('L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.');
-  // Anche il salto in avanti dell'ora legale interrompe.
-  if(i&&(ticks[i]-ticks[i-1]>limit||times[i]-times[i-1]>limit))gaps.add(i);
- }
+ const times=Float64Array.from(ticks,t=>origin+t);
  for(const m of marks.filter(m=>m.type==='persi')){
   const i=rowOf(m.at);if(i)gaps.add(i);
   lost.push(`Il logger segnala campioni persi (${m.value}) al campione ${m.at}.`);
@@ -264,11 +255,11 @@ async function plainDefaults(file){
  return {columns:header,defaults:{rate:null,time:{column,unit:timeUnit(column,first?.[header.indexOf(column)]??0)},channels:values.map(h=>({column:h,name:h==='value'?stem:h,unit:''}))}};
 }
 async function plainRecord(file,options){
- const {columns,defaults}=await plainDefaults(file),zone=options.zone||'Europe/Rome',clock=clockOf(zone);
+ const {columns,defaults}=await plainDefaults(file),zone=options.zone||'Europe/Rome';
  const time=options.time??defaults.time,rate=options.rate??null,relative=time.unit.startsWith('rel-'),manual=relative;
  const stem=file.name.replace(/\.[^.]*$/,'');
  const chosen=options.channels??columns.filter(h=>h!==time.column&&h!=='quality').map(h=>({column:h,name:h==='value'?stem:h,unit:''})),channels=chosen.map(c=>channel({...c,rate,range:null}));
- const times=[],breaks=[],limit=limitOf(rate),shared=channel({});
+ const times=[],breaks=[],shared=channel({});
  let previous=null,gap=false,first=null,indices,cut=false;
  await table(await file.blob(),({number,cells,partial},header)=>{
   cut||=!!partial;
@@ -283,10 +274,8 @@ async function plainRecord(file,options){
   if(!inRange(ms)){problem(shared,number,'il tempo è fuori dall\'intervallo ammesso');gap=true;return;}
   previous=stamp;
   first??=ms;
-  const at=relative?(options.start??0)+ms-first:clock(ms);
-  if(times.length&&at<times.at(-1))throw fail('L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.');
-  if(times.length&&(gap||at-times.at(-1)>limit))breaks.push(times.length);
-  gap=false;times.push(at);
+  if(times.length&&gap)breaks.push(times.length);
+  gap=false;times.push(relative?(options.start??0)+ms-first:ms);
   channels.forEach((c,i)=>push(c,cells[indices.values[i]].trim(),indices.quality<0?undefined:cells[indices.quality],number));
  });
  const all=Float64Array.from(times);
@@ -294,6 +283,33 @@ async function plainRecord(file,options){
  return {kind:'plain',identity:null,zone,columns,time,events:[],warnings:cut?['L\'ultima riga non ha l\'a capo finale: controlla che il file non sia troncato.']:[],shift:{applied:false,offsetNs:'0'},source:{name:file.name,version:''},
   anchor:{kind:manual?'manual':'absolute'},needsStart:manual&&options.start===undefined,
   channels:channels.map(c=>{c.problems.unshift(...shared.problems);c.problemCount+=shared.problemCount;return finish(c,all,breaks);})};
+}
+
+// Dagli istanti UTC all'orologio del ventilatore. Un'ora scritta a mano è già la sua.
+// Il cambio d'ora si decide sulla registrazione intera; qui anche le interruzioni della linea oltre il periodo.
+function toWall(record,choice){
+ const usable=record.channels.filter(c=>!c.error&&c.times.length),manual=record.anchor.kind==='manual';
+ let clock=t=>t,change=null,zone=record.zone;
+ if(!manual&&usable.length){
+  clockOf(zone);
+  ({zone,change}=applyChange(clockChange(Math.min(...usable.map(c=>c.times[0])),Math.max(...usable.map(c=>c.times.at(-1))),zone),zone,choice));
+  clock=clockOf(zone);
+ }else if(!manual)clockOf(zone);
+ // Canali con gli stessi tempi continuano a condividerli.
+ const done=new Map();
+ for(const c of usable){
+  if(!done.has(c.times)){
+   const times=c.times.map(clock),breaks=new Set(c.breaks),limit=limitOf(c.rate);
+   for(let i=1;i<times.length;i++){
+    if(times[i]<times[i-1])throw fail('L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.');
+    if(times[i]-times[i-1]>limit)breaks.add(i);
+   }
+   done.set(c.times,{times,breaks:[...breaks].sort((a,b)=>a-b)});
+  }
+  Object.assign(c,done.get(c.times));
+ }
+ for(const e of record.events){e.time=clock(e.time);if(e.end!==undefined)e.end=clock(e.end);}
+ record.zone=zone;record.change=change;
 }
 
 async function recognize(files){
@@ -310,11 +326,12 @@ async function recognize(files){
  return {kind:fields(header??'').slice(0,2).join()==='campione,tempo_ms'?'logger':'plain',entries,file};
 }
 
-// -> {kind, id, zone, start, end, shift, source, anchor, needsStart, channels, events, warnings, files}
+// -> {kind, id, zone, start, end, shift, source, anchor, needsStart, change, channels, events, warnings, files}
 export async function readSensor(files,options={},signal){
  const {kind,entries,file}=await recognize(files);
  const record=kind==='manifest'?await manifestRecord(entries,options):await(kind==='logger'?loggerRecord:plainRecord)(file,options);
  signal?.throwIfAborted();
+ toWall(record,options.clock);
  // Due canali con lo stesso nome nella stessa unità si distinguono.
  const seen=new Map();
  for(const c of record.channels){
