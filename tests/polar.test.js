@@ -124,3 +124,25 @@ test("chiedendo gli altri canali l'ECG non viene letto", async () => {
   assert.deepEqual(Object.keys(c), ['hr', 'rr', 'hrv']);
   await assert.rejects(() => load(sample(), ['eeg']), /Unknown Polar stream/);
 });
+
+test("l'ora ripetuta è rifiutata anche se i nomi dei file non seguono il tempo", async () => {
+  const rows = (...times) => hr(...times.map(time => [ns('2026-10-25T' + time + 'Z'), 60, true]));
+  const reject = files => assert.rejects(() => load({...sample(), ...files}, ['hr']), /not monotonic/);
+  await reject({'000_hr.csv': rows('01:10:00'), '001_hr.csv': rows('00:30:00')});
+  // Un frammento corto e sovrapposto non fa dimenticare l'istante più avanzato.
+  await reject({'000_hr.csv': rows('00:00:00', '00:50:00'), '001_hr.csv': rows('00:05:00', '00:06:00'), '002_hr.csv': rows('01:07:00')});
+});
+
+test("l'ECG si divide oltre 50 ms di vuoto e un valore mancante è un errore", async () => {
+  const c = await load({...sample(), '000_ecg.csv': ecg([at(0), 1, 1], [at(0.05), 2, 1], [at(0.101), 3, 1])}, ['ecg']);
+  assert.deepEqual(c.ecg.segments.map(s => [...s.values]), [[1, 2], [3]]);
+  await assert.rejects(() => load({...sample(), '000_hr.csv': hr([at(0), '', true])}, ['hr']), /Invalid Polar heart rate value/);
+});
+
+test('metadati incoerenti e fuso del dispositivo', async () => {
+  const shifted = {time_shift_applied: true, time_shift_offset_ns: '0', time_shift_source_start_unix_ns: at(1), time_shift_target_start_unix_ns: at(1)};
+  assert.throws(() => checkSession(JSON.parse(session(shifted))), /shift metadata/);
+  assert.throws(() => checkSession(JSON.parse(session({end_unix_ns: at(0)}))), /Invalid recording interval/);
+  const record = await prepare(filesOf(sample()), 'UTC');
+  assert.deepEqual([record.info.zone, record.info.start], ['UTC', wall - 3600000]);
+});

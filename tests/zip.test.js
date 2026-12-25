@@ -36,3 +36,12 @@ test('rifiuta percorsi non sicuri, archivi troncati, CRC errato e compressione i
 test('rifiuta una voce oltre il limite di espansione', async () => {
   await assert.rejects(() => open(zip([one]), {include: () => true, maxEntry: 2}), /limit/);
 });
+
+test('rifiuta un contenuto più lungo o più corto del dichiarato', async () => {
+  for (const [length, message] of [[2, /exceeds declared size/], [4, /Truncated ZIP content/]]) {
+    const bytes = zip([one]);
+    bytes.writeUInt32LE(length, bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
+    const [entry] = await open(bytes);
+    await assert.rejects(() => entry.arrayBuffer(), message);
+  }
+});

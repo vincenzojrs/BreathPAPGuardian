@@ -76,13 +76,17 @@ export async function prepare(files,deviceZone){
 export async function channels(record,kinds=Object.keys(SPECS),signal){
  const out={};for(const kind of kinds){
   if(!Object.hasOwn(SPECS,kind))throw Error('Unknown Polar stream: '+kind);
-  const names=Object.keys(record.blobs).filter(n=>n.endsWith('_'+kind+'.csv')).sort();let merged=null,previous=null;
+  const names=Object.keys(record.blobs).filter(n=>n.endsWith('_'+kind+'.csv')).sort();let merged=null;const spans=[];
   for(const name of names){
    const {channel,first,last}=await readFragment(kind,record.blobs[name],record.zone,signal);
-   // Il tempo UTC avanza ma l'orologio PAP torna indietro: ora ripetuta tra due file.
-   if(first&&previous&&first.ns>=previous.ns&&first.wall<previous.wall)throw Error(NOT_MONOTONIC);
-   previous=last||previous;
+   if(first)spans.push({first,last});
    if(!merged)merged=channel;else merged.segments.push(...channel.segments);
+  }
+  // Il tempo UTC avanza ma l'orologio PAP torna indietro: ora ripetuta tra due file, in qualunque ordine di nome.
+  let latest=null;
+  for(const {first,last} of spans.sort((a,b)=>a.first.ns<b.first.ns?-1:1)){
+   if(latest&&first.ns>=latest.ns&&first.wall<latest.wall)throw Error(NOT_MONOTONIC);
+   if(!latest||last.ns>latest.ns)latest=last;
   }
   if(merged){merged.segments.sort((a,b)=>a.start-b.start);out[kind]=merged;}
  }return out;
