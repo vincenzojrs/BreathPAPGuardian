@@ -15,7 +15,7 @@ export function readEDF(buffer,name){
  const summary=/^STR(?:\(|\.|$)/i.test(name);
  for(let c=0;c<ns;c++){const label=fields[0][c],n=counts[c];
  if(label==='EDF Annotations'){for(let r=0;r<nr;r++){const raw=dec.decode(bytes.subarray(header+r*stride+offset,header+r*stride+offset+n*2));for(const tal of raw.split('\0')){const chunks=tal.split('\x14'),tim=chunks.shift().split('\x15');for(const text of chunks.filter(Boolean)){const onset=Number(tim[0]);if(Number.isFinite(onset))events.push({time:start+onset*1000,duration:Number(tim[1]||0),text});}}}}
- else if(label!=='Crc16'&&duration>0&&n>0){const [pmin,pmax,dmin,dmax]=[3,4,5,6].map(j=>Number(fields[j][c]));if(dmin===dmax)throw Error('Invalid EDF scale');const values=new Float64Array(n*nr);for(let r=0;r<nr;r++)for(let j=0;j<n;j++){const raw=dv.getInt16(header+r*stride+offset+j*2,true);values[r*n+j]=summary&&raw===-1?NaN:pmin+1e-9+(raw-dmin)*(pmax-pmin)/(dmax-dmin);}signals.push({label,unit:fields[2][c],dt:duration/n,start,values,name,samplesPerRecord:n});}offset+=n*2;}
+ else if(label!=='Crc16'&&duration>0&&n>0){const [pmin,pmax,dmin,dmax]=[3,4,5,6].map(j=>Number(fields[j][c]));if(dmin===dmax)throw Error('Invalid EDF scale');const values=new Float64Array(n*nr);for(let r=0;r<nr;r++)for(let j=0;j<n;j++){const raw=dv.getInt16(header+r*stride+offset+j*2,true);values[r*n+j]=summary&&raw===-1?NaN:pmin+(raw-dmin)*(pmax-pmin)/(dmax-dmin);}signals.push({label,unit:fields[2][c],dt:duration/n,start,values,name,samplesPerRecord:n});}offset+=n*2;}
  return {name,start,duration:nr*duration,recordDuration:duration,records:nr,summary,signals,events};
 }
 // Righe "#CHIAVE valore" di Identification.tgt.
