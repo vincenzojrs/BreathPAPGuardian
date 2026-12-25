@@ -8,7 +8,7 @@ const recordKey=(p,r)=>nightKey(p.start+r*p.recordDuration*1000);
 const ZEROS=/^(RespRate|TidVol|MinVent)/;
 // Come nella v1: senza un file EVE leggibile gli eventi non si sanno, non sono zero.
 function eventCounts(night,files){
- const known=night.events.length||files.some(f=>f.parsed&&!f.parsed.summary&&/EVE/i.test(f.parsed.name)&&nightKey(f.parsed.start)===night.key);
+ const known=night.events.some(e=>/apnea|hypopnea/i.test(e.text))||files.some(f=>f.parsed&&!f.parsed.summary&&/EVE/i.test(f.parsed.name)&&nightKey(f.parsed.start)===night.key);
  if(!known)return null;
  const apnea=night.events.filter(e=>/apnea/i.test(e.text)&&!/hypopnea/i.test(e.text)).length;
  return {apnea,hypopnea:night.events.filter(e=>/hypopnea/i.test(e.text)).length};

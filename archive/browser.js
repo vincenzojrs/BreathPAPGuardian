@@ -51,38 +51,39 @@ export async function openArchive(name='sleep-guardian'){
  }
 
  async function store(files,operation,onProgress){
-  const errors=[],picked=new Map();let ignored=0,empty=0;
+  const errors=[],picked=new Map(),serials=new Set();let ignored=0,empty=0;
   for(const {path,file} of files){
    const base=path.split('/').at(-1);
    if(hidden(path)){ignored++;continue;}
    if(isProperties(base)||isData(base))throw fail('PHILIPS','I dati Philips non si possono ancora importare.');
    if(!/\.(edf|tgt)$/i.test(base)){ignored++;continue;}
+   // Prima di scartare i percorsi ripetuti: due copie di schede hanno gli stessi nomi.
+   if(/\.tgt$/i.test(base)){const {SRN}=readTags(await file.arrayBuffer().catch(()=>new ArrayBuffer(0)));if(SRN)serials.add(SRN);}
    const logical=logicalPath(path);
    if(picked.has(logical))errors.push({path:logical,message:'Percorso ripetuto: vale il primo file.'});
    else picked.set(logical,file);
   }
+  if(serials.size>1)throw fail('TWO_DEVICES','Ci sono file di due apparecchi diversi: un archivio ne contiene uno solo.',errors);
   const size=[...picked.values()].reduce((sum,file)=>sum+file.size,0),{quota,usage}=await navigator.storage.estimate();
   const noSpace=()=>fail('NO_SPACE',`Spazio insufficiente nel browser: servono ${Math.ceil(size/1e6)} MB.`);
   if(size>quota-usage)throw noSpace();
   // In memoria restano solo le notti toccate da ogni file, lo STR e le etichette.
-  const sources=[],tags=[],serials=new Set(),started=Date.now();let count=0;
+  const sources=[],tags=[],started=Date.now();let count=0;
   for(const [path,file] of [...picked].sort(([a],[b])=>a<b?-1:1)){
    await onProgress?.({phase:'files',done:count++,total:picked.size});
-   const base=path.split('/').at(-1),imported=started+count;let bytes,parsed,labels;
+   const base=path.split('/').at(-1),imported=started+count;let bytes,parsed,labels,keys;
    try{
     bytes=await file.arrayBuffer();
-    if(base.endsWith('.TGT'))labels=readTags(bytes);else parsed=readEDF(bytes,file.name);
+    if(base.endsWith('.TGT'))labels=readTags(bytes);else{parsed=readEDF(bytes,file.name);keys=nightKeys(parsed);}
    }catch(e){
     if(e.code==='EDF_NO_DATA')empty++;else errors.push({path,message:e.message});
     continue;
    }
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
-   await write('sources',s=>s.put({operation,path,name:file.name,size:bytes.byteLength,sha256,reader:VERSION,imported,blob:new Blob([bytes])}))
-    .catch(e=>{throw e?.name==='QuotaExceededError'?noSpace():e;});
-   if(labels){tags.push({path,imported,tags:labels});if(labels.SRN)serials.add(labels.SRN);}
-   else sources.push({path,name:file.name,imported,keys:nightKeys(parsed),parsed:parsed.summary?parsed:undefined});
+   await write('sources',s=>s.put({operation,path,name:file.name,size:bytes.byteLength,sha256,reader:VERSION,imported,blob:new Blob([bytes])}));
+   if(labels)tags.push({path,imported,tags:labels});
+   else sources.push({path,name:file.name,imported,keys,parsed:parsed.summary?parsed:undefined});
   }
-  if(serials.size>1)throw fail('TWO_DEVICES','Ci sono file di due apparecchi diversi: un archivio ne contiene uno solo.',errors);
 
   const byNight=new Map();
   for(const source of sources)for(const key of source.keys){const list=byNight.get(key)??[];list.push(source);byNight.set(key,list);}
@@ -101,8 +102,10 @@ export async function openArchive(name='sleep-guardian'){
 
   // Unica transazione che rende visibile l'archivio.
   const tx=db.transaction(['meta','catalog'],'readwrite'),finished=done(tx);
-  for(const night of nights)tx.objectStore('catalog').put(night);
-  tx.objectStore('meta').add({id:'archive',revision:1,operation,device:buildNights(tags).device,imported:started});
+  try{
+   for(const night of nights)tx.objectStore('catalog').put(night);
+   tx.objectStore('meta').add({id:'archive',revision:1,operation,device:buildNights(tags).device,imported:started});
+  }catch(e){finished.catch(()=>{});tx.abort();throw e;}
   await finished;
   return {nights:nights.length,saved:sources.length+tags.length,ignored,empty,errors};
  }
@@ -115,7 +118,10 @@ export async function openArchive(name='sleep-guardian'){
    await write('sources',s=>s.clear());
    const operation=crypto.randomUUID();
    try{return await store(files,operation,onProgress);}
-   catch(e){await write('sources',s=>s.delete(IDBKeyRange.bound([operation],[operation,[]]))).catch(()=>{});throw e;}
+   catch(e){
+    await write('sources',s=>s.delete(IDBKeyRange.bound([operation],[operation,[]]))).catch(()=>{});
+    throw e?.name==='QuotaExceededError'?fail('NO_SPACE','Spazio insufficiente nel browser.'):e;
+   }
   });
  }
 

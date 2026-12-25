@@ -21,7 +21,7 @@ Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sinteti
 
 ## Pagina di prova
 
-Importa la scheda SD ResMed nel browser e mostra le notti. Alla riapertura legge solo il catalogo. Per ora si importa una sola volta: l'aggiunta di notti arriverà dopo. Si avvia dalla radice:
+Importa la scheda SD ResMed nel browser e mostra le notti. Alla riapertura legge solo il catalogo. Per ora si importa una sola volta: l'aggiunta di notti arriverà dopo, e per ricominciare si cancellano i dati del sito dal browser. Si avvia dalla radice:
 
 ```sh
 python3 -m http.server 8766 --bind 127.0.0.1

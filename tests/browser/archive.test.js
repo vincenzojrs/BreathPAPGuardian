@@ -6,6 +6,7 @@ const {createHash} = require('node:crypto');
 const {chromium} = require('playwright');
 const {ORIGIN, newContext, encode} = require('./helpers.js');
 const {sampleNight} = require('../synthetic/sample-night.js');
+const {writeEVE} = require('../synthetic/edf.js');
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -104,18 +105,20 @@ test('i file illeggibili, vuoti, ripetuti o estranei non bloccano gli altri', ()
     text('DATALOG/20261220/20261220_230000_BRP.edf', 'rotto'),
     {path: 'DATALOG/20261221/20261221_220000_BRP.edf', data: headerOnly},
     {path: 'copia/' + files[0].path, data: files[0].data},
+    {path: 'DATALOG/20261222/20261222_220000_EVE.edf', data: writeEVE({start: Date.UTC(2026, 11, 22, 22), events: [{onset: 99999999999999, duration: 1, text: 'Hypopnea'}]})},
     text('SETTINGS/nota.txt', 'x'), text('.Trashes/a.edf', 'x')]);
   assert.equal(result.saved, files.length);
   assert.equal(result.empty, 1);
   assert.equal(result.ignored, 2);
-  assert.deepEqual(result.errors.map(e => e.path), [files[0].path.toUpperCase(), 'DATALOG/20261220/20261220_230000_BRP.EDF']);
+  assert.deepEqual(result.errors.map(e => e.path), [files[0].path.toUpperCase(), 'DATALOG/20261220/20261220_230000_BRP.EDF', 'DATALOG/20261222/20261222_220000_EVE.EDF']);
   assert.match(result.errors[0].message, /ripetuto/);
   assert.equal(result.nights, 2);
 }));
 
 test('due apparecchi, Philips o nessuna notte: nessun archivio', () => fresh(async (context, page) => {
   const serial = n => text(`SD${n}/Identification.tgt`, `#SRN ${n}\n#PNA AirSense_10\n`);
-  const two = [...sample(), serial(1), {path: 'x/SETTINGS/altro.tgt', data: Buffer.from('#SRN 2\n')}];
+  // Due copie di schede: stesso percorso logico, seriali diversi.
+  const two = [...sample(), serial(1), serial(2)];
   assert.equal((await importFiles(page, two)).code, 'TWO_DEVICES');
   assert.equal((await importFiles(page, [...sample(), text('P-SERIES/PROP.TXT', 'x')])).code, 'PHILIPS');
   const nothing = await importFiles(page, [text('DATALOG/a_BRP.edf', 'rotto')]);
@@ -141,4 +144,36 @@ test('un archivio di una versione più recente non si apre e non si tocca', () =
   }));
   const error = await page.evaluate(async () => (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code));
   assert.equal(error, 'ARCHIVE_NEWER');
+}));
+
+test('due import insieme: uno entra, l\'altro è rifiutato', () => fresh(async (context, page) => {
+  const other = await open(context);
+  const outcomes = await Promise.all([importFiles(page, sample()), importFiles(other, sample())]);
+  assert.deepEqual(outcomes.map(o => o.code ?? 'ok').sort(), ['ARCHIVE_EXISTS', 'ok']);
+  assert.equal(await page.evaluate(() => window.read('sources', 'count')), sample().length);
+}));
+
+test('lo spazio finito durante la scrittura è segnalato come tale, anche all\'ultimo passo', () => fresh(async (context, page) => {
+  for (const [store, method] of [['sources', 'put'], ['catalog', 'put']]) {
+    await page.evaluate(([store, method]) => {
+      const original = IDBObjectStore.prototype[method];
+      IDBObjectStore.prototype[method] = function (...args) {
+        if (this.name !== store) return original.apply(this, args);
+        IDBObjectStore.prototype[method] = original;
+        throw new DOMException('pieno', 'QuotaExceededError');
+      };
+    }, [store, method]);
+    assert.equal((await importFiles(page, sample())).code, 'NO_SPACE', store);
+    assert.deepEqual(await nights(page), []);
+    assert.equal(await page.evaluate(() => window.read('sources', 'count')), 0);
+  }
+}));
+
+test('escludendo gli zeri cambia la media della frequenza respiratoria', () => fresh(async (context, page) => {
+  const {therapyFile} = require('../synthetic/sample-night.js');
+  const values = therapyFile('PLD', 0, Date.UTC(2026, 11, 20, 22), 60, {'RespRate.2s': 0});
+  await importFiles(page, [{path: 'DATALOG/20261220/20261220_220000_PLD.edf', data: values}]);
+  const mean = excludeZeros => page.evaluate(excludeZeros => window.archive.getTrend({}, ['mean:RespRate.2s'], {excludeZeros}).then(t => t.rows[0]['mean:RespRate.2s']), excludeZeros);
+  assert.equal(await mean(false), 0);
+  assert.equal(await mean(true), null);
 }));

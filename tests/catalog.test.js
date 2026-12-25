@@ -35,6 +35,9 @@ test('un EVE senza eventi vale zero, senza EVE non si sa', () => {
   assert.equal(summaries(therapy)[0].events, null);
   const empty = file('20261220_220000_EVE.edf', writeEVE({start: Date.UTC(2026, 11, 20, 22), events: [{onset: 0, duration: 0, text: 'Recording starts'}]}));
   assert.deepEqual(summaries([...therapy, empty])[0].events, {apnea: 0, hypopnea: 0});
+  // Un CSL non dice nulla di apnee e ipopnee.
+  const csl = file('20261220_220000_CSL.edf', writeEVE({start: Date.UTC(2026, 11, 20, 22), events: [{onset: 5, duration: 60, text: 'CSR Start'}]}));
+  assert.equal(summaries([...therapy, csl])[0].events, null);
 });
 
 const NOON = Date.UTC(2026, 11, 20, 12);
