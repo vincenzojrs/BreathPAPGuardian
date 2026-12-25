@@ -10,6 +10,7 @@ const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEVE} = require('../synthetic/edf.js');
+const {philipsCard, events, later, laterSummary, DEVICE} = require('../synthetic/philips-card.js');
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -253,7 +254,7 @@ both('due apparecchi, Philips o nessuna notte: nessun archivio', async (env, pag
   // Due copie di schede: stesso percorso logico, seriali diversi.
   const two = [...sample(), serial(1), serial(2)];
   assert.equal((await importFiles(page, two)).code, 'TWO_DEVICES');
-  assert.equal((await importFiles(page, [...sample(), text('P-SERIES/PROP.TXT', 'x')])).code, 'PHILIPS');
+  assert.equal((await importFiles(page, [...sample(), ...philipsCard()])).code, 'TWO_DEVICES');
   const nothing = await importFiles(page, [text('DATALOG/a_BRP.edf', 'rotto')]);
   assert.equal(nothing.code, 'NO_NIGHTS');
   assert.equal(nothing.errors.length, 1);
@@ -462,7 +463,7 @@ both('la notte campione si apre con tratti, eventi e segnali attesi', async (env
   assert.deepEqual(await page.evaluate(t => window.archive.getSamples('2026-12-20', ['Flow.40ms', 'Press.2s'], t), moment(4000)), [null, null]);
 
   assert.deepEqual(await openNight(page, '2026-12-19'),
-    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, events: null, partialEvents: false, channels: [], missing: [], gaps: []});
+    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, events: null, partialEvents: false, estimated: false, channels: [], missing: [], gaps: []});
   assert.match(await openNight(page, '2020-01-01').catch(e => e.message), /non è nell'archivio/);
 });
 
@@ -562,4 +563,106 @@ both('una lettura iniziata prima di un import non rimette in memoria la notte ve
   assert.equal((await openNight(page, '2026-12-20')).end, moment(120));
   await page.evaluate(() => { window.release(); return window.early; });
   assert.equal((await windowOf(page, 'Press.2s', 0, 60, 800)).hi, 9);
+});
+
+const PHILIPS_DAY = Date.UTC(2024, 0, 1, 22);
+for (const ds2 of [false, true]) both(`una scheda Philips DreamStation ${ds2 ? 2 : 1} si importa e si riapre`, async (env, page) => {
+  const card = philipsCard({ds2});
+  const {result} = await importFiles(page, card);
+  assert.deepEqual(result, {added: 1, updated: 0, saved: 4, replaced: 0, present: 0, ignored: 0, empty: 0, errors: []});
+  const {sources, catalog: [night], meta} = await env.dump(page);
+  assert.match(meta.find(m => m.revision).device, ds2 ? /^Philips DreamStation 2 520X150C$/ : /^Philips DreamStation 500X150$/);
+  assert.deepEqual(sources.map(s => s.path).sort(), [...['001', '002', '005'].map(e => 'P0/0000002A.' + (ds2 ? 'B' + e.slice(1) : e)), ds2 ? 'PROP.BIN' : 'PROP.TXT']);
+  // Gli originali restano com'erano, cifrati compresi.
+  for (const s of sources) {
+    assert.equal(s.actual, createHash('sha256').update(card.find(f => f.path.endsWith(s.path)).data).digest('hex'));
+    assert.equal(s.reader, 'prs1-f0v6-v2');
+  }
+  assert.deepEqual([night.key, night.events, night.channels['PRS1.TotalLeak'].all.mean], ['2024-01-01', {apnea: 1, hypopnea: 1}, 30]);
+  assert.ok(Math.abs(night.usage - 1 / 30) < 1e-12);
+
+  const again = await open(env), opened = await again.evaluate(() => window.archive.getNight('2024-01-01'));
+  assert.deepEqual([opened.origin, opened.end, opened.missing, opened.gaps, opened.partialEvents, opened.estimated], [PHILIPS_DAY, PHILIPS_DAY + 120000, [], [], false, false]);
+  assert.deepEqual(opened.events.map(e => [(e.time - PHILIPS_DAY) / 1000, e.duration, e.text]), [[23, 0, 'Obstructive apnea'], [87, 0, 'Hypopnea'], [100, 8, 'Periodic breathing']]);
+  assert.deepEqual(await again.evaluate(t => window.archive.getSamples('2024-01-01', ['PRS1.Pressure', 'PRS1.TotalLeak', 'PRS1.Flow'], t), PHILIPS_DAY + 59700),
+    [{time: PHILIPS_DAY, value: 8}, {time: PHILIPS_DAY, value: 20}, {time: PHILIPS_DAY + 59800, value: -20}]);
+});
+
+both('Philips: la sola cartella dell\'apparecchio vale come la scheda intera', async (env, page) => {
+  await importFiles(page, philipsCard());
+  const before_ = await env.dump(page);
+  const inner = philipsCard().map(f => ({...f, path: f.path.replace(DEVICE, 'SYNTHETIC-DEVICE/')}));
+  assert.deepEqual((await importFiles(page, inner)).result, {added: 0, updated: 0, saved: 0, replaced: 0, present: 4, ignored: 0, empty: 0, errors: []});
+  assert.deepStrictEqual(await env.dump(page), before_);
+});
+
+both('Philips: senza gli eventi di una sessione il conteggio non si sa, quando arrivano sì', async (env, page) => {
+  const more = [['0000002B', '001', laterSummary]];
+  await importFiles(page, philipsCard({more}));
+  assert.equal((await catalog(env, page))[0].events, null);
+  let night = await page.evaluate(() => window.archive.getNight('2024-01-01'));
+  assert.deepEqual([night.events.length, night.partialEvents, night.intervals.length], [3, true, 2]);
+  // Il flusso della seconda sessione non c'è mai stato: non è un dato perso.
+  assert.deepEqual(night.gaps, []);
+  const {result} = await importFiles(page, philipsCard({more: [...more, ['0000002B', '002', events(later)]]}));
+  assert.deepEqual([result.saved, result.present, result.updated], [1, 5, 1]);
+  assert.deepEqual((await catalog(env, page))[0].events, {apnea: 2, hypopnea: 2});
+  night = await page.evaluate(() => window.archive.getNight('2024-01-01'));
+  assert.deepEqual([night.events.length, night.partialEvents], [6, false]);
+});
+
+both('Philips: notte con il solo riepilogo, e notte senza riepilogo', async (env, page) => {
+  await importFiles(page, philipsCard({without: ['002', '005']}));
+  let night = await page.evaluate(() => window.archive.getNight('2024-01-01'));
+  assert.deepEqual([night.channels, night.events, night.gaps, night.estimated], [[], null, [], false]);
+  assert.equal(night.intervals.length, 1);
+  await importFiles(page, philipsCard({more: [['0000002C', '005', require('../synthetic/philips-card.js').flow(60, {start: PHILIPS_DAY / 1000 + 86400, id: 44})]]}));
+  night = await page.evaluate(() => window.archive.getNight('2024-01-02'));
+  assert.deepEqual([night.channels.map(c => c.label), night.events, night.estimated], [['PRS1.Flow'], null, true]);
+});
+
+both('Philips: un file guasto si segnala e non ferma gli altri', async (env, page) => {
+  const card = philipsCard();
+  card[2].data[card[2].data.length - 6] ^= 1;
+  const {result} = await importFiles(page, card);
+  assert.deepEqual([result.added, result.saved, result.errors.map(e => e.path)], [1, 3, ['P0/0000002A.002']]);
+  assert.match(result.errors[0].message, /CRC/);
+  assert.equal((await catalog(env, page))[0].events, null);
+});
+
+both('Philips: senza PROP, incoerente, di un altro apparecchio o mescolata non entra niente', async (env, page) => {
+  const refused = async files => { const {code, message} = await importFiles(page, files); return [code, message]; };
+  const card = philipsCard(), ds2 = philipsCard({ds2: true});
+  const [code, message] = await refused(card.slice(1));
+  assert.equal(code, 'PHILIPS');
+  assert.match(message, /PROP\.TXT/);
+  assert.equal((await refused([card[0], ...ds2.slice(1)]))[0], 'PHILIPS');
+  assert.equal((await refused([text(DEVICE + 'PROP.TXT', 'F=5\n'), ...card.slice(1)]))[0], 'PHILIPS');
+  assert.equal((await refused([...card, {...philipsCard({serial: 'ALTRO'})[0], path: 'P-SERIES/ALTRO/PROP.TXT'}]))[0], 'TWO_DEVICES');
+  assert.equal((await env.dump(page)).sources.length, 0);
+  // Un archivio ResMed senza numero di serie resta ResMed, e viceversa.
+  await importFiles(page, sample());
+  const before_ = await env.dump(page);
+  assert.equal((await refused(card))[0], 'OTHER_DEVICE');
+  assert.deepStrictEqual(await env.dump(page), before_);
+});
+
+both('Philips: in un archivio Philips non entra un\'altra scheda', async (env, page) => {
+  await importFiles(page, philipsCard());
+  for (const files of [sample(), philipsCard({serial: 'ALTRO'})]) assert.equal((await importFiles(page, files)).code, 'OTHER_DEVICE');
+  assert.equal((await env.dump(page)).sources.length, 4);
+});
+
+only('browser', 'Philips: un flusso sparito dopo l\'import si dice', async (env, page) => {
+  await importFiles(page, philipsCard());
+  await page.evaluate(() => new Promise(resolve => {
+    const request = indexedDB.open('sleep-guardian');
+    request.onsuccess = () => {
+      const tx = request.result.transaction('sources', 'readwrite'), store = tx.objectStore('sources');
+      store.getAllKeys().onsuccess = e => store.delete(e.target.result.find(([, path]) => path.endsWith('.005')));
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+    };
+  }));
+  const night = await page.evaluate(() => window.archive.getNight('2024-01-01'));
+  assert.deepEqual(night.gaps, [[PHILIPS_DAY, PHILIPS_DAY + 120000]]);
 });
