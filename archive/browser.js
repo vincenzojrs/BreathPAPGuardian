@@ -115,7 +115,7 @@ export async function openArchive(name='sleep-guardian'){
    await write('sources',s=>s.clear());
    const operation=crypto.randomUUID();
    try{return await store(files,operation,onProgress);}
-   catch(e){await write('sources',s=>s.delete(IDBKeyRange.bound([operation],[operation,[]])));throw e;}
+   catch(e){await write('sources',s=>s.delete(IDBKeyRange.bound([operation],[operation,[]]))).catch(()=>{});throw e;}
   });
  }
 

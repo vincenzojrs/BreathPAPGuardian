@@ -43,8 +43,8 @@ async function main(){
   if(!files.length)return;
   $('folder').disabled=true;excluded([]);
   try{
-   const persisted=await navigator.storage.persist();
    status('Import in corso: tieni aperta la pagina.');
+   const persisted=await navigator.storage.persist();
    const result=await run(files);
    excluded(result.errors);
    await show(archive);
