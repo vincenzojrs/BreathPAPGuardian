@@ -3,10 +3,15 @@
 // Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard.
 // Un originale concluso non si cancella più: un file cambiato è una versione in più.
 import {readEDF,readTags,isSummary,VERSION} from '../engine/edf.js';
-import {buildNights} from '../engine/nights.js';
-import {episodes as count} from '../engine/stats.js';
-import {nightKeys,onlyDay,buildNight,summarizeNight} from '../engine/catalog.js';
+import {buildNights,uncovered} from '../engine/nights.js';
+import {episodes as count,displayUnit} from '../engine/stats.js';
+import {nightKeys,onlyDay,buildNight,summarizeNight,eventsKnown} from '../engine/catalog.js';
+import {signalWindow,sampleAt} from '../engine/window.js';
+import {createCache} from './cache.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
+
+// Circa cinque notti da 8 ore. Una da 24 ore occupa 38 MB: ci sta sempre.
+const CACHE=64*1024*1024;
 
 export const fail=(code,message,errors=[])=>Object.assign(Error(message),{code,errors});
 // Percorso logico come nella v1: da DATALOG o SETTINGS in giù, maiuscolo.
@@ -161,26 +166,73 @@ export function createArchive(backend){
   });
  }
 
+ // Di ogni file, l'ultima versione. Lo STR è escluso prima: per lui vale current.
+ const latest=versions=>[...new Map([...versions].sort((a,b)=>a.revision-b.revision).map(v=>[v.path,v])).values()].sort((a,b)=>a.path<b.path?-1:1);
+ // Gli originali di una notte. Uno che non si legge non ferma gli altri.
+ async function originals(key,versions,signal){
+  const own=[],missing=[];
+  for(const v of versions){
+   if(!v.keys.includes(key))continue;
+   try{own.push({path:v.path,imported:own.length,parsed:readEDF(await backend.load(v.operation,v.path,signal),v.name)});}
+   catch(e){
+    // Senza server non risponde nessuna notte: non è un problema di questa.
+    if(e.code==='SERVER_GONE')throw e;
+    signal?.throwIfAborted();
+    missing.push({path:v.path,message:e.message});
+   }
+   signal?.throwIfAborted();
+  }
+  return {own,missing};
+ }
+
  // Episodi sopra soglia, dagli originali: nel catalogo non ci sono. onNight riceve {key, values} oppure {key, error}.
  async function episodes(keys,requests,onNight){
   // Flusso, ossimetria ed eventi non servono e il flusso pesa molto. Per gli altri file vale l'ultima versione.
-  const useful=(await backend.sources()).filter(v=>!isSummary(v.name)&&!/_(BRP|SAD|EVE|CSL)\.EDF$/.test(v.path)).sort((a,b)=>a.revision-b.revision);
-  const latest=[...new Map(useful.map(v=>[v.path,v])).values()].sort((a,b)=>a.path<b.path?-1:1);
+  const useful=(await backend.sources()).filter(v=>!isSummary(v.name)&&!/_(BRP|SAD|EVE|CSL)\.EDF$/.test(v.path));
+  const files=latest(useful);
   for(const key of keys){
-   let night;
-   try{
-    const own=[];
-    for(const v of latest)if(v.keys.includes(key))own.push({path:v.path,imported:own.length,parsed:readEDF(await backend.load(v.operation,v.path),v.name)});
-    const {channels={}}=buildNight(key,own)??{};
-    night={key,values:requests.map(({channel,threshold})=>count(channels[channel],threshold))};
-   }catch(e){
-    // Senza server non risponde nessuna notte: non è un problema di questa.
-    if(e.code==='SERVER_GONE')throw e;
-    night={key,error:e.message};
-   }
-   onNight(night);
+   const {own,missing:[lost]}=await originals(key,files),{channels={}}=buildNight(key,own)??{};
+   onNight(lost?{key,error:lost.message}:{key,values:requests.map(({channel,threshold})=>count(channels[channel],threshold))});
   }
  }
 
- return {listNights,getTrend,episodes,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ // Notti aperte, con i campioni. Valgono per la revisione dell'archivio in cui sono state lette.
+ const cache=createCache(CACHE);let revision=null,files=[];
+ async function openNight(key,signal){
+  const found=cache.get(key);if(found)return found;
+  const [entry]=await backend.catalog({from:key,to:key});
+  if(!entry)throw fail('NO_NIGHT',`La notte ${key} non è nell'archivio.`);
+  const {own,missing}=await originals(key,files,signal),night=buildNight(key,own),channels=night?.channels??{};
+  // Asse e uso vengono dal catalogo: un originale perso non li cambia. Il primo segnale è quello che dà gli intervalli, come in buildNights.
+  const main=['Flow.40ms','Press.2s'].find(label=>entry.channels[label])??Object.keys(entry.channels)[0];
+  const covered=(channels[main]?.segments??[]).map(s=>[s.start,s.start+s.values.length*s.dt*1000]);
+  const opened={channels,summary:{key,usage:entry.usage,intervals:entry.intervals,origin:entry.intervals[0]?.[0]??null,end:entry.intervals.at(-1)?.[1]??null,
+   events:night&&eventsKnown(night,own)?night.events.map(({time,duration,text})=>({time,duration,text})):null,
+   channels:Object.values(channels).map(({label,unit})=>({label,unit:displayUnit(unit)})),missing,gaps:uncovered(entry.intervals,covered)}};
+  signal?.throwIfAborted();
+  cache.set(key,opened,Object.values(channels).reduce((sum,ch)=>ch.segments.reduce((n,s)=>n+s.values.byteLength,sum),0));
+  return opened;
+ }
+ async function getNight(key,signal){
+  const now=(await backend.state()).revision;
+  if(now!==revision){
+   cache.clear();
+   files=latest((await backend.sources()).filter(v=>!isSummary(v.name)));revision=now;
+  }
+  signal?.throwIfAborted();
+  // Un originale non letto si ritenta a ogni apertura.
+  if(cache.get(key)?.summary.missing.length)cache.delete(key);
+  return (await openNight(key,signal)).summary;
+ }
+ async function getSignalWindow(key,label,start,end,pixels,signal){
+  signal?.throwIfAborted();
+  const {channels}=await openNight(key,signal);
+  return signalWindow(channels[label]??{segments:[]},start,end,pixels);
+ }
+ async function getSamples(key,labels,time){
+  const {channels}=await openNight(key);
+  return labels.map(label=>channels[label]?sampleAt(channels[label],time):null);
+ }
+
+ return {listNights,getTrend,getNight,getSignalWindow,getSamples,episodes,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }

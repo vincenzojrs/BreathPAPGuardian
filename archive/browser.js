@@ -59,7 +59,11 @@ export async function openArchive(name='sleep-guardian'){
    return operation;
   },
   save:(operation,source,bytes)=>write('sources',s=>s.put({...source,blob:new Blob([bytes])})),
-  load:async(operation,path)=>(await read('sources','get',[operation,path])).blob.arrayBuffer(),
+  async load(operation,path){
+   const source=await read('sources','get',[operation,path]);
+   if(!source)throw fail('NO_SOURCE','L\'originale non è più nell\'archivio.');
+   return source.blob.arrayBuffer();
+  },
   // Unica transazione che rende visibile ciò che è nuovo.
   async commit(operation,{expected,device,serial,imported},nights){
    const tx=db.transaction(['meta','catalog'],'readwrite'),finished=done(tx),meta=tx.objectStore('meta');

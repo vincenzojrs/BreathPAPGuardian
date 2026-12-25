@@ -4,8 +4,8 @@ import {createArchive,fail} from './archive.js';
 
 export const headers={'X-Sleep-Guardian':'1'};
 
-async function api(method,url,body){
- const response=await fetch(url,{method,body,headers}).catch(()=>{throw fail('SERVER_GONE','Il server di Sleep Guardian non risponde: controlla che sia avviato.');});
+async function api(method,url,body,signal){
+ const response=await fetch(url,{method,body,headers,signal}).catch(()=>{signal?.throwIfAborted();throw fail('SERVER_GONE','Il server di Sleep Guardian non risponde: controlla che sia avviato.');});
  if(response.ok)return response;
  const {code='SERVER',message='Errore del server ('+response.status+').'}=await response.json().catch(()=>({}));
  throw fail(code,message);
@@ -27,7 +27,7 @@ export function openPortable({dataDir,docker}){
   begin:async(size,expected)=>(await json('POST','/api/import',{expected,size})).operation,
   // I giorni del file partono con la conclusione: in un indirizzo lo STR non ci starebbe.
   save:(operation,{path,name,sha256,reader,imported},bytes)=>api('PUT',source(operation,{path,name,sha256,reader,imported}),bytes),
-  load:async(operation,path)=>(await api('GET',source(operation,{path}))).arrayBuffer(),
+  load:async(operation,path,signal)=>(await api('GET',source(operation,{path}),undefined,signal)).arrayBuffer(),
   commit:(operation,meta,nights)=>api('POST',`/api/import/${operation}/commit`,JSON.stringify({...meta,nights})),
   discard:operation=>api('DELETE',`/api/import/${operation}`)
  });

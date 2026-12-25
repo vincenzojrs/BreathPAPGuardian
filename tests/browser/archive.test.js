@@ -410,3 +410,128 @@ test('i due archivi danno le stesse notti e gli stessi trend', async () => {
   }
   assert.deepStrictEqual(views[1], views[0]);
 });
+
+// La notte aperta: ciò che arriva alla pagina, più una finestra di flusso intera.
+const openNight = (page, key) => page.evaluate(key => window.archive.getNight(key), key);
+const windowOf = (page, label, from, to, pixels, key = '2026-12-20') => page.evaluate(async args => {
+  const {lo, hi, extremes, segments} = await window.archive.getSignalWindow(...args);
+  return {lo, hi, extremes: extremes && [...extremes], segments: segments?.map(s => ({...s, values: [...s.values]}))};
+}, [key, label, START + from * 1000, START + to * 1000, pixels]);
+const moment = seconds => START + seconds * 1000;
+const TRACTS = [[moment(0), moment(3600)], [moment(4500), moment(9900)], [moment(10800), moment(12600)]];
+// Toglie dall'archivio l'originale con quel percorso.
+async function lose(env, page, name) {
+  if (env.name === 'portatile') {
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true});
+    const {sha256} = db.prepare('SELECT sha256 FROM sources WHERE path = ?').get(name);
+    db.close();
+    fs.rmSync(path.join(env.server.dir, 'sources', sha256));
+  } else await page.evaluate(name => new Promise((resolve, reject) => {
+    const request = indexedDB.open('sleep-guardian');
+    request.onsuccess = () => {
+      const tx = request.result.transaction('sources', 'readwrite'), store = tx.objectStore('sources');
+      store.getAll().onsuccess = e => { for (const s of e.target.result) if (s.path === name) store.delete([s.operation, s.path]); };
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }), name);
+}
+
+both('la notte campione si apre con tratti, eventi e segnali attesi', async (env, page) => {
+  await importFiles(page, sample());
+  const night = await openNight(page, '2026-12-20');
+  assert.deepEqual([night.key, night.usage, night.origin, night.end], ['2026-12-20', 3, moment(0), moment(12600)]);
+  assert.deepEqual(night.intervals, TRACTS);
+  assert.deepEqual([night.missing, night.gaps], [[], []]);
+  assert.deepEqual(night.events.map(e => [(e.time - START) / 1000, e.duration, e.text]), [
+    [600, 12, 'Obstructive apnea'], [900, 15, 'Hypopnea'], [1200, 12, 'Obstructive apnea'], [1800, 15, 'Hypopnea'], [2700, 15, 'Hypopnea'],
+    [5000, 12, 'Obstructive apnea'], [6000, 15, 'Hypopnea'], [7000, 15, 'Hypopnea'], [11000, 12, 'Obstructive apnea'], [11500, 15, 'Hypopnea']]);
+  assert.deepEqual(night.channels.find(c => c.label === 'Flow.40ms'), {label: 'Flow.40ms', unit: 'L/min'});
+  assert.equal(night.channels.length, 11);
+
+  // 126 colonne da 100 s: onda quadra tra -30 e 30, vuote quelle delle due lacune.
+  const whole = await windowOf(page, 'Flow.40ms', 0, 12600, 126);
+  assert.deepEqual([whole.lo, whole.hi], [-30, 30]);
+  const empty = whole.extremes.flatMap((v, i) => i % 2 || Number.isFinite(v) ? [] : [i / 2]);
+  assert.deepEqual(empty, [...Array(9).keys()].flatMap(i => [36 + i, 99 + i]).sort((a, b) => a - b));
+  // Ingrandendo, i campioni: 25 al secondo, positivi nei primi 2 s di ogni 4.
+  const near = await windowOf(page, 'Flow.40ms', 4501.8, 4502.12, 800);
+  assert.deepEqual(near.segments, [{start: moment(4501.76), dt: 0.04, values: [...Array(6).fill(30), ...Array(5).fill(-30)]}]);
+  assert.deepEqual(await page.evaluate(t => window.archive.getSamples('2026-12-20', ['Flow.40ms', 'Press.2s'], t), moment(4502.05)),
+    [{time: moment(4502.04), value: -30}, {time: moment(4502), value: 8}]);
+  assert.deepEqual(await page.evaluate(t => window.archive.getSamples('2026-12-20', ['Flow.40ms', 'Press.2s'], t), moment(4000)), [null, null]);
+
+  assert.deepEqual(await openNight(page, '2026-12-19'),
+    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, events: null, channels: [], missing: [], gaps: []});
+  assert.match(await openNight(page, '2020-01-01').catch(e => e.message), /non è nell'archivio/);
+});
+
+both('un originale mancante si dice, il resto della notte si vede', async (env, page) => {
+  await importFiles(page, sample());
+  await lose(env, page, `DATALOG/20261220/${stamp(moment(4500))}_BRP.EDF`);
+  const night = await openNight(page, '2026-12-20');
+  // L'asse e l'uso restano quelli della notte importata.
+  assert.deepEqual([night.usage, night.origin, night.end, night.intervals], [3, moment(0), moment(12600), TRACTS]);
+  assert.deepEqual(night.gaps, [[moment(4500), moment(9900)]]);
+  // Nel browser anche l'elenco dei file ha perso la riga: lo si riconosce solo dalle ore scoperte.
+  assert.deepEqual(night.missing.map(m => m.path), env.name === 'browser' ? [] : [`DATALOG/20261220/${stamp(moment(4500))}_BRP.EDF`]);
+  assert.equal(night.events.length, 10);
+  assert.deepEqual([(await windowOf(page, 'Press.2s', 0, 12600, 126)).hi, (await windowOf(page, 'Flow.40ms', 4600, 9000, 126)).hi], [10, null]);
+});
+
+only('portatile', 'riaprendo la notte si ritenta l\'originale che mancava', async (env, page) => {
+  await importFiles(page, sample());
+  const folder = path.join(env.server.dir, 'sources');
+  const kept = fs.readdirSync(folder).map(name => [name, fs.readFileSync(path.join(folder, name))]);
+  await lose(env, page, `DATALOG/20261220/${stamp(moment(4500))}_BRP.EDF`);
+  assert.equal((await openNight(page, '2026-12-20')).missing.length, 1);
+  for (const [name, data] of kept) fs.writeFileSync(path.join(folder, name), data);
+  const night = await openNight(page, '2026-12-20');
+  assert.deepEqual([night.missing, night.gaps], [[], []]);
+});
+
+both('senza il file degli eventi l\'elenco non è vuoto: non si sa', async (env, page) => {
+  await importFiles(page, sample());
+  await lose(env, page, `DATALOG/20261220/${stamp(START)}_EVE.EDF`);
+  const night = await openNight(page, '2026-12-20');
+  assert.deepEqual([night.events, night.gaps], [null, []]);
+  assert.equal(night.channels.length, 11);
+});
+
+both('annullare ferma la lettura e non lascia notti a metà', async (env, page) => {
+  await importFiles(page, sample());
+  const outcome = await page.evaluate(async () => {
+    const controller = new AbortController(), pending = window.archive.getNight('2026-12-20', controller.signal).then(() => 'letta', e => e.name);
+    controller.abort();
+    return pending;
+  });
+  assert.equal(outcome, 'AbortError');
+  assert.equal(await page.evaluate(() => window.archive.getSignalWindow('2026-12-20', 'Flow.40ms', 0, 1, 1, AbortSignal.abort()).then(() => 'letta', e => e.name)), 'AbortError');
+  assert.equal((await openNight(page, '2026-12-20')).channels.length, 11);
+});
+
+both('la memoria tiene le ultime notti e un import da un\'altra scheda la rinnova', async (env, page) => {
+  // Due notti da quasi 24 ore: 35 MB di campioni ciascuna, insieme oltre il limite.
+  const long = day => { const start = Date.UTC(2026, 11, day, 12); return {path: `DATALOG/202612${day}/${stamp(start)}_BRP.edf`, data: therapyFile('BRP', 0, start, 86340)}; };
+  await importFiles(page, [long(17), long(18), pld(20)]);
+  await page.evaluate(() => {
+    window.loaded = 0;
+    const read = Blob.prototype.arrayBuffer, get = window.fetch;
+    Blob.prototype.arrayBuffer = function () { window.loaded++; return read.call(this); };
+    window.fetch = (url, ...rest) => { if (String(url).includes('/source?')) window.loaded++; return get(url, ...rest); };
+  });
+  const loads = async key => {
+    const before_ = await page.evaluate(() => window.loaded);
+    await openNight(page, key);
+    return await page.evaluate(() => window.loaded) - before_;
+  };
+  assert.deepEqual([await loads('2026-12-17'), await loads('2026-12-20'), await loads('2026-12-17')], [1, 1, 0]);
+  // La 18 fa uscire prima la 20, usata meno di recente, poi la 17.
+  assert.deepEqual([await loads('2026-12-18'), await loads('2026-12-18'), await loads('2026-12-20'), await loads('2026-12-17')], [1, 0, 1, 1]);
+
+  assert.equal((await windowOf(page, 'Press.2s', 0, 60, 800)).hi, 6);
+  const other = await open(env);
+  await importFiles(other, [{path: pld(20).path, data: therapyFile('PLD', 0, START, 120, {'Press.2s': 9})}]);
+  assert.equal((await openNight(page, '2026-12-20')).end, moment(120));
+  assert.equal((await windowOf(page, 'Press.2s', 0, 120, 800)).hi, 9);
+});
