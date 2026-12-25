@@ -10,7 +10,7 @@ const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','Flow
 const EPAP='EprPress.2s',PRESSURES={'Press.2s':'IPAP','Press.40ms':'Pressione'};
 const nameOf=label=>NAMES[label]??label;
 const item=text=>{const li=document.createElement('li');li.append(text);return li;};
-const row=(tag,values)=>{const tr=document.createElement('tr');tr.append(...values.map(v=>{const cell=document.createElement(tag);cell.textContent=v;return cell;}));return tr;};
+export const row=(tag,values)=>{const tr=document.createElement('tr');tr.append(...values.map(v=>{const cell=document.createElement(tag);cell.textContent=v;return cell;}));return tr;};
 function button(text,label,onclick){const b=document.createElement('button');b.type='button';b.textContent=text;if(label)b.ariaLabel=label;b.onclick=onclick;return b;}
 
 function saved(){
@@ -72,6 +72,8 @@ export function createNight({onClose}){
   stats();
   if(night.channels.length){
    $('night-body').hidden=false;
+   // Scelte fatte per un altro apparecchio: si parte dai segnali iniziali di questo.
+   if(!labels().some(l=>order.includes(l)))for(const l of FIRST)if(labels().includes(l)){shown.add(l);order.push(l);}
    choices();events();arrange();go(night.origin,night.end-night.origin,false).then(()=>settings(signal));
   }else settings(signal);
  }
@@ -80,7 +82,9 @@ export function createNight({onClose}){
   $('night-summary').textContent=`${duration(usage)} ${night.estimated?'registrate, riepilogo assente':'di uso'}`+(intervals.length?` · ${intervals.length} ${intervals.length===1?'tratto':'tratti'} · dalle ${clock(origin)} alle ${clock(end)}, ora dell'apparecchio`:'');
   $('night-status').textContent=channels.length?'':missing.length||gaps.length?'Nessun segnale leggibile per questa notte.':'Di questa notte c\'è solo il riepilogo: nessun segnale da mostrare.';
   $('night-problems').replaceChildren(...missing.map(({path,message})=>item(`Originale non letto: ${path}. ${message}`)),
-   ...gaps.map(([a,b])=>item(`Dati mancanti dalle ${clock(a)} alle ${clock(b)}: all'import c'erano.`)));
+   // Per Philips non si sa se il flusso di quelle ore ci fosse.
+   ...gaps.map(([a,b])=>item(night.vendor==='Philips'?`Dati non disponibili dalle ${clock(a)} alle ${clock(b)}.`:`Dati mancanti dalle ${clock(a)} alle ${clock(b)}: all'import c'erano.`)),
+   ...night.unsummarized.map(([a,b])=>item(`Registrazione senza riepilogo dalle ${clock(a)} alle ${clock(b)}: non conta nell'uso.`)));
  }
  function events(){
   $('events-note').textContent=!night.events?'Eventi non disponibili.':night.partialEvents?'Elenco incompleto: mancano gli eventi di una parte della notte.':night.events.length?'':'Nessun evento registrato.';

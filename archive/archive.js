@@ -3,7 +3,7 @@
 // Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard.
 // Un originale concluso non si cancella più: un file cambiato è una versione in più.
 import {isSummary} from '../engine/edf.js';
-import {buildNights,uncovered} from '../engine/nights.js';
+import {buildNights,uncovered,unionIntervals} from '../engine/nights.js';
 import {episodes as count,displayUnit} from '../engine/stats.js';
 import {nightKeys,onlyDay,buildNight,summarizeNight,eventCounts} from '../engine/catalog.js';
 import {signalWindow,sampleAt} from '../engine/window.js';
@@ -221,15 +221,20 @@ export function createArchive(backend){
   const {own,missing}=await originals(key,files,signal),night=buildNight(key,own),channels=night?.channels??{};
   // Asse e uso vengono dal catalogo: un originale perso non li cambia. Il primo segnale è quello che dà gli intervalli, come in buildNights.
   const main=['Flow.40ms','PRS1.Flow','Press.2s'].find(label=>entry.channels[label])??Object.keys(entry.channels)[0];
-  const segments=channels[main]?.segments??[],covered=segments.map(s=>[s.start,s.start+s.values.length*s.dt*1000]);
+  const span=s=>[s.start,s.start+s.values.length*s.dt*1000];
+  const segments=channels[main]?.segments??[],covered=segments.map(span);
   // Una sessione Philips può non avere mai avuto il flusso: manca solo se all'import i campioni erano di più.
   const lost=segments.reduce((sum,s)=>sum+s.values.length,0)<(entry.channels[main]?.all?.count??0);
   // Nel browser un file sparito non è più in elenco: gli eventi in meno si riconoscono dal conteggio dell'import.
-  const counts=night&&eventCounts(night,own),known=entry.events;
+  const counts=night&&eventCounts(night,own),before=entry.events;
   const philips=night?.vendor==='Philips',events=(philips?night.eventCoverage.length||night.events.length:counts)?night.events.map(({time,duration,text})=>({time,duration,text})):null;
-  const partialEvents=philips?!!events&&!night.eventsComplete:!!counts&&(missing.some(({path})=>/_EVE\./.test(path))||!!known&&(counts.apnea<known.apnea||counts.hypopnea<known.hypopnea));
-  const opened={channels,sessions:night?.sessionSettings??[],summary:{key,usage:entry.usage,intervals:entry.intervals,origin:entry.intervals[0]?.[0]??null,end:entry.intervals.at(-1)?.[1]??null,
-   events,partialEvents,estimated:philips&&!night.hasTherapySummary,
+  const partialEvents=philips?!!events&&!night.eventsComplete:!!counts&&(missing.some(({path})=>/_EVE\./.test(path))||!!before&&(counts.apnea<before.apnea||counts.hypopnea<before.hypopnea));
+  // Una sessione Philips senza il suo .001 non conta nell'uso, ma si deve vedere.
+  const known=new Set(night?.sessionSettings.map(s=>s.id));
+  const loose=philips?Object.values(channels).flatMap(ch=>ch.segments).filter(s=>!entry.intervals.length||!known.has(s.sessionId)).map(span):[];
+  const unsummarized=uncovered(unionIntervals(loose),entry.intervals),shown=unionIntervals([...entry.intervals,...unsummarized]);
+  const opened={channels,sessions:night?.sessionSettings??[],summary:{key,usage:entry.usage,intervals:entry.intervals,origin:shown[0]?.[0]??null,end:shown.at(-1)?.[1]??null,
+   events,partialEvents,estimated:philips&&!night.hasTherapySummary&&!missing.length&&!entry.events,unsummarized,vendor:files.some(v=>isPhilips(v.name))?'Philips':'ResMed',
    // Calcolate all'import, sulla notte intera.
    stats:entry.channels,
    channels:Object.values(channels).map(({label,unit})=>({label,unit:displayUnit(unit)})),missing,gaps:lost?uncovered(entry.intervals,covered):[]}};
@@ -259,7 +264,8 @@ export function createArchive(backend){
   await renew(signal);
   const {sessions}=await openNight(key,signal);
   if(sessions.length)return {vendor:'Philips',settings:sessions.at(-1).settings,sessions:sessions.map(({id,start,settings,rawSettings})=>({id,start,settings,rawSettings}))};
-  const [source]=current(summaries,key);
+  // Con più STR vale l'ultimo, come nel catalogo.
+  const source=current(summaries,key).at(-1);
   if(!source)return null;
   try{
    const night=buildNight(key,[{path:source.path,imported:0,parsed:await interpret(source.name,await backend.load(source.operation,source.path,signal))}]);

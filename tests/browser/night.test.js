@@ -10,7 +10,7 @@ const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEDF} = require('../synthetic/edf.js');
-const {philipsCard, laterSummary} = require('../synthetic/philips-card.js');
+const {philipsCard, events: philipsEvents, later, laterSummary} = require('../synthetic/philips-card.js');
 
 const START = Date.UTC(2026, 11, 20, 22);
 let browser;
@@ -591,3 +591,20 @@ both('una notte Philips: intervalli, eventi, statistiche e impostazioni', async 
   assert.deepEqual(raw[0], ['22:00:00 · sessione 42', 'Mode', 'CPAP']);
   assert.deepEqual(raw.at(-1), ['23:00:00 · sessione 43', '0x0d', '60, 140']);
 }, {files: philipsCard({more: [['0000002B', '001', laterSummary]]})});
+
+test('Philips: la sessione senza riepilogo è segnalata e i suoi eventi si raggiungono, anche con scelte fatte per ResMed', async () => {
+  await withNights('browser', async (page, env) => {
+    await page.evaluate(() => localStorage.setItem('sleep-guardian:night', '{"shown":["Flow.40ms"],"order":["Flow.40ms","Press.2s"]}'));
+    await openApp(page, env);
+    await page.locator('#chart').press('End');
+    await page.locator('#open-night').click();
+    await page.waitForFunction(() => document.getElementById('night-summary').textContent);
+    await settle(page);
+    assert.deepEqual(await signals(page), ['PRS1.Flow', 'PRS1.Pressure', 'PRS1.TotalLeak']);
+    assert.deepEqual(await page.locator('#night-problems li').allTextContents(), ['Registrazione senza riepilogo dalle 23:00:00 alle 23:02:00: non conta nell\'uso.']);
+    await page.locator('#events button').nth(3).click();
+    await settle(page);
+    assert.equal(await text(page, 'range'), '22:59:23 - 23:01:23');
+    near(await curve(page, 'PRS1.Pressure', 0.6), [140, 140], 'pressione 8');
+  }, {files: philipsCard({more: [['0000002B', '002', philipsEvents(later)]]})});
+});

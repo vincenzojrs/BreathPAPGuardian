@@ -41,6 +41,8 @@ Criteri di accettazione:
 
 **Notte Philips.** Uso e tratti dai file `.001`. Se mancano, il titolo dice "registrate, riepilogo assente". Senza forma d'onda la notte si apre con ciò che c'è, e le ore senza flusso si segnalano come mancanti solo se all'import il flusso c'era.
 
+Una sessione con eventi o flusso ma senza `.001` non conta nell'uso, come nella v1, però si vede sull'asse e la notte lo dice (aggiunto dopo la revisione).
+
 **Statistiche.** Una riga per segnale con unità. Valori assenti: "-". Presente anche per i segnali non mostrati nei grafici.
 
 **Impostazioni.** ResMed: stesse voci, unità e regole della v1, dal giorno STR della notte, compresa "IPAP massima (calcolata)". Philips: l'ultima sessione, più l'elenco di tutte le sessioni nel riquadro chiuso, con la nota che le perdite totali comprendono lo sfiato della maschera e che la pressione Flex è una media, non un'EPAP misurata. Le notti con solo riepilogo mostrano comunque le impostazioni. STR assente: "non disponibili per questa notte". STR non leggibile: messaggio col nome del file.
@@ -60,7 +62,7 @@ eventCounts(night, files)  // Philips: null se la copertura è incompleta
 interpret(name, bytes)     // -> Promise<{name, start, signals, events, ...}>
 
 // archive/archive.js, uguale nei due archivi
-archive.getNight(key, signal)      // in più: stats {segnale: {unit, all, withoutZeros?}}, estimated
+archive.getNight(key, signal)      // in più: stats {segnale: {unit, all, withoutZeros?}}, estimated, vendor, unsummarized [[inizio, fine]]
 archive.getSettings(key, signal)   // -> {vendor:'ResMed', settings, summary}
                                    //  | {vendor:'Philips', settings, sessions:[{id, start, settings, rawSettings}]} | null
 

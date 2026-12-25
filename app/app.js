@@ -2,15 +2,13 @@
 // Pagina: import dalla cartella della SD, grafico e tabella delle notti letti dal catalogo, vista di una notte.
 import {openArchive} from '../archive/open.js';
 import {createTrend,catalogMetrics} from './trend.js';
-import {createNight} from './night.js';
+import {createNight,row} from './night.js';
 import {number,duration,unitName} from './format.js';
 
 const $=id=>document.getElementById(id);
 const status=text=>$('status').textContent=text;
 const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressione media'],['mean:Leak.2s','Perdite medie'],['mean:FlowLim.2s','Limitazione di flusso media']];
 const PHILIPS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:PRS1.Pressure','Pressione media'],['mean:PRS1.TotalLeak','Perdite totali medie']];
-
-const row=(tag,values)=>{const tr=document.createElement('tr');for(const value of values){const cell=document.createElement(tag);cell.textContent=value;tr.append(cell);}return tr;};
 
 const night=createNight({onClose(){$('home').hidden=false;$('open-night').focus();}});
 const trend=createTrend({onOpen(key){$('home').hidden=true;night.open(key);}});
