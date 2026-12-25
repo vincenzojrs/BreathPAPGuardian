@@ -33,7 +33,7 @@ Decisione: [ADR 0003](decisions/0003-server-su-cloudflare.md). Verifiche del 202
 ## Da verificare prima di creare l'account (SG-33)
 
 - [ ] Il DPA nomina il contratto self-serve: confermare che valga anche senza un piano a pagamento.
-- [ ] D1 accetta la giurisdizione `eu`: la [pagina di D1](https://developers.cloudflare.com/d1/configuration/data-location/) la descrive, la [tabella di compatibilità](https://developers.cloudflare.com/data-localization/compatibility/) dice che non è supportata.
+- [ ] D1 accetta la giurisdizione `eu`: la [pagina di D1](https://developers.cloudflare.com/d1/configuration/data-location/) la descrive, la [tabella di compatibilità](https://developers.cloudflare.com/data-localization/compatibility/) dice che non è supportata. Si prova con un database vuoto appena creato l'account; se non è accettata, fermarsi e chiedere al proprietario.
 - [ ] R2 richiede una carta di pagamento e quali avvisi di spesa offre.
 - [ ] La verifica delle passkey sta nei limiti di CPU del piano gratuito.
 - [ ] Prezzi e limiti ancora validi.
