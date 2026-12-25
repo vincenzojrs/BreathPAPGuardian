@@ -72,6 +72,8 @@ test('gli intervalli Philips pesano per durata', () => {
   assert.equal(s.med, 10);
   assert.equal(s.p95, 100);
   assert.equal(s.mean, 17.5);
+  // Pesi uguali: la mediana è il primo valore che raggiunge metà della durata.
+  assert.equal(stats(channel('', segment([10, 20], {step: true, dt: 60}))).med, 10);
 });
 
 test('la notte campione', () => {
@@ -89,5 +91,8 @@ test('episodi: sopra la soglia, uniti tra tratti contigui e interrotti da vuoti'
   assert.deepEqual(episodes(channel('', at(0, 1), at(31000, 1))), {count: 2, minutes: 1});
   assert.deepEqual(episodes(channel('', at(0, 1, NaN, 1))), {count: 2, minutes: 1});
   assert.deepEqual(episodes(channel('', at(0, 0.5, 0.6)), 0.5), {count: 1, minutes: 0.5});
+  // Fino a 1 ms di distacco i due tratti restano contigui.
+  assert.equal(episodes(channel('', at(0, 1), at(30001, 1))).count, 1);
+  assert.equal(episodes(channel('', at(0, 1), at(30001.2, 1))).count, 2);
   assert.equal(episodes(undefined), null);
 });
