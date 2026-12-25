@@ -7,6 +7,8 @@ export const clock=(time,thousandths=false)=>new Date(time).toISOString().slice(
 export const NAMES={'Flow.40ms':'Flusso','Press.40ms':'Pressione ad alta risoluzione','MaskPress.2s':'Pressione in maschera','Press.2s':'Pressione IPAP','EprPress.2s':'Pressione EPAP','Leak.2s':'Perdite','RespRate.2s':'Frequenza respiratoria','TidVol.2s':'Volume corrente','MinVent.2s':'Ventilazione al minuto','TgtVent.2s':'Ventilazione obiettivo','Snore.2s':'Russamento','FlowLim.2s':'Limitazione di flusso',
  'PRS1.Flow':'Flusso','PRS1.Pressure':'Pressione impostata','PRS1.EPAP':'EPAP impostata','PRS1.IPAP':'IPAP impostata','PRS1.MaskPressure':'Pressione in maschera','PRS1.TotalLeak':'Perdite totali, sfiato compreso','PRS1.SnoreCount':'Russamenti','PRS1.FlexPressure':'Pressione Flex media','PRS1.AveragePressure':'Pressione media',
  'polar:ecg':'ECG','polar:hr':'Frequenza cardiaca','polar:rr':'Intervalli R-R','polar:hrv':'HRV (RMSSD, candidato)'};
+// I canali dei sensori si chiamano sensor:<unità>:<nome>.
+export const sensorName=label=>label.split(':').slice(2).join(':');
 const UNITS={index:'indice','count/interval':'per intervallo'};
 export const unitName=unit=>UNITS[unit]??unit;
 // Motivi e avvisi di Glasgow, scritti in inglese nel motore come nella v1.

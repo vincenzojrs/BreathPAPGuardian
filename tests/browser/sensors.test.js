@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// I sensori provati dalla pagina, sui due archivi.
+'use strict';
+const {test, before, after} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {chromium} = require('playwright');
+const {encode, BACKENDS} = require('./helpers.js');
+const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
+const {writeManifest, writeLogger, csv} = require('../synthetic/sensor.js');
+
+const NIGHT = '2026-12-20', T0 = Date.UTC(2026, 11, 20, 22), UTC = T0 - 3600000;
+let browser;
+before(async () => { browser = await chromium.launch(); });
+after(async () => { await browser?.close(); });
+
+// La notte campione e la sera dopo, con soli PLD.
+const sample = () => [...sampleNight().filter(f => f.path.endsWith('.edf')),
+  {path: `DATALOG/20261221/${stamp(T0 + 86400000)}_PLD.edf`, data: therapyFile('PLD', 0, T0 + 86400000, 600, {'Press.2s': 9})}];
+// Nove minuti di logger a 100 Hz sulla notte del 20: il campione i vale 1000 + i % 100.
+const emg = (options = {}) => writeLogger({start: UTC, samples: 54000, value: i => [1000 + i % 100], ...options});
+
+async function withPage(name, run) {
+  const env = Object.assign(await BACKENDS[name](browser), {name});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sensor-'));
+  try {
+    const page = await env.context.newPage(), errors = [];
+    await page.setViewportSize({width: 1200, height: 900});
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(env.origin + env.blank);
+    await page.evaluate(async ([module, files]) => {
+      const archive = await (await import(module)).openArchive();
+      await archive.importSources(files.map(({path, data}) => ({path, file: new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], path.split('/').at(-1))})));
+      archive.close();
+    }, [env.module, encode(sample())]);
+    await page.goto(env.origin + '/app/');
+    await page.locator('#folder:enabled').waitFor();
+    // I file scelti restano sul disco: la pagina li rilegge a ogni modifica.
+    let count = 0;
+    const choose = async files => {
+      const folder = path.join(dir, String(count++));
+      fs.mkdirSync(folder);
+      for (const f of files) fs.writeFileSync(path.join(folder, f.path), f.data);
+      await page.locator('#sensor-files').setInputFiles(files.map(f => path.join(folder, f.path)));
+    };
+    await run(page, choose, env);
+    assert.deepEqual(errors, []);
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); await env.close(); }
+}
+const both = (title, run) => { for (const name of Object.keys(BACKENDS)) test(`${name}: ${title}`, () => withPage(name, run)); };
+
+const settle = page => page.evaluate(async () => { for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame); });
+const text = (page, id) => page.locator('#' + id).textContent();
+const ready = page => page.locator('#sensor-confirm:enabled').waitFor();
+const status = (page, pattern) => page.waitForFunction(source => new RegExp(source).test(document.getElementById('status').textContent), pattern.source);
+async function confirm(page) {
+  await ready(page);
+  await page.locator('#sensor-confirm').click();
+  await status(page, /collegati/);
+}
+async function openNight(page, key = NIGHT) {
+  if (await page.locator('#night').isVisible()) await page.locator('#night-close').click();
+  await page.locator('#chart').press('End');
+  if (key === NIGHT) await page.locator('#chart').press('ArrowLeft');
+  await page.locator('#open-night').click();
+  await page.waitForFunction(() => document.getElementById('night-summary').textContent);
+  await settle(page);
+}
+const plot = (page, signal) => page.locator(`.signal[data-signal="${signal}"] .plot`);
+async function hover(page, signal, fraction) {
+  await plot(page, signal).scrollIntoViewIfNeeded();
+  const box = await plot(page, signal).boundingBox();
+  await page.mouse.move(box.x + 60 + fraction * (box.width - 72), box.y + 80);
+  await settle(page);
+  return page.locator(`.signal[data-signal="${signal}"] .cursor`).textContent();
+}
+const signals = page => page.locator('.signal').evaluateAll(list => list.map(e => e.dataset.signal));
+const EMG = 'sensor:mV:EMG massetere';
+
+both('un manifest passa dall\'anteprima al grafico, con nome e unità scelti, eventi e cursore', async (page, choose) => {
+  await choose(writeManifest({start: UTC}));
+  await ready(page);
+  assert.match(await text(page, 'sensor-times'), /Registrazione con manifest · orologio del ventilatore: dalle 22:00:00 alle 22:00:00 · nessuno scarto.* 1 eventi/);
+  assert.equal(await page.locator('#sensor-night').inputValue(), NIGHT);
+  assert.equal(await page.locator('#sensor-rate-field').isVisible(), false);
+  await page.getByLabel('Nome del canale masseter').fill('Massetere <b>');
+  await confirm(page);
+  await openNight(page);
+  assert.ok((await signals(page)).includes('sensor:mV:Massetere <b>'));
+  // Il nome viene da un file esterno: resta testo.
+  assert.equal(await page.locator('#night b').count(), 0);
+  assert.match(await text(page, 'sensor-list'), /Logger sintetico · 22:00:00 - 22:00:00 · fuso Europe\/Rome/);
+  await page.locator('.sensor-events button').click();
+  await settle(page);
+  assert.equal(await page.locator('#span').inputValue(), '120');
+  // All'inizio dell'intervallo c'è il primo campione; a metà non c'è nulla.
+  assert.match(await hover(page, 'sensor:mV:Massetere <b>', 0), /^22:00:00 · 1\.?380 mV$/);
+  assert.match(await hover(page, 'sensor:mV:Massetere <b>', 0.5), /nessun dato$/);
+});
+
+both('il logger senza ora_mac chiede l\'inizio; la scelta del segnale resta tra le notti', async (page, choose) => {
+  await choose(emg({anchor: null}));
+  await page.waitForFunction(() => /manca l'ora/.test(document.getElementById('sensor-times').textContent));
+  assert.ok(await page.locator('#sensor-confirm').isDisabled());
+  assert.equal(await page.locator('#sensor-zone-field').isVisible(), false);
+  await page.locator('#sensor-start').fill('2026-12-20T22:00:00');
+  await page.locator('#sensor-start').blur();
+  await ready(page);
+  assert.match(await text(page, 'sensor-times'), /dalle 22:00:00 alle 22:08:59 · .*ora inserita a mano/);
+  await confirm(page);
+  await openNight(page);
+  const label = 'sensor:mV:EMG massetere - logger sintetico';
+  assert.ok((await signals(page)).includes(label));
+  assert.match(await text(page, 'sensor-list'), /ora inserita a mano/);
+  await page.locator('#span').selectOption('120');
+  await settle(page);
+  assert.match(await hover(page, label, 0.5), /^22:0\d:\d\d,\d{3} · 1\.?0\d\d mV$|^22:0\d:\d\d · 1\.?0\d\d mV$/);
+  await page.locator(`#signals input[value="${label}"]`).uncheck();
+  await openNight(page, '2026-12-21');
+  await openNight(page);
+  assert.equal((await signals(page)).includes(label), false);
+});
+
+both('un CSV semplice si mappa a mano; righe guaste visibili, canale illeggibile non selezionabile', async (page, choose) => {
+  const rows = Array.from({length: 600}, (_, i) => `${i},${97 - (i % 2)},x`);
+  rows[5] = 'abc,97,x';
+  await choose([{path: 'spo2.csv', data: csv(['secondi,spo2,rotto', ...rows])}]);
+  await page.waitForFunction(() => /manca l'ora/.test(document.getElementById('sensor-times').textContent));
+  assert.equal(await page.locator('#sensor-time').inputValue(), 'secondi');
+  assert.equal(await page.locator('#sensor-time-unit').inputValue(), 'rel-s');
+  assert.equal(await page.getByRole('checkbox', {name: 'rotto'}).isDisabled(), true);
+  assert.match(await text(page, 'sensor-channels'), /riga 7: il tempo non è un numero/);
+  await page.locator('#sensor-start').fill('2026-12-20T22:00:00');
+  await page.locator('#sensor-rate').fill('1');
+  await page.locator('#sensor-rate').blur();
+  await ready(page);
+  await page.getByLabel('Unità del canale spo2').fill('%');
+  await confirm(page);
+  await openNight(page);
+  assert.deepEqual((await signals(page)).filter(s => s.startsWith('sensor:')), ['sensor:%:spo2']);
+});
+
+both('due ora_mac che non concordano si segnalano, e i campioni a fondo scala si contano come esclusi', async (page, choose) => {
+  await choose(emg({value: i => [i === 100 ? 3300 : 1000 + i % 100], header: ['# minimo_valido,mV,0', '# massimo_valido,mV,3100'],
+    events: [{after: 53999, text: `# evento,ora_mac,53999,${UTC + 539990 + 40}`}]}));
+  await ready(page);
+  assert.match(await text(page, 'sensor-times'), /differiscono di 40 ms/);
+  assert.match(await text(page, 'sensor-channels'), /da 1\.?000 a 1\.?099, 1 esclusi/);
+  await confirm(page);
+  await openNight(page);
+  assert.match(await text(page, 'sensor-list'), /differiscono di 40 ms.*1 campioni esclusi/);
+});
+
+both('cambiando i campi conta solo l\'ultima anteprima, e annullare non salva', async (page, choose) => {
+  await choose(emg({anchor: null}));
+  await page.waitForFunction(() => /manca l'ora/.test(document.getElementById('sensor-times').textContent));
+  // Due richieste una dopo l'altra: la prima risposta, superata, si ignora.
+  await page.evaluate(() => {
+    const start = document.getElementById('sensor-start');
+    for (const value of ['2026-07-01T22:00:00', '2026-12-20T22:00:00']) { start.value = value; start.dispatchEvent(new Event('change')); }
+  });
+  await ready(page);
+  assert.equal(await page.locator('#sensor-night').inputValue(), NIGHT);
+  await page.locator('#sensor-cancel').click();
+  assert.equal(await page.locator('#sensor-preview').isVisible(), false);
+  await openNight(page);
+  assert.equal(await page.locator('#night-sensors').isVisible(), false);
+});
+
+test('portatile: un sensore illeggibile non toglie gli altri grafici', async () => {
+  await withPage('portatile', async (page, choose, env) => {
+    await choose(emg());
+    await confirm(page);
+    const sources = await page.evaluate(() => fetch('/api/sources', {headers: {'X-Sleep-Guardian': '1'}}).then(r => r.json()));
+    fs.rmSync(path.join(env.server.dir, 'sources', sources.find(s => s.path.endsWith('/index.bin')).sha256));
+    await openNight(page);
+    const label = 'sensor:mV:EMG massetere - logger sintetico';
+    assert.ok((await signals(page)).includes(label));
+    assert.equal(await page.locator('#night-status').textContent(), '');
+    assert.equal(await page.locator('.signal[data-signal="Press.2s"] canvas').count(), 1);
+  });
+});

@@ -2,7 +2,7 @@
 // Vista di una notte: richieste al worker, zoom, cursore, eventi, scelta e ordine dei segnali.
 import {createPlot} from './plot.js';
 import {createNotes} from './notes.js';
-import {number,duration,clock,eventName,unitName,glasgowText,shiftText,NAMES} from './format.js';
+import {number,duration,clock,eventName,unitName,glasgowText,shiftText,sensorName,NAMES} from './format.js';
 import {settingRows,rawRows} from './settings.js';
 import {COMPONENTS} from '../engine/glasgow.js';
 
@@ -12,7 +12,9 @@ const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','Flow
 const ECG_LIMIT=600000;
 // Sopra la pressione si disegna l'EPAP, come nella v1.
 const EPAP='EprPress.2s',PRESSURES={'Press.2s':'IPAP','Press.40ms':'Pressione'};
-const nameOf=label=>NAMES[label]??label;
+const nameOf=label=>NAMES[label]??(label.startsWith('sensor:')?sensorName(label):label);
+const SENSOR_EVENTS={marcatore:'Marcatore',wifi_spento:'Wi-Fi spento'};
+const eventOf=({type})=>SENSOR_EVENTS[type]??type;
 const item=text=>{const li=document.createElement('li');li.append(text);return li;};
 export const row=(tag,values)=>{const tr=document.createElement('tr');tr.append(...values.map(v=>{const cell=document.createElement(tag);cell.textContent=v;return cell;}));return tr;};
 function button(text,label,onclick){const b=document.createElement('button');b.type='button';b.textContent=text;if(label)b.ariaLabel=label;b.onclick=onclick;return b;}
@@ -68,7 +70,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
   notes.clear();$('night-notes').hidden=true;
   for(const {plot} of cards.values())plot.clear();
   $('night-body').hidden=true;$('night-summary').textContent='';$('night-problems').replaceChildren();
-  $('night-stats').hidden=true;$('night-glasgow').hidden=true;$('night-polar').hidden=true;clearSettings('');
+  $('night-stats').hidden=true;$('night-glasgow').hidden=true;$('night-polar').hidden=true;$('night-sensors').hidden=true;clearSettings('');
  }
  async function open(wanted,focus=true){
   wipe();key=wanted;
@@ -82,10 +84,11 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
   stats();
   figures();
   band();
+  sensors();
   $('night-notes').hidden=false;notes.open(night);
   if(night.channels.length){
    $('night-body').hidden=false;
-   choices();events();arrange();go(night.origin,night.end-night.origin,false).then(()=>settings(signal));
+   meet();choices();events();arrange();go(night.origin,night.end-night.origin,false).then(()=>settings(signal));
   }else settings(signal);
  }
  function describe(){
@@ -105,6 +108,30 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
    return li;
   }));
  }
+ // Un canale mai visto compare già scelto.
+ function meet(){
+  const added=labels().filter(l=>l.startsWith('sensor:')&&!order.includes(l));
+  if(!added.length)return;
+  for(const label of added){order.push(label);shown.add(label);}
+  save();
+ }
+ function sensors(){
+  $('night-sensors').hidden=!night.sensors.length;
+  $('sensor-list').replaceChildren(...night.sensors.map(({id,start,end,zone,shift,source,anchor,channels,events,warnings})=>{
+   const origin=anchor.kind==='manual'?'ora inserita a mano':anchor.deviationMs?`le due ore del logger differiscono di ${number(anchor.deviationMs)} ms`:'';
+   const summary=channels.map(c=>`${c.name}: media ${number(c.summary.mean)} ${unitName(c.unit)}`+(c.summary.excluded?`, ${c.summary.excluded} campioni esclusi`:'')+(c.problemCount?`, ${c.problemCount} righe scartate o illeggibili`:''));
+   const li=item([source.name,`${clock(start)} - ${clock(end)}`,`fuso ${zone}`,shiftText(shift),origin,...summary,...warnings].filter(Boolean).join(' · ')+' ');
+   li.append(button('Nascondi',`Nascondi ${source.name} delle ${clock(start)}`,()=>{if(confirm('Nascondere questa registrazione? Gli originali restano nell\'archivio.'))onHide(id);}));
+   if(events.length){
+    const list=document.createElement('ul');list.className='sensor-events';
+    list.append(...events.map(e=>item(button(`${clock(e.time)} · ${eventOf(e)}`,'',()=>go(e.time-60000,120000)))));
+    li.append(list);
+   }
+   return li;
+  }));
+ }
+ // Gli eventi del ventilatore stanno su tutti i grafici, quelli di un sensore solo sui suoi.
+ const marksOf=name=>night.sensors.filter(r=>r.channels.some(c=>name===`sensor:${c.unit}:${c.name}`)).flatMap(r=>r.events);
  function events(){
   $('events-note').textContent=!night.events?'Eventi non disponibili.':night.partialEvents?'Elenco incompleto: mancano gli eventi di una parte della notte.':night.events.length?'':'Nessun evento registrato.';
   $('events').replaceChildren(...(night.events??[]).map(({time,duration,text})=>
@@ -230,8 +257,9 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
   const read=name=>{
    if(name==='polar:ecg'&&end-start>ECG_LIMIT)return none('Ingrandisci fino a 10 minuti per vedere l\'ECG.');
    const found=ask(signal,'getSignalWindow',key,name,start,end,pixels);
-   // Un originale della fascia che non si legge non toglie gli altri grafici.
-   return name.startsWith('polar:')?found.catch(e=>{if(signal.aborted)throw e;return none('Dati Polar non letti. '+e.message);}):found;
+   // Un originale di fascia o sensore che non si legge non toglie gli altri grafici.
+   const what=name.startsWith('polar:')?'Dati Polar':name.startsWith('sensor:')?'Dati del sensore':null;
+   return what?found.catch(e=>{if(signal.aborted)throw e;return none(`${what} non letti. ${e.message}`);}):found;
   };
   try{windows=await Promise.all(asked.map(read));}
   catch(e){if(!signal.aborted)$('night-status').textContent=e.message;return;}
@@ -239,7 +267,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
   if(signal.aborted)return;
   $('night-status').textContent='';
   const of=name=>windows[asked.indexOf(name)];
-  for(const name of list)card(name).plot.show({start,end,window:of(name),overlay:pressures(name)?of(EPAP):null,events,notes:marks});
+  for(const name of list)card(name).plot.show({start,end,window:of(name),overlay:pressures(name)?of(EPAP):null,events:[...events,...marksOf(name)],notes:marks});
   answered=null;follow();
  }
  // Linea, ora e valori si spostano insieme, a risposta arrivata: mai il valore di un altro punto.

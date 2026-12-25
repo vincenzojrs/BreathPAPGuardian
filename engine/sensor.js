@@ -241,7 +241,8 @@ async function plainDefaults(file){
 async function plainRecord(file,options){
  const {columns,defaults}=await plainDefaults(file),zone=options.zone||'Europe/Rome',clock=clockOf(zone);
  const time=options.time??defaults.time,rate=options.rate??null,relative=time.unit.startsWith('rel-'),manual=relative;
- const chosen=options.channels??defaults.channels,channels=chosen.map(c=>channel({...c,rate,range:null}));
+ const stem=file.name.replace(/\.[^.]*$/,'');
+ const chosen=options.channels??columns.filter(h=>h!==time.column&&h!=='quality').map(h=>({column:h,name:h==='value'?stem:h,unit:''})),channels=chosen.map(c=>channel({...c,rate,range:null}));
  const times=[],breaks=[],limit=limitOf(rate),shared=channel({});
  let previous=null,gap=false,first=null,indices;
  await table(await file.blob(),({number,cells},header)=>{
