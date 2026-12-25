@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sleep Guardian</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Sleep Guardian</h1>
+  <p>In costruzione. Fino al rilascio della 2.0 usa la v1 portatile.</p>
+  <p>I dati restano in questo browser, che può cancellarli se manca spazio o se si puliscono i dati del sito: conserva la scheda SD.</p>
+  <label for="folder">Cartella della scheda SD (ResMed)</label>
+  <input id="folder" type="file" webkitdirectory multiple disabled>
+  <p id="status" role="status"></p>
+  <ul id="errors"></ul>
+  <table id="nights" hidden>
+    <thead></thead>
+    <tbody></tbody>
+  </table>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

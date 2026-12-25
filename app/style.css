@@ -1,0 +1,7 @@
+/* Colori e spazi stanno solo qui: il design si sceglie con SG-42. */
+:root { --ink: #1c2b33; --paper: #fff; --line: #d5dee2; --space: 0.5rem; }
+body { font-family: system-ui, sans-serif; color: var(--ink); background: var(--paper); margin: calc(var(--space) * 4); }
+table { border-collapse: collapse; margin-top: calc(var(--space) * 2); }
+th, td { border-bottom: 1px solid var(--line); padding: var(--space); text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+td { white-space: nowrap; }

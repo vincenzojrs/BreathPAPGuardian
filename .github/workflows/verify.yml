@@ -22,3 +22,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-v1.js
         timeout-minutes: 5
+      - name: Chromium per le prove del browser
+        if: ${{ !cancelled() }}
+        run: npm ci && npx playwright install --with-deps chromium
+        timeout-minutes: 10
+      - name: Prove del browser
+        if: ${{ !cancelled() }}
+        run: node --test tests/browser/*.test.js
+        timeout-minutes: 5
