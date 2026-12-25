@@ -5,13 +5,18 @@ import {createArchive,fail} from './archive.js';
 const result=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
 const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('Salvataggio annullato'));});
 export async function openArchive(name='sleep-guardian'){
- const opening=indexedDB.open(name,1);
- opening.onupgradeneeded=()=>{
+ const opening=indexedDB.open(name,2);let old=false;
+ opening.onupgradeneeded=({oldVersion})=>{
+  // Gli archivi di prova della versione 1 non si convertono e non si toccano.
+  if(oldVersion===1){old=true;opening.transaction.abort();return;}
   opening.result.createObjectStore('meta',{keyPath:'id'});
   opening.result.createObjectStore('sources',{keyPath:['operation','path']});
   opening.result.createObjectStore('catalog',{keyPath:'key'});
  };
- const db=await result(opening).catch(e=>{throw e.name==='VersionError'?fail('ARCHIVE_NEWER','L\'archivio è di una versione più recente di Sleep Guardian: non viene toccato.'):e;});
+ const db=await result(opening).catch(e=>{
+  if(old)throw fail('ARCHIVE_OLD','L\'archivio di questo browser è di una versione di prova precedente: non viene toccato. Per ricominciare cancella i dati del sito e reimporta la scheda SD.');
+  throw e.name==='VersionError'?fail('ARCHIVE_NEWER','L\'archivio è di una versione più recente di Sleep Guardian: non viene toccato.'):e;
+ });
  db.onversionchange=()=>db.close();
  const read=(store,method,...args)=>result(db.transaction(store).objectStore(store)[method](...args));
  const write=async(store,fn)=>{const tx=db.transaction(store,'readwrite'),finished=done(tx);fn(tx.objectStore(store));await finished;};
@@ -20,7 +25,18 @@ export async function openArchive(name='sleep-guardian'){
   if(from&&to)return IDBKeyRange.bound(from,to);
   return from?IDBKeyRange.lowerBound(from):to?IDBKeyRange.upperBound(to):null;
  }
- const discard=operation=>write('sources',s=>s.delete(IDBKeyRange.bound([operation],[operation,[]])));
+ const pending=async()=>(await read('meta','get','pending'))?.operation;
+ const remove=(tx,operation)=>{
+  tx.objectStore('sources').delete(IDBKeyRange.bound([operation],[operation,[]]));
+  tx.objectStore('meta').delete('pending');
+ };
+ // Solo l'operazione ancora aperta: quelle concluse non si toccano.
+ async function discard(operation){
+  const tx=db.transaction(['meta','sources'],'readwrite'),finished=done(tx);
+  const open=await result(tx.objectStore('meta').get('pending'));
+  if(open&&(!operation||open.operation===operation))remove(tx,open.operation);
+  await finished;
+ }
 
  return createArchive({
   lock:name+':import',
@@ -28,22 +44,31 @@ export async function openArchive(name='sleep-guardian'){
   persist:()=>navigator.storage.persist(),
   close:()=>db.close(),
   catalog:filter=>read('catalog','getAll',range(filter)),
-  exists:async()=>!!await read('meta','get','archive'),
+  state:async()=>await read('meta','get','archive')??{revision:0,serial:'',device:''},
+  async sources(){
+   const open=await pending();
+   return (await read('sources','getAll')).filter(s=>s.operation!==open).map(({blob,...source})=>source);
+  },
   async begin(size){
    // Resti di un import interrotto.
-   await write('sources',s=>s.clear());
+   await discard();
    const {quota,usage}=await navigator.storage.estimate();
    if(size>quota-usage)throw fail('NO_SPACE',`Spazio insufficiente nel browser: servono ${Math.ceil(size/1e6)} MB.`);
-   return crypto.randomUUID();
+   const operation=crypto.randomUUID();
+   await write('meta',s=>s.put({id:'pending',operation}));
+   return operation;
   },
-  save:(operation,source,bytes)=>write('sources',s=>s.put({operation,...source,blob:new Blob([bytes])})),
+  save:(operation,source,bytes)=>write('sources',s=>s.put({...source,blob:new Blob([bytes])})),
   load:async(operation,path)=>(await read('sources','get',[operation,path])).blob.arrayBuffer(),
-  // Unica transazione che rende visibile l'archivio.
-  async commit(operation,{device,imported},nights){
-   const tx=db.transaction(['meta','catalog'],'readwrite'),finished=done(tx);
+  // Unica transazione che rende visibile ciò che è nuovo.
+  async commit(operation,{expected,device,serial,imported},nights){
+   const tx=db.transaction(['meta','catalog'],'readwrite'),finished=done(tx),meta=tx.objectStore('meta');
    try{
+    const [open,archive]=await Promise.all([result(meta.get('pending')),result(meta.get('archive'))]);
+    if(open?.operation!==operation||(archive?.revision??0)!==expected)throw fail('CONFLICT','L\'archivio è cambiato nel frattempo.');
     for(const night of nights)tx.objectStore('catalog').put(night);
-    tx.objectStore('meta').add({id:'archive',revision:1,operation,device,imported});
+    meta.put({id:'archive',revision:expected+1,operation,device,serial,imported});
+    meta.delete('pending');
    }catch(e){finished.catch(()=>{});tx.abort();throw e;}
    await finished;
   },

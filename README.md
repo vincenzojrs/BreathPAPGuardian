@@ -8,7 +8,11 @@ La v1 portatile, fino al rilascio della 2.0: ramo [`legacy/portable`](https://gi
 
 ## Provare la 2.0
 
-Importa la scheda SD ResMed e mostra le notti; alla riapertura legge solo il catalogo. Per ora si importa una sola volta: l'aggiunta di notti arriverà dopo. I dati non sono cifrati: **usa dati sintetici** finché la 2.0 non è rilasciata.
+Importa la scheda SD ResMed e mostra le notti; alla riapertura legge solo il catalogo. La stessa cartella si può scegliere di nuovo quando si vuole: entrano solo i file nuovi o cambiati, le versioni precedenti si conservano e si ricalcolano solo le notti coinvolte. Se un import si interrompe, quello che c'era resta: basta rifarlo.
+
+Gli archivi di prova creati prima di questa versione non si convertono: l'app li segnala senza toccarli. Spostare la cartella dell'archivio (sul Mac), eliminare il volume (Docker) o cancellare i dati del sito (browser), poi reimportare.
+
+I dati non sono cifrati: **usa dati sintetici** finché la 2.0 non è rilasciata.
 
 **Sul Mac.** Serve Python 3.9 o successivo, senza altre installazioni. Doppio clic su `Avvia-SleepGuardian.command`, oppure dalla radice:
 

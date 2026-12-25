@@ -15,19 +15,20 @@ export function openPortable({dataDir,docker}){
  const place=docker?'nel volume Docker sleep-guardian-data (eliminandolo si perdono)':`sul Mac, nella cartella ${dataDir}`;
  const json=async(method,url,body)=>(await api(method,url,body&&JSON.stringify(body))).json();
  const source=(operation,query)=>`/api/import/${operation}/source?${new URLSearchParams(query)}`;
- // La revisione da cui parte la scrittura: il server rifiuta se l'archivio è andato avanti.
- let expected=0;
  return createArchive({
   lock:'sleep-guardian:portable:import',
   where:`I dati restano ${place}, non cifrati: conserva la scheda SD.`,
   persist:async()=>true,
   close(){},
   catalog:({from,to}={})=>json('GET','/api/catalog?'+new URLSearchParams({...(from&&{from}),...(to&&{to})})),
-  async exists(){expected=(await json('GET','/api/status')).revision;return expected>0;},
-  begin:async size=>(await json('POST','/api/import',{expected,size})).operation,
-  save:(operation,record,bytes)=>api('PUT',source(operation,record),bytes),
+  state:()=>json('GET','/api/status'),
+  sources:()=>json('GET','/api/sources'),
+  // expected: la revisione da cui parte la scrittura; il server rifiuta se l'archivio è andato avanti.
+  begin:async(size,expected)=>(await json('POST','/api/import',{expected,size})).operation,
+  // I giorni del file partono con la conclusione: in un indirizzo lo STR non ci starebbe.
+  save:(operation,{path,name,sha256,reader,imported},bytes)=>api('PUT',source(operation,{path,name,sha256,reader,imported}),bytes),
   load:async(operation,path)=>(await api('GET',source(operation,{path}))).arrayBuffer(),
-  commit:(operation,meta,nights)=>api('POST',`/api/import/${operation}/commit`,JSON.stringify({expected,...meta,nights})),
+  commit:(operation,meta,nights)=>api('POST',`/api/import/${operation}/commit`,JSON.stringify({...meta,nights})),
   discard:operation=>api('DELETE',`/api/import/${operation}`)
  });
 }

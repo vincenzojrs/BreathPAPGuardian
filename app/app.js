@@ -49,7 +49,7 @@ async function main(){
    const result=await run(files);
    excluded(result.errors);
    await show(archive);
-   status(`Importate ${result.nights} notti da ${result.saved} file. Ignorati ${result.ignored} file estranei, ${result.empty} senza registrazioni, ${result.errors.length} esclusi.`
+   status(`Importate ${result.added} notti nuove e aggiornate ${result.updated}, da ${result.saved} file (${result.replaced} sostituiti). Già presenti ${result.present} file. Ignorati ${result.ignored} file estranei, ${result.empty} senza registrazioni, ${result.errors.length} esclusi.`
     +(persisted?'':' Il browser non garantisce di conservare i dati.'));
   }catch(e){excluded(e.errors??[]);status(e.message);}
   finally{$('folder').value='';$('folder').disabled=false;}
