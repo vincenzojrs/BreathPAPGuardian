@@ -171,7 +171,7 @@ test('spazio insufficiente all\'inizio, su un file o alla conclusione: NO_SPACE 
 });
 
 test('un archivio di un\'altra versione non parte e non viene toccato', async () => {
-  for (const [version, message] of [[6, /più recente/], [1, /versione di prova/]]) {
+  for (const [version, message] of [[7, /più recente/], [1, /versione di prova/]]) {
     const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
     const db = new DatabaseSync(file);
     db.exec('PRAGMA user_version=' + version);
@@ -385,7 +385,7 @@ test('un archivio di versione 3 si converte senza toccare il resto', async () =>
   const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
   await withServer(async server => { await imported(server); await save(server, 1); }, {dir});
   let db = new DatabaseSync(file);
-  db.exec('DROP TABLE polar; DROP TABLE excluded; PRAGMA user_version=3');
+  db.exec('DROP TABLE polar; DROP TABLE excluded; DROP TABLE annotations; PRAGMA user_version=3');
   db.close();
   await withServer(async server => {
     assert.deepEqual(await recordings(server), []);
@@ -393,7 +393,7 @@ test('un archivio di versione 3 si converte senza toccare il resto', async () =>
     assert.deepEqual(await catalog(server), [NIGHT]);
   }, {dir});
   db = new DatabaseSync(file, {readOnly: true});
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
   db.close();
 });
 
@@ -401,12 +401,12 @@ test('un archivio di versione 2 si converte senza toccare originali e catalogo, 
   const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
   await withServer(imported, {dir});
   const db = new DatabaseSync(file);
-  db.exec('DROP TABLE glasgow; DROP TABLE polar; DROP TABLE excluded; PRAGMA user_version=2');
+  db.exec('DROP TABLE glasgow; DROP TABLE polar; DROP TABLE excluded; DROP TABLE annotations; PRAGMA user_version=2');
   db.close();
   const read = () => {
     const db = new DatabaseSync(file, {readOnly: true});
     const result = ['meta', 'sources', 'catalog'].map(t => db.prepare(`SELECT * FROM ${t}`).all().map(row => ({...row})));
-    result.push(db.prepare('PRAGMA user_version').get().user_version, db.prepare("SELECT name FROM sqlite_master WHERE name IN ('glasgow', 'polar', 'excluded')").all().length);
+    result.push(db.prepare('PRAGMA user_version').get().user_version, db.prepare("SELECT name FROM sqlite_master WHERE name IN ('glasgow', 'polar', 'excluded', 'annotations')").all().length);
     db.close();
     return result;
   };
@@ -422,7 +422,7 @@ sqlite3.connect=lambda *a,**k:real(*a,factory=Broken,**k)`;
   await assert.rejects(startServer({dir, wrapper}), e => /interrotta/.test(e.output));
   assert.deepEqual(read(), before);
   await withServer(async server => assert.deepEqual(await saved(server), []), {dir});
-  assert.deepEqual(read(), [...before.slice(0, 3), 5, 3]);
+  assert.deepEqual(read(), [...before.slice(0, 3), 6, 4]);
 });
 
 const excluded = async server => (await call(server, 'GET', '/api/excluded')).json;
@@ -473,3 +473,99 @@ test('un import aperto prima di un\'esclusione non si conclude', () => withServe
   assert.equal((await commit(server, operation, {expected: 1})).json.code, 'CONFLICT');
   assert.deepEqual(await excluded(server), [NIGHT.key]);
 }));
+
+const PHOTO = Buffer.from('foto sintetica');
+const NOTE = {id: '11111111-1111-4111-8111-111111111111', night: NIGHT.key, start: 1, end: 2, title: 'Sintetico', text: '',
+  media: [{name: 'foto.jpg', type: 'image/jpeg', size: PHOTO.length, sha256: sha(PHOTO)}]};
+const OTHER = {...NOTE, id: '22222222-2222-4222-8222-222222222222'};
+const upload = (server, data = PHOTO, hash = sha(data)) => call(server, 'PUT', `/api/media/${hash}`, {body: data});
+const notes = async server => (await call(server, 'GET', `/api/annotations?night=${NIGHT.key}`)).json;
+const annotate = (server, expected, row = NOTE) => call(server, 'POST', '/api/annotations', {body: {expected, row}});
+const drop = (server, expected, id = NOTE.id) => call(server, 'DELETE', `/api/annotations/${id}?expected=${expected}`);
+const mediaFiles = dir => fs.readdirSync(path.join(dir, 'media'));
+
+test('una nota con allegato resta dopo il riavvio e non cambia la revisione dell\'archivio', async () => {
+  const dir = tempDir();
+  await withServer(async server => {
+    await imported(server);
+    assert.deepEqual(await notes(server), []);
+    assert.equal((await upload(server)).status, 200);
+    assert.equal((await annotate(server, 0)).status, 200);
+    assert.equal(await revision(server), 1);
+  }, {dir});
+  await withServer(async server => {
+    assert.deepEqual(await notes(server), [{...NOTE, revision: 1}]);
+    assert.deepEqual((await call(server, 'GET', `/api/media/${sha(PHOTO)}`)).raw, PHOTO);
+    assert.deepEqual((await call(server, 'GET', '/api/annotations?night=2026-12-21')).json, []);
+    assert.equal((await call(server, 'GET', `/api/media/${'0'.repeat(64)}`)).json.code, 'MEDIA_LOST');
+    assert.match((await call(server, 'GET', '/app/')).headers['content-security-policy'], /img-src 'self' blob:; media-src 'self' blob:/);
+  }, {dir});
+});
+
+test('una nota si scrive e si rimuove solo sulla sua revisione, e i dati non validi non scrivono', () => withServer(async server => {
+  await imported(server);
+  await upload(server);
+  for (const row of [{...NOTE, id: '../x'}, {...NOTE, night: '2026-12-21'}, {...NOTE, night: 'ieri'}, {...NOTE, media: [{sha256: '../x', size: 1}]},
+    {...NOTE, media: [{...NOTE.media[0], sha256: '0'.repeat(64)}]}, {...NOTE, media: [{...NOTE.media[0], size: 1}]}, 3])
+    assert.ok((await annotate(server, 0, row)).status >= 400, JSON.stringify(row));
+  assert.deepEqual(await notes(server), []);
+  assert.equal((await annotate(server, 1)).json.code, 'CONFLICT');
+  assert.equal((await annotate(server, 0)).status, 200);
+  assert.equal((await annotate(server, 0)).json.code, 'CONFLICT');
+  assert.equal((await annotate(server, 1, {...NOTE, title: 'Due'})).status, 200);
+  assert.deepEqual((await notes(server)).map(n => [n.title, n.revision]), [['Due', 2]]);
+  assert.equal((await drop(server, 1)).json.code, 'CONFLICT');
+  assert.equal((await drop(server, 2)).status, 200);
+  assert.equal((await drop(server, 2)).json.code, 'CONFLICT');
+  assert.deepEqual(await notes(server), []);
+}));
+
+test('un allegato condiviso resta finché una nota lo usa', () => withServer(async server => {
+  await imported(server);
+  await upload(server);
+  await annotate(server, 0);
+  await annotate(server, 0, OTHER);
+  await drop(server, 1);
+  assert.deepEqual(mediaFiles(server.dir), [sha(PHOTO)]);
+  await annotate(server, 1, {...OTHER, media: []});
+  assert.deepEqual(mediaFiles(server.dir), []);
+}));
+
+test('un allegato troppo grande, alterato o senza spazio non resta', async () => {
+  await withServer(async server => {
+    const huge = await call(server, 'PUT', `/api/media/${sha(PHOTO)}`, {headers: {'content-length': 200 * 1024 * 1024 + 1}});
+    assert.equal(huge.status, 413);
+    assert.equal((await upload(server, PHOTO, sha(DATA))).status, 400);
+    assert.deepEqual(mediaFiles(server.dir), []);
+  });
+  await withServer(async server => {
+    assert.equal((await upload(server)).json.code, 'NO_SPACE');
+    assert.deepEqual(mediaFiles(server.dir), []);
+  }, {wrapper: 'import os,errno\ndef full(fd): raise OSError(errno.ENOSPC,"pieno")\nos.fsync=full'});
+});
+
+test('all\'avvio si tolgono gli allegati senza nota, mai gli originali', async () => {
+  const dir = tempDir();
+  await withServer(async server => {
+    await imported(server);
+    await upload(server);
+    await annotate(server, 0);
+    await upload(server, CSV);
+  }, {dir});
+  await withServer(async () => {}, {dir});
+  assert.deepEqual(mediaFiles(dir), [sha(PHOTO)]);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'sources')), [sha(DATA)]);
+});
+
+test('un archivio di versione 5 si converte senza toccare il resto', async () => {
+  const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
+  await withServer(async server => { await imported(server); await exclude(server, 1); }, {dir});
+  const db = new DatabaseSync(file);
+  db.exec('DROP TABLE annotations; PRAGMA user_version=5');
+  db.close();
+  await withServer(async server => {
+    assert.deepEqual(await notes(server), []);
+    assert.deepEqual(await excluded(server), [NIGHT.key]);
+    assert.deepEqual(await catalog(server), [NIGHT]);
+  }, {dir});
+});

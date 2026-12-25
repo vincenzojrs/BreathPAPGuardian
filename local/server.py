@@ -24,14 +24,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-SCHEMA = 5
+SCHEMA = 6
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css'}
 FILES = {'/' + f.relative_to(ROOT).as_posix(): f
          for folder in ('app', 'archive', 'engine') for f in (ROOT / folder).rglob('*') if f.suffix in TYPES}
 FILES['/app/'] = FILES['/app/index.html']
-CSP = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
-JSON_LIMIT, SOURCE_LIMIT = 64 * 1024 * 1024, 512 * 1024 * 1024
+CSP = "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+JSON_LIMIT, SOURCE_LIMIT, MEDIA_LIMIT = 64 * 1024 * 1024, 512 * 1024 * 1024, 200 * 1024 * 1024
 CHUNK = 1024 * 1024
 
 
@@ -80,6 +80,9 @@ class Store:
                          'Spostalo altrove e reimporta la scheda SD.')
         self.sources = folder / 'sources'
         self.sources.mkdir(parents=True, exist_ok=True)
+        # Allegati delle note, a parte: a differenza degli originali si cancellano.
+        self.media = folder / 'media'
+        self.media.mkdir(exist_ok=True)
         self.handle = open(folder / 'archive.lock', 'a')
         try:
             fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -101,8 +104,14 @@ class Store:
             db.execute('CREATE TABLE IF NOT EXISTS polar (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
             # Versione 5: notti escluse, in un elenco a parte: un import che riscrive il catalogo non le riabilita.
             db.execute('CREATE TABLE IF NOT EXISTS excluded (key TEXT PRIMARY KEY)')
+            # Versione 6: note sulle notti.
+            db.execute('CREATE TABLE IF NOT EXISTS annotations (id TEXT PRIMARY KEY, night TEXT NOT NULL, '
+                       'revision INTEGER NOT NULL, payload TEXT NOT NULL)')
             db.execute(f'PRAGMA user_version = {SCHEMA}')
         self.remove_temporary()
+        # Resti di un salvataggio interrotto prima della nota.
+        with self.transaction() as db:
+            self.remove_unused(db, [file.name for file in self.media.iterdir()])
 
     @contextmanager
     def transaction(self):
@@ -129,6 +138,80 @@ class Store:
     def remove_temporary(self):
         for file in self.sources.glob('.tmp-*'):
             file.unlink()
+
+    def remove_unused(self, db, hashes):
+        used = {media['sha256'] for row in db.execute('SELECT payload FROM annotations') for media in json.loads(row[0])['media']}
+        for sha256 in set(hashes) - used:
+            try:
+                (self.media / sha256).unlink()
+            except FileNotFoundError:
+                pass
+
+    def note(self, db, ident):
+        row = db.execute('SELECT revision, payload FROM annotations WHERE id = ?', (ident,)).fetchone()
+        return (row[0], json.loads(row[1])['media']) if row else (0, [])
+
+    def annotations(self, night):
+        with self.transaction() as db:
+            rows = db.execute('SELECT payload FROM annotations WHERE night = ?', (night,))
+            return '[' + ','.join(row[0] for row in rows) + ']'
+
+    def save_annotation(self, expected, row):
+        if not re.fullmatch(r'[0-9a-f-]{36}', row['id']) or not all(re.fullmatch(r'[0-9a-f]{64}', m['sha256']) for m in row['media']):
+            raise ValueError('Nota non valida.')
+        with self.lock:
+            with self.transaction() as db:
+                revision, before = self.note(db, row['id'])
+                if expected != revision:
+                    raise Refused(409, 'CONFLICT', 'La nota è cambiata nel frattempo.')
+                if not db.execute('SELECT 1 FROM catalog WHERE key = ?', (row['night'],)).fetchone():
+                    raise ValueError('Notte non presente nel catalogo.')
+                for media in row['media']:
+                    file = self.media / media['sha256']
+                    if not file.is_file() or file.stat().st_size != media['size']:
+                        raise Refused(409, 'MEDIA_LOST', 'Un allegato non è arrivato: riprova.')
+                payload = json.dumps({**row, 'revision': revision + 1}, allow_nan=False, separators=(',', ':'))
+                db.execute('INSERT OR REPLACE INTO annotations VALUES (?, ?, ?, ?)', (row['id'], row['night'], revision + 1, payload))
+            # Solo a nota conclusa: ciò che ha tolto e che nessun'altra usa.
+            with self.transaction() as db:
+                self.remove_unused(db, [m['sha256'] for m in before])
+
+    def remove_annotation(self, ident, expected):
+        with self.lock:
+            with self.transaction() as db:
+                revision, before = self.note(db, ident)
+                if not revision or expected != revision:
+                    raise Refused(409, 'CONFLICT', 'La nota è cambiata nel frattempo.')
+                db.execute('DELETE FROM annotations WHERE id = ?', (ident,))
+            with self.transaction() as db:
+                self.remove_unused(db, [m['sha256'] for m in before])
+
+    @contextmanager
+    def received(self, folder, body, sha256):
+        """Il corpo in un file temporaneo verificato. Chi lo usa lo sposta al suo posto."""
+        temporary = tempfile.NamedTemporaryFile(dir=folder, prefix='.tmp-', delete=False)
+        try:
+            digest, size = hashlib.sha256(), 0
+            with temporary:
+                for block in body:
+                    temporary.write(block)
+                    digest.update(block)
+                    size += len(block)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            if digest.hexdigest() != sha256:
+                raise Refused(400, 'BAD_SOURCE', 'Il file ricevuto non corrisponde alla sua impronta.')
+            yield temporary.name, size
+        finally:
+            try:
+                os.unlink(temporary.name)
+            except FileNotFoundError:
+                pass
+
+    def save_media(self, sha256, body):
+        with self.received(self.media, body, sha256) as (temporary, _):
+            with self.lock:
+                os.replace(temporary, self.media / sha256)
 
     def forget(self, db, operation):
         hashes = [row[0] for row in db.execute('SELECT sha256 FROM sources WHERE operation = ?', (operation,))]
@@ -229,19 +312,8 @@ class Store:
             return {'operation': operation}
 
     def save(self, operation, source, body):
-        temporary = tempfile.NamedTemporaryFile(dir=self.sources, prefix='.tmp-', delete=False)
-        try:
-            digest, size = hashlib.sha256(), 0
-            with temporary:
-                for block in body:
-                    temporary.write(block)
-                    digest.update(block)
-                    size += len(block)
-                temporary.flush()
-                os.fsync(temporary.fileno())
-            sha256 = digest.hexdigest()
-            if sha256 != source['sha256']:
-                raise Refused(400, 'BAD_SOURCE', 'Il file ricevuto non corrisponde alla sua impronta.')
+        sha256 = source['sha256']
+        with self.received(self.sources, body, sha256) as (temporary, size):
             with self.lock:
                 # Prima il riferimento, poi il file: un arresto in mezzo non lascia originali sconosciuti.
                 with self.transaction() as db:
@@ -249,12 +321,7 @@ class Store:
                     db.execute('INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)',
                                (operation, source['path'], source['name'], size, sha256, source['reader'],
                                 int(source['imported']), revision))
-                os.replace(temporary.name, self.sources / sha256)
-        finally:
-            try:
-                os.unlink(temporary.name)
-            except FileNotFoundError:
-                pass
+                os.replace(temporary, self.sources / sha256)
 
     def load(self, operation, path, at=None, length=None):
         with self.transaction() as db:
@@ -392,6 +459,25 @@ class Handler(BaseHTTPRequestHandler):
             request = self.request_json()
             self.store.save_excluded(request['expected'], request['key'], request['excluded'])
             return self.json({})
+        if command == 'GET' and path == '/api/annotations':
+            return self.reply(200, self.store.annotations(query['night']).encode())
+        if command == 'POST' and path == '/api/annotations':
+            request = self.request_json()
+            self.store.save_annotation(request['expected'], request['row'])
+            return self.json({})
+        match = re.fullmatch(r'/api/annotations/([0-9a-f-]{36})', path)
+        if match and command == 'DELETE':
+            self.store.remove_annotation(match.group(1), int(query['expected']))
+            return self.json({})
+        match = re.fullmatch(r'/api/media/([0-9a-f]{64})', path)
+        if match and command == 'PUT':
+            self.store.save_media(match.group(1), self.body())
+            return self.json({})
+        if match and command == 'GET':
+            file = self.store.media / match.group(1)
+            if not file.is_file():
+                raise Refused(404, 'MEDIA_LOST', 'Allegato non trovato.')
+            return self.reply(200, file.read_bytes(), 'application/octet-stream')
         if command == 'POST' and path == '/api/import':
             request = self.request_json()
             return self.json(self.store.begin(request['expected'], request['size']))
@@ -416,7 +502,8 @@ class Handler(BaseHTTPRequestHandler):
         self.remaining = 0
         try:
             length = int(self.headers.get('Content-Length') or 0)
-            limit = SOURCE_LIMIT if self.command == 'PUT' else JSON_LIMIT
+            media = urlsplit(self.path).path.startswith('/api/media/')
+            limit = (MEDIA_LIMIT if media else SOURCE_LIMIT) if self.command == 'PUT' else JSON_LIMIT
             if not 0 <= length <= limit:
                 self.close_connection = True
                 return self.json({'code': 'TOO_LARGE', 'message': 'Richiesta troppo grande.'}, 413)
