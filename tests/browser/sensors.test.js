@@ -10,6 +10,7 @@ const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
 const {writeManifest, writeLogger, csv} = require('../synthetic/sensor.js');
+const {writePolar} = require('../synthetic/polar.js');
 
 const NIGHT = '2026-12-20', T0 = Date.UTC(2026, 11, 20, 22), UTC = T0 - 3600000;
 let browser;
@@ -22,7 +23,7 @@ const sample = () => [...sampleNight().filter(f => f.path.endsWith('.edf')),
 // Nove minuti di logger a 100 Hz sulla notte del 20: il campione i vale 1000 + i % 100.
 const emg = (options = {}) => writeLogger({start: UTC, samples: 54000, value: i => [1000 + i % 100], ...options});
 
-async function withPage(name, run) {
+async function withPage(name, run, night = sample()) {
   const env = Object.assign(await BACKENDS[name](browser), {name});
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sensor-'));
   try {
@@ -34,7 +35,7 @@ async function withPage(name, run) {
       const archive = await (await import(module)).openArchive();
       await archive.importSources(files.map(({path, data}) => ({path, file: new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], path.split('/').at(-1))})));
       archive.close();
-    }, [env.module, encode(sample())]);
+    }, [env.module, encode(night)]);
     await page.goto(env.origin + '/app/');
     await page.locator('#folder:enabled').waitFor();
     // I file scelti restano sul disco: la pagina li rilegge a ogni modifica.
@@ -49,7 +50,7 @@ async function withPage(name, run) {
     assert.deepEqual(errors, []);
   } finally { fs.rmSync(dir, {recursive: true, force: true}); await env.close(); }
 }
-const both = (title, run) => { for (const name of Object.keys(BACKENDS)) test(`${name}: ${title}`, () => withPage(name, run)); };
+const both = (title, run, night) => { for (const name of Object.keys(BACKENDS)) test(`${name}: ${title}`, () => withPage(name, run, night)); };
 
 const settle = page => page.evaluate(async () => { for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame); });
 const text = (page, id) => page.locator('#' + id).textContent();
@@ -199,3 +200,93 @@ test('portatile: un sensore illeggibile non toglie gli altri grafici', async () 
     assert.equal(await page.locator('.signal[data-signal="Press.2s"] canvas').count(), 1);
   });
 });
+
+// Scarto a mano e cambio d'ora (SG-23).
+const type = async (page, id, value) => { await page.locator('#' + id).fill(value); await page.locator('#' + id).blur(); };
+const shows = (page, id, pattern) => page.waitForFunction(([id, source]) => new RegExp(source).test(document.getElementById(id).textContent), [id, pattern.source]);
+
+both('lo scarto si vede nell\'anteprima, si corregge dalla notte senza perdere lo zoom e si annulla', async (page, choose) => {
+  await choose(writeManifest({start: UTC}));
+  await ready(page);
+  // Due modifiche di fila: vale l'ultima, anche se la prima risposta arriva dopo.
+  await page.evaluate(() => { const input = document.getElementById('sensor-offset'); for (const value of ['5', '30']) { input.value = value; input.dispatchEvent(new Event('change')); } });
+  await ready(page);
+  await settle(page);
+  assert.match(await text(page, 'sensor-times'), /dalle 22:00:30 alle 22:00:30 · .*scarto a mano di 30 s/);
+  await confirm(page);
+  await openNight(page);
+  assert.match(await text(page, 'sensor-list'), /22:00:30 - 22:00:30 · .*scarto a mano di 30 s/);
+  await page.locator('#span').selectOption('120');
+  await settle(page);
+  const range = await text(page, 'range');
+  await page.getByRole('button', {name: /^Correggi l'orario di Logger/}).press('Enter');
+  assert.equal(await page.locator('#align-offset').inputValue(), '30');
+  await type(page, 'align-offset', '10');
+  await shows(page, 'align-times', /22:00:10/);
+  await page.locator('#align-confirm').click();
+  await status(page, /Scarto salvato/);
+  await settle(page);
+  assert.equal(await text(page, 'range'), range);
+  assert.match(await text(page, 'sensor-list'), /scarto a mano di 10 s/);
+  assert.equal(await page.locator('#align').isVisible(), false);
+
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', {name: /^Ripristina i tempi iniziali di Logger/}).click();
+  await status(page, /Tempi iniziali ripristinati/);
+  await settle(page);
+  assert.doesNotMatch(await text(page, 'sensor-list'), /scarto a mano/);
+  assert.equal(await page.getByRole('button', {name: /^Ripristina i tempi/}).count(), 0);
+
+  await page.getByRole('button', {name: /^Correggi l'orario di Logger/}).click();
+  await type(page, 'align-offset', '999999999');
+  await shows(page, 'align-times', /nessuna notte si sovrappone/);
+  assert.ok(await page.locator('#align-confirm').isDisabled());
+  await type(page, 'align-offset', '86400');
+  await page.locator('#align-confirm:enabled').waitFor();
+  assert.equal(await page.locator('#align-night').inputValue(), '2026-12-21');
+  await page.locator('#align-confirm').click();
+  await status(page, /nella notte del 2026-12-21/);
+  await settle(page);
+  assert.equal(await page.locator('#night-sensors').isVisible(), false);
+});
+
+const START = Date.UTC(2026, 9, 24, 23);
+const autumn = [{path: `DATALOG/20261024/${stamp(START)}_PLD.edf`, data: therapyFile('PLD', 0, START, 18000, {'Press.2s': 9})}];
+
+both('al cambio d\'ora le due anteprime chiedono prima di collegare', async (page, choose) => {
+  await choose(writeManifest({start: Date.UTC(2026, 9, 25, 1, 5)}));
+  await shows(page, 'sensor-times', /l'ora cambia/);
+  assert.ok(await page.locator('#sensor-confirm').isDisabled());
+  await page.locator('#sensor-clock').selectOption('before');
+  await ready(page);
+  assert.match(await text(page, 'sensor-times'), /dalle 03:05:00/);
+  assert.doesNotMatch(await text(page, 'sensor-times'), /l'ora cambia/);
+  await page.locator('#sensor-cancel').click();
+
+  const band = writePolar({night: 0, start: Date.UTC(2026, 9, 25, 0, 55), fragments: 9, fragmentSeconds: 60, timeZone: 'Europe/Rome'});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-polar-'));
+  try {
+    for (const f of band) fs.writeFileSync(path.join(dir, f.path), f.data);
+    await page.locator('#polar-files').setInputFiles(band.map(f => path.join(dir, f.path)));
+    await shows(page, 'polar-times', /l'ora cambia/);
+    assert.ok(await page.locator('#polar-confirm').isDisabled());
+    await page.locator('#polar-clock').selectOption('follow');
+    await status(page, /tornano indietro/);
+    assert.ok(await page.locator('#polar-confirm').isDisabled());
+    await page.locator('#polar-clock').selectOption('after');
+    await page.locator('#polar-confirm:enabled').waitFor();
+    await page.locator('#polar-confirm').click();
+    await status(page, /collegata/);
+    // Reimportando con un altro fuso la correzione di prima si azzera e lo si legge.
+    await page.locator('#polar-files').setInputFiles(band.map(f => path.join(dir, f.path)));
+    await shows(page, 'polar-times', /l'ora cambia/);
+    await type(page, 'polar-offset', '19');
+    await page.locator('#polar-clock').selectOption('after');
+    await page.locator('#polar-confirm:enabled').click();
+    await status(page, /collegata/);
+    await page.locator('#polar-files').setInputFiles(band.map(f => path.join(dir, f.path)));
+    await page.locator('#polar-clock').selectOption('before');
+    await shows(page, 'polar-times', /correzione di 19 s è azzerata/);
+    assert.equal(await page.locator('#polar-offset').inputValue(), '0');
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+}, autumn);

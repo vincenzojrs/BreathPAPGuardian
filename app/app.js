@@ -14,8 +14,8 @@ const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressi
 const PHILIPS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:PRS1.Pressure','Pressione media'],['mean:PRS1.TotalLeak','Perdite totali medie']];
 
 const glasgow=createGlasgow({onChange(){trend.update();night.glasgow();}});
-let archive,onHide,onExclude,onRestore;
-const night=createNight({archive:()=>archive,glasgow:glasgow.get,onClose(){$('home').hidden=false;$('open-night').focus();},onHide:id=>onHide(id),onExclude:key=>onExclude(key)});
+let archive,onHide,onAlign,onExclude,onRestore;
+const night=createNight({archive:()=>archive,glasgow:glasgow.get,onClose(){$('home').hidden=false;$('open-night').focus();},onHide:id=>onHide(id),onAlign:(id,options)=>onAlign(id,options),onExclude:key=>onExclude(key)});
 const trend=createTrend({glasgow:glasgow.get,onOpen(key){$('home').hidden=true;night.open(key);}});
 
 async function show(archive){
@@ -81,6 +81,8 @@ async function main(){
  // Il comando usato sparisce: il fuoco va sul primo "Ripristina", o sulla scelta della cartella.
  const refocus=()=>($('excluded').querySelector('button')??$('folder')).focus();
  onHide=id=>write(()=>archive.hidePolar(id),'Registrazione nascosta. Per ricollegarla importala di nuovo.');
+ onAlign=(id,options)=>write(()=>archive.alignRecording(id,options),
+  options.offset?`Scarto salvato: la registrazione è nella notte del ${options.night}.`:`Tempi iniziali ripristinati: la registrazione è nella notte del ${options.night}.`);
  onExclude=async key=>{if(await write(()=>archive.excludeNight(key),`Notte del ${key} esclusa.`))refocus();};
  onRestore=async key=>{if(await write(()=>archive.restoreNight(key),`Notte del ${key} ripristinata.`))refocus();};
  free();

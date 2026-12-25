@@ -42,6 +42,10 @@
       <tbody></tbody>
     </table>
     <div class="filters">
+      <label id="sensor-clock-field" hidden>Al cambio d'ora l'orologio del ventilatore <select id="sensor-clock">
+        <option value="">scegli</option><option value="before">è rimasto sull'ora di prima</option><option value="after">era già sull'ora nuova</option><option value="follow">è cambiato durante la notte</option>
+      </select></label>
+      <label>Scarto da sommare in secondi (positivo: verso destra) <input id="sensor-offset" type="number" step="any" value="0"></label>
       <label>Notte <select id="sensor-night"></select></label>
       <button id="sensor-confirm" type="button">Collega</button>
       <button id="sensor-cancel" type="button">Annulla</button>
@@ -52,6 +56,10 @@
     <p id="polar-times"></p>
     <div class="filters">
       <label>Fuso dell'orologio del ventilatore <input id="polar-zone"></label>
+      <label id="polar-clock-field" hidden>Al cambio d'ora l'orologio del ventilatore <select id="polar-clock">
+        <option value="">scegli</option><option value="before">è rimasto sull'ora di prima</option><option value="after">era già sull'ora nuova</option><option value="follow">è cambiato durante la notte</option>
+      </select></label>
+      <label>Scarto da sommare in secondi (positivo: verso destra) <input id="polar-offset" type="number" step="any" value="0"></label>
       <label>Notte <select id="polar-night"></select></label>
       <button id="polar-confirm" type="button">Collega</button>
       <button id="polar-cancel" type="button">Annulla</button>
@@ -127,6 +135,16 @@
       </details>
       <p>Indice sperimentale sulla forma del flusso: non è una diagnosi.</p>
     </details>
+    <fieldset id="align" hidden>
+      <legend id="align-legend">Correggere l'orario</legend>
+      <p id="align-times" role="status"></p>
+      <div class="filters">
+        <label>Scarto da sommare in secondi (positivo: verso destra) <input id="align-offset" type="number" step="any"></label>
+        <label>Notte <select id="align-night"></select></label>
+        <button id="align-confirm" type="button">Conferma lo scarto</button>
+        <button id="align-cancel" type="button">Annulla</button>
+      </div>
+    </fieldset>
     <details id="night-polar" open hidden>
       <summary>Fascia Polar</summary>
       <ul id="polar-list"></ul>

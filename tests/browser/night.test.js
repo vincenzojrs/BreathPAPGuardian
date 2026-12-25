@@ -735,7 +735,7 @@ both('la fascia si collega dalla pagina, si vede nella notte e si nasconde', asy
 
   await openNight(page, '2026-12-20');
   assert.deepEqual(await signals(page), [...DEFAULTS, 'polar:ecg', 'polar:hr', 'polar:rr', 'polar:hrv']);
-  assert.match(await page.locator('#polar-list li').textContent(), /^22:00:00 - 22:09:00 · fuso Europe\/Rome · .*FC media 60 bpm · RMSSD media 32 ms · in comune con il ventilatore circa 0 h 09 min Nascondi$/);
+  assert.match(await page.locator('#polar-list li').textContent(), /^22:00:00 - 22:09:00 · fuso Europe\/Rome · .*FC media 60 bpm · RMSSD media 32 ms · in comune con il ventilatore circa 0 h 09 min Correggi l\'orario Nascondi$/);
   // Notte intera: l'ECG non si legge e lo dice, il battito c'è.
   assert.ok(await curve(page, 'polar:hr', 0.02));
   assert.equal(await curve(page, 'polar:ecg', 0.02), null);
@@ -750,7 +750,7 @@ both('la fascia si collega dalla pagina, si vede nella notte e si nasconde', asy
   assert.match(shown['polar:ecg'], /· -?[\d.]+ µV$/);
 
   page.once('dialog', dialog => dialog.accept());
-  await page.locator('#polar-list button').click();
+  await page.getByRole('button', {name: /^Nascondi la registrazione/}).click();
   await page.waitForFunction(() => /nascosta/.test(document.getElementById('status').textContent));
   await settle(page);
   assert.deepEqual(await signals(page), DEFAULTS);
