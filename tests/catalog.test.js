@@ -5,9 +5,10 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const {readEDF} = require('../engine/edf.js');
 const {buildNights} = require('../engine/nights.js');
-const {summarizeNight} = require('../engine/catalog.js');
+const {summarizeNight, nightKeys, buildNight} = require('../engine/catalog.js');
 const {writeEVE} = require('./synthetic/edf.js');
-const {sampleNight} = require('./synthetic/sample-night.js');
+const {sampleNight, summaryFile} = require('./synthetic/sample-night.js');
+const {CASES} = require('./synthetic/edge-cases.js');
 
 const file = (name, data, imported = 1) => ({path: name, imported, parsed: readEDF(new Uint8Array(data).slice().buffer, path.basename(name))});
 const sample = () => sampleNight().filter(f => f.path.endsWith('.edf')).map(f => file(f.path, f.data));
@@ -34,4 +35,23 @@ test('un EVE senza eventi vale zero, senza EVE non si sa', () => {
   assert.equal(summaries(therapy)[0].events, null);
   const empty = file('20261220_220000_EVE.edf', writeEVE({start: Date.UTC(2026, 11, 20, 22), events: [{onset: 0, duration: 0, text: 'Recording starts'}]}));
   assert.deepEqual(summaries([...therapy, empty])[0].events, {apnea: 0, hypopnea: 0});
+});
+
+const NOON = Date.UTC(2026, 11, 20, 12);
+const CROSSING = {
+  'la notte campione': sample(),
+  ...Object.fromEntries(Object.entries(CASES).map(([name, list]) => [name, list.map(c => file(...c))])),
+  'STR di tre giorni': [file('STR.edf', summaryFile(Date.UTC(2026, 11, 18, 12), [200, 240, 180]))],
+  'eventi a cavallo delle 12': [file('a_EVE.edf', writeEVE({start: NOON - 30000,
+    events: [{onset: 0, duration: 10, text: 'Hypopnea'}, {onset: 60, duration: 10, text: 'Obstructive apnea'}]}))],
+};
+
+test('una notte per volta dà le stesse notti di tutti i file insieme', () => {
+  for (const [what, files] of Object.entries(CROSSING)) {
+    const whole = buildNights(files).nights;
+    const keys = [...new Set(files.flatMap(f => nightKeys(f.parsed)))].sort();
+    // Solo i file che toccano il giorno: è ciò che l'archivio rilegge.
+    const single = keys.map(key => buildNight(key, files.filter(f => nightKeys(f.parsed).includes(key)))).filter(Boolean);
+    assert.deepStrictEqual(single, whole, what);
+  }
 });
