@@ -8,7 +8,7 @@ La v1 portatile, fino al rilascio della 2.0: ramo [`legacy/portable`](https://gi
 
 ## Provare la 2.0
 
-Importa la scheda SD ResMed e mostra le notti; alla riapertura legge solo il catalogo. La stessa cartella si può scegliere di nuovo quando si vuole: entrano solo i file nuovi o cambiati, le versioni precedenti si conservano e si ricalcolano solo le notti coinvolte. Se un import si interrompe, quello che c'era resta: basta rifarlo.
+Importa la scheda SD ResMed e mostra le notti in un grafico che scorre e in una tabella; alla riapertura legge solo il catalogo. Gli episodi di russamento e di limitazione di flusso si contano dagli originali solo quando si scelgono, dalle notti più recenti, e non si salvano. Le metriche scelte si ricordano nel browser. La stessa cartella si può scegliere di nuovo quando si vuole: entrano solo i file nuovi o cambiati, le versioni precedenti si conservano e si ricalcolano solo le notti coinvolte. Se un import si interrompe, quello che c'era resta: basta rifarlo.
 
 Gli archivi di prova creati prima di questa versione non si convertono: l'app li segnala senza toccarli. Spostare la cartella dell'archivio (sul Mac), eliminare il volume (Docker) o cancellare i dati del sito (browser), poi reimportare.
 
@@ -44,7 +44,7 @@ Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sinteti
 
 Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
 
-`archive/` contiene i due archivi (browser e portatile), `local/` il server, `app/` la pagina. `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili e i riepiloghi per notte.
+`archive/` contiene i due archivi (browser e portatile), `local/` il server, `app/` la pagina (`chart.js` disegna, `trend.js` gestisce metriche e filtri). `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili e i riepiloghi per notte.
 
 Nella repository entrano solo dati sintetici. L'esplorazione dei dati non è una diagnosi.
 

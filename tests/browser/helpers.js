@@ -11,8 +11,8 @@ const ROOT = path.resolve(__dirname, '../..');
 const ORIGIN = 'http://localhost:8766';
 const TYPES = {'.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css'};
 
-async function newContext(browser) {
-  const context = await browser.newContext();
+async function newContext(browser, options) {
+  const context = await browser.newContext(options);
   await context.route(ORIGIN + '/**', route => {
     const {pathname} = new URL(route.request().url());
     if (pathname === '/blank') return route.fulfill({contentType: 'text/html', body: '<!doctype html><title>prova</title>'});

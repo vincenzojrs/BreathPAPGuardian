@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pagina: import dalla cartella della SD e tabella delle notti letta dal catalogo.
+// Pagina: import dalla cartella della SD, grafico e tabella delle notti letti dal catalogo.
 import {openArchive} from '../archive/open.js';
+import {createTrend,catalogMetrics} from './trend.js';
+import {number,duration} from './format.js';
 
 const $=id=>document.getElementById(id);
 const status=text=>$('status').textContent=text;
-const number=v=>v===null?'-':v.toLocaleString('it-IT',{maximumFractionDigits:2});
-function duration(hours){const minutes=Math.round(hours*60);return `${Math.floor(minutes/60)} h ${String(minutes%60).padStart(2,'0')} min`;}
 const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressione media'],['mean:Leak.2s','Perdite medie'],['mean:FlowLim.2s','Limitazione di flusso media']];
 
 const row=(tag,values)=>{const tr=document.createElement('tr');for(const value of values){const cell=document.createElement(tag);cell.textContent=value;tr.append(cell);}return tr;};
 
+const trend=createTrend();
+
 async function show(archive){
  const nights=await archive.listNights();
- const {units,rows}=await archive.getTrend({},['usage',...COLUMNS.map(([metric])=>metric)]);
+ const read=await archive.getTrend({},[...new Set([...catalogMetrics(nights),...COLUMNS.map(([metric])=>metric)])]),{units,rows}=read;
  const heading=([metric,name])=>metric.startsWith('mean:')&&units[metric]?`${name} (${units[metric]==='index'?'indice':units[metric]})`:name;
  $('nights').tHead.replaceChildren(row('th',['Notte','Uso','Dati',...COLUMNS.map(heading)]));
  const data=nights.map((night,i)=>row('td',[night.key,duration(night.usage),night.channels.length?night.channels.length+' segnali':'solo riepilogo',
   ...COLUMNS.map(([metric])=>number(rows[i][metric]))]));
  $('nights').tBodies[0].replaceChildren(...data.reverse());
  $('nights').hidden=!nights.length;
+ await trend.load(archive,nights,read);
 }
 
 const excluded=errors=>$('errors').replaceChildren(...errors.map(({path,message})=>{const li=document.createElement('li');li.textContent=`${path}: ${message}`;return li;}));
@@ -42,7 +45,7 @@ async function main(){
  $('folder').onchange=async()=>{
   const files=[...$('folder').files].map(file=>({path:file.webkitRelativePath||file.name,file}));
   if(!files.length)return;
-  $('folder').disabled=true;excluded([]);
+  $('folder').disabled=true;excluded([]);trend.stop();
   try{
    status('Import in corso: tieni aperta la pagina.');
    const persisted=await archive.persist();
@@ -51,7 +54,7 @@ async function main(){
    await show(archive);
    status(`Importate ${result.added} notti nuove e aggiornate ${result.updated}, da ${result.saved} file (${result.replaced} sostituiti). Già presenti ${result.present} file. Ignorati ${result.ignored} file estranei, ${result.empty} senza registrazioni, ${result.errors.length} esclusi.`
     +(persisted?'':' Il browser non garantisce di conservare i dati.'));
-  }catch(e){excluded(e.errors??[]);status(e.message);}
+  }catch(e){excluded(e.errors??[]);status(e.message);trend.resume();}
   finally{$('folder').value='';$('folder').disabled=false;}
  };
 }

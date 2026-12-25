@@ -1,7 +1,14 @@
 /* Colori e spazi stanno solo qui: il design si sceglie con SG-42. */
-:root { --ink: #1c2b33; --paper: #fff; --line: #d5dee2; --space: 0.5rem; }
+:root { --ink: #1c2b33; --paper: #fff; --line: #d5dee2; --selected: #e6eef2; --space: 0.5rem; }
 body { font-family: system-ui, sans-serif; color: var(--ink); background: var(--paper); margin: calc(var(--space) * 4); }
 table { border-collapse: collapse; margin-top: calc(var(--space) * 2); }
 th, td { border-bottom: 1px solid var(--line); padding: var(--space); text-align: right; }
 th:first-child, td:first-child { text-align: left; }
 td { white-space: nowrap; }
+summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
+#metrics, .filters { display: flex; flex-wrap: wrap; gap: var(--space) calc(var(--space) * 2); border: 0; padding: 0; margin: var(--space) 0; }
+.swatch { display: inline-block; width: 0.8em; height: 0.8em; margin-right: 0.3em; background: hsl(calc(var(--i) * 137.508 + 195) 65% 36%); }
+#chart { overflow-x: auto; }
+#chart canvas { display: block; position: sticky; left: 0; height: 300px; }
+#readout { min-height: 1.5em; font-variant-numeric: tabular-nums; }
+#ranges { padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0 calc(var(--space) * 3); }
