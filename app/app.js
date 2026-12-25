@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pagina: import dalla cartella della SD e tabella delle notti letta dal catalogo.
-import {openArchive} from '../archive/browser.js';
+import {openArchive} from '../archive/open.js';
 
 const $=id=>document.getElementById(id);
 const status=text=>$('status').textContent=text;
@@ -37,6 +37,7 @@ function run(files){
 
 async function main(){
  const archive=await openArchive();
+ $('where').textContent=archive.where;
  await show(archive);
  $('folder').onchange=async()=>{
   const files=[...$('folder').files].map(file=>({path:file.webkitRelativePath||file.name,file}));
@@ -44,7 +45,7 @@ async function main(){
   $('folder').disabled=true;excluded([]);
   try{
    status('Import in corso: tieni aperta la pagina.');
-   const persisted=await navigator.storage.persist();
+   const persisted=await archive.persist();
    const result=await run(files);
    excluded(result.errors);
    await show(archive);

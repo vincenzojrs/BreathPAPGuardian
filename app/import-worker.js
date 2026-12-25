@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // L'import gira qui, fuori dal thread della pagina.
-import {openArchive} from '../archive/browser.js';
+import {openArchive} from '../archive/open.js';
 
 onmessage=async({data})=>{
  try{
