@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+'use strict';
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const {createHash} = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const path = require('node:path');
+const {DatabaseSync} = require('node:sqlite');
+const {startServer, tempDir} = require('./server-helpers.js');
+
+function call(server, method, url, {body, headers = {}, agent} = {}) {
+  const data = body === undefined || Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+  return new Promise((resolve, reject) => {
+    const request = http.request({host: '127.0.0.1', port: server.port, method, path: url, agent, headers: {
+      host: `localhost:${server.port}`, 'x-sleep-guardian': '1',
+      ...(data && {'content-length': data.length}), ...headers,
+    }}, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => {
+        const raw = Buffer.concat(chunks);
+        let json;
+        try { json = JSON.parse(raw); } catch {}
+        resolve({status: response.statusCode, headers: response.headers, raw, json, reused: request.reusedSocket});
+      });
+    });
+    request.on('error', reject);
+    request.end(data);
+  });
+}
+
+async function withServer(run, options) {
+  const server = await startServer(options);
+  try { await run(server); } finally { await server.stop(); }
+}
+
+const sha = data => createHash('sha256').update(data).digest('hex');
+const DATA = Buffer.from('originale sintetico');
+const NIGHT = {key: '2026-12-20', usage: 3, intervals: [], events: null, channels: {}};
+const PATH = 'DATALOG/20261220/A_BRP.EDF';
+
+const begin = async (server, body = {expected: 0, size: DATA.length}) => call(server, 'POST', '/api/import', {body});
+const source = (id, data = DATA, extra = {}) => `/api/import/${id}/source?` + new URLSearchParams(
+  {path: PATH, name: 'A_BRP.edf', sha256: sha(data), reader: 'resmed-edf-v1', imported: '1', ...extra});
+const commitBody = (extra = {}) => ({expected: 0, device: 'PAP', imported: 1, sources: [PATH], nights: [NIGHT], ...extra});
+const commit = (server, id, extra) => call(server, 'POST', `/api/import/${id}/commit`, {body: commitBody(extra)});
+const catalog = async server => (await call(server, 'GET', '/api/catalog')).json;
+const revision = async server => (await call(server, 'GET', '/api/status')).json.revision;
+
+test('un import completo diventa visibile solo alla conclusione e resta dopo il riavvio', async () => {
+  const dir = tempDir();
+  await withServer(async server => {
+    const {json: {operation}} = await begin(server);
+    assert.equal((await call(server, 'PUT', source(operation), {body: DATA})).status, 200);
+    assert.deepEqual((await call(server, 'GET', `/api/import/${operation}/source?path=${PATH}`)).raw, DATA);
+    assert.deepEqual(await catalog(server), []);
+    assert.equal(await revision(server), 0);
+    assert.equal((await commit(server, operation)).status, 200);
+  }, {dir});
+  await withServer(async server => {
+    assert.deepEqual(await catalog(server), [NIGHT]);
+    assert.deepEqual((await call(server, 'GET', '/api/catalog?from=2026-12-21')).json, []);
+    assert.deepEqual((await call(server, 'GET', '/api/catalog?to=2026-12-20')).json, [NIGHT]);
+    assert.equal(await revision(server), 1);
+    assert.equal((await begin(server)).json.code, 'ARCHIVE_EXISTS');
+  }, {dir});
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'sources')), [sha(DATA)]);
+});
+
+test('Host, Origin e intestazione estranei sono rifiutati senza scrivere', () => withServer(async server => {
+  const body = {expected: 0, size: 1};
+  for (const headers of [{host: 'evil.example'}, {host: `localhost:${server.port + 1}`}, {origin: 'http://evil.example'},
+    {origin: 'null'}, {'x-sleep-guardian': '0'}]) {
+    assert.equal((await call(server, 'POST', '/api/import', {body, headers})).status, 403, JSON.stringify(headers));
+  }
+  assert.equal((await call(server, 'GET', '/app/', {headers: {host: 'evil.example'}})).status, 403);
+  assert.equal((await call(server, 'GET', '/api/status', {headers: {'x-sleep-guardian': ''}})).status, 403);
+  const db = new DatabaseSync(path.join(server.dir, 'archive.sqlite'), {readOnly: true});
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pending').get().n, 0);
+  db.close();
+  assert.equal((await call(server, 'POST', '/api/import', {body, headers: {origin: server.origin}})).status, 200);
+}));
+
+test('si servono solo i file dell\'app, con intestazioni di sicurezza', () => withServer(async server => {
+  for (const url of ['/app/', '/app/app.js', '/app/style.css', '/archive/archive.js', '/engine/edf.js']) {
+    const response = await call(server, 'GET', url);
+    assert.equal(response.status, 200, url);
+    assert.match(response.headers['content-security-policy'], /default-src 'self'/);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(response.headers['x-content-type-options'], 'nosniff');
+  }
+  assert.equal((await call(server, 'GET', '/')).headers.location, '/app/');
+  for (const url of ['/.git/config', '/local/server.py', '/README.md', '/engine/package.json', '/app/../local/server.py',
+    '/app/%2e%2e/local/server.py', '/api/nessuna']) {
+    assert.equal((await call(server, 'GET', url)).status, 404, url);
+  }
+}));
+
+test('un originale con impronta errata, troncato o troppo grande non resta', () => withServer(async server => {
+  const {json: {operation}} = await begin(server);
+  assert.equal((await call(server, 'PUT', source(operation, Buffer.from('altro')), {body: DATA})).status, 400);
+  await new Promise(resolve => {
+    const socket = net.connect(server.port, '127.0.0.1', () => socket.end(
+      `PUT ${source(operation)} HTTP/1.1\r\nHost: localhost:${server.port}\r\nX-Sleep-Guardian: 1\r\nContent-Length: ${DATA.length}\r\n\r\norig`));
+    socket.on('data', () => {});
+    socket.on('close', resolve);
+  });
+  const huge = await call(server, 'PUT', source(operation), {headers: {'content-length': 600 * 1024 * 1024}});
+  assert.equal(huge.status, 413);
+  assert.deepEqual(fs.readdirSync(path.join(server.dir, 'sources')), []);
+  assert.equal((await commit(server, operation)).status, 409);
+  assert.deepEqual(await catalog(server), []);
+}));
+
+test('la conclusione rifiuta originali mancanti, revisione diversa e operazione superata', () => withServer(async server => {
+  const {json: {operation: first}} = await begin(server);
+  await call(server, 'PUT', source(first), {body: DATA});
+  assert.equal((await commit(server, first, {sources: [PATH, 'DATALOG/MANCA.EDF']})).status, 409);
+  assert.equal((await commit(server, first, {expected: 1})).status, 409);
+  assert.equal((await commit(server, first, {nights: []})).status, 400);
+  assert.equal((await commit(server, first, {nights: [{usage: 1}]})).status, 400);
+  fs.rmSync(path.join(server.dir, 'sources', sha(DATA)));
+  assert.equal((await commit(server, first)).status, 409);
+  const {json: {operation: second}} = await begin(server);
+  for (const response of [await commit(server, first), await call(server, 'PUT', source(first), {body: DATA})]) {
+    assert.equal(response.json.code, 'SUPERSEDED');
+  }
+  // Scartare l'operazione superata non tocca quella in corso.
+  await call(server, 'PUT', source(second), {body: DATA});
+  await call(server, 'DELETE', `/api/import/${first}`);
+  assert.equal((await commit(server, second)).status, 200);
+  assert.equal((await begin(server, {expected: 1, size: 1})).json.code, 'ARCHIVE_EXISTS');
+}));
+
+test('una revisione attesa diversa non apre l\'import', () => withServer(async server => {
+  assert.equal((await begin(server, {expected: 3, size: 1})).json.code, 'CONFLICT');
+}));
+
+test('scartare o ricominciare elimina gli originali non conclusi', () => withServer(async server => {
+  const files = () => fs.readdirSync(path.join(server.dir, 'sources'));
+  const {json: {operation}} = await begin(server);
+  await call(server, 'PUT', source(operation), {body: DATA});
+  await call(server, 'DELETE', `/api/import/${operation}`);
+  assert.deepEqual(files(), []);
+  const {json: {operation: again}} = await begin(server);
+  await call(server, 'PUT', source(again), {body: DATA});
+  await begin(server);
+  assert.deepEqual(files(), []);
+}));
+
+test('spazio insufficiente all\'inizio, su un file o alla conclusione: NO_SPACE e archivio vuoto', async () => {
+  await withServer(async server => {
+    assert.equal((await begin(server, {expected: 0, size: 1e18})).json.code, 'NO_SPACE');
+  });
+  await withServer(async server => {
+    const {json: {operation}} = await begin(server);
+    assert.equal((await call(server, 'PUT', source(operation), {body: DATA})).json.code, 'NO_SPACE');
+    assert.deepEqual(fs.readdirSync(path.join(server.dir, 'sources')), []);
+  }, {wrapper: 'import os,errno\ndef full(fd): raise OSError(errno.ENOSPC,"pieno")\nos.fsync=full'});
+  await withServer(async server => {
+    const {json: {operation}} = await begin(server);
+    await call(server, 'PUT', source(operation), {body: DATA});
+    const nights = [{...NIGHT, channels: {big: 'x'.repeat(2e6)}}];
+    assert.equal((await commit(server, operation, {nights})).json.code, 'NO_SPACE');
+    assert.deepEqual(await catalog(server), []);
+    assert.equal(await revision(server), 0);
+  }, {wrapper: 'import sqlite3\nreal=sqlite3.connect\ndef small(*a,**k):\n db=real(*a,**k); db.execute("PRAGMA max_page_count=64"); return db\nsqlite3.connect=small'});
+});
+
+test('un archivio di una versione più recente non parte e non viene toccato', async () => {
+  const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA user_version=2');
+  db.close();
+  const before = fs.readFileSync(file);
+  await assert.rejects(startServer({dir}), e => /più recente/.test(e.output));
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.deepEqual(fs.readdirSync(dir), ['archive.sqlite']);
+});
+
+test('due server sulla stessa cartella: il secondo non parte', () => withServer(async server => {
+  await assert.rejects(startServer({dir: server.dir}), e => /già aperto/.test(e.output));
+}));
+
+test('una cartella sincronizzata o un ascolto su tutte le interfacce sono rifiutati', async () => {
+  for (const name of ['Library/Mobile Documents/x', 'Library/CloudStorage/Drive/x', 'Dropbox/x', 'Dropbox (Studio)/x']) {
+    const dir = path.join(tempDir(), name);
+    await assert.rejects(startServer({dir}), e => /sincronizzata/.test(e.output), name);
+    assert.equal(fs.existsSync(dir), false);
+  }
+  if (!fs.existsSync('/.dockerenv')) {
+    await assert.rejects(startServer({args: ['--allow-unencrypted', '--bind', '0.0.0.0']}), e => /Docker/.test(e.output));
+  }
+});
+
+test('con FileVault spento non parte, salvo l\'opzione per le prove', async () => {
+  const bin = tempDir(), dir = path.join(tempDir(), 'dati');
+  const fake = text => fs.writeFileSync(path.join(bin, 'fdesetup'), `#!/bin/sh\necho "${text}"\n`, {mode: 0o755});
+  const env = {PATH: bin + path.delimiter + process.env.PATH};
+  fake('FileVault is Off.');
+  await assert.rejects(startServer({dir, args: [], env}), e => /FileVault/.test(e.output));
+  assert.equal(fs.existsSync(dir), false);
+  await withServer(async () => {}, {env});
+  fake('FileVault is On.');
+  await withServer(async () => {}, {args: [], env});
+});
+
+test('le richieste riusano la connessione, anche dopo un rifiuto', () => withServer(async server => {
+  // Un import lungo fa migliaia di richieste: una connessione nuova per ciascuna esaurisce le porte del Mac.
+  const agent = new http.Agent({keepAlive: true, maxSockets: 1});
+  const send = (method, url, options) => call(server, method, url, {agent, ...options});
+  try {
+    await send('GET', '/api/status');
+    const refused = await send('POST', '/api/import', {body: {expected: 0, size: 1}, headers: {origin: 'http://evil.example'}});
+    assert.deepEqual([refused.status, refused.reused], [403, true]);
+    const next = await send('GET', '/api/status');
+    assert.deepEqual([next.status, next.reused], [200, true]);
+  } finally { agent.destroy(); }
+}));
+
+test('dopo un arresto durante una scrittura il server riparte e l\'archivio è vuoto', async () => {
+  const dir = tempDir();
+  await withServer(async () => {}, {dir});
+  // Una transazione troncata come da uno spegnimento: resta il file di recupero accanto al database.
+  execFileSync('python3', ['-c', `import os,sqlite3,sys
+db=sqlite3.connect(sys.argv[1],isolation_level=None)
+db.execute('PRAGMA cache_size=1')
+db.execute('BEGIN IMMEDIATE')
+for i in range(200): db.execute('INSERT INTO catalog VALUES (?,?)',(str(i),'x'*4000))
+os._exit(0)`, path.join(dir, 'archive.sqlite')]);
+  assert.ok(fs.existsSync(path.join(dir, 'archive.sqlite-journal')));
+  await withServer(async server => assert.deepEqual(await catalog(server), []), {dir});
+});
+
+test('un arresto subito dopo aver salvato un originale non lascia file senza riferimento', async () => {
+  const dir = tempDir();
+  const crash = 'import os\nreal=os.replace\ndef stop(a,b):\n real(a,b); os._exit(1)\nos.replace=stop';
+  await withServer(async server => {
+    const {json: {operation}} = await begin(server);
+    await assert.rejects(call(server, 'PUT', source(operation), {body: DATA}));
+  }, {dir, wrapper: crash});
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'sources')), [sha(DATA)]);
+  await withServer(async server => {
+    await begin(server);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'sources')), []);
+  }, {dir});
+});
+
+test('l\'intestazione serve anche con un indirizzo in forma assoluta', () => withServer(async server => {
+  assert.equal((await call(server, 'GET', 'http://x/api/status', {headers: {'x-sleep-guardian': ''}})).status, 403);
+}));
+
+test('un JSON troppo annidato riceve un rifiuto', () => withServer(async server => {
+  assert.equal((await call(server, 'POST', '/api/import', {body: Buffer.from('['.repeat(200000))})).status, 400);
+}));

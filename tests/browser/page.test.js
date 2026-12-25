@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {chromium} = require('playwright');
-const {ORIGIN, newContext} = require('./helpers.js');
+const {BACKENDS} = require('./helpers.js');
 const {sampleNight} = require('../synthetic/sample-night.js');
 
 // La cartella della SD, scritta su disco perché la si sceglie dal campo della pagina.
@@ -40,13 +40,14 @@ const spy = () => {
 
 const rows = page => page.locator('#nights tbody tr').evaluateAll(list => list.map(tr => [...tr.cells].map(c => c.textContent)));
 
-test('import dalla cartella, poi riapertura dal solo catalogo', async () => {
-  const context = await newContext(browser);
+for (const name of Object.keys(BACKENDS)) test(`${name}: import dalla cartella, poi riapertura dal solo catalogo`, async () => {
+  const env = await BACKENDS[name](browser);
+  const {context} = env;
   try {
     let page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(ORIGIN + '/app/');
+    await page.goto(env.origin + '/app/');
     await page.locator('#folder:enabled').setInputFiles(card);
     await page.locator('#nights tbody tr').first().waitFor();
     const first = await rows(page);
@@ -64,17 +65,31 @@ test('import dalla cartella, poi riapertura dal solo catalogo', async () => {
     assert.deepEqual(await rows(page), first);
     await page.close();
 
+    // Alla riapertura il server portatile è stato riavviato: i dati vengono dal disco.
+    await env.restart?.();
     await context.addInitScript(spy);
     page = await context.newPage();
+    const requests = [];
+    page.on('request', request => requests.push(request.method() + ' ' + new URL(request.url()).pathname));
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(ORIGIN + '/app/');
+    await page.goto(env.origin + '/app/');
     await page.locator('#nights tbody tr').first().waitFor();
     assert.deepEqual(await rows(page), first);
     const reads = await page.evaluate(() => window.reads);
-    assert.ok(reads.stores.includes('catalog'));
-    assert.deepEqual(reads.stores.filter(s => s !== 'catalog' && s !== 'meta'), []);
     assert.equal(reads.blobs, 0);
     assert.equal(reads.workers, 0);
+    // Oltre ai file dell'app, solo lo stato e il catalogo: nessun originale.
+    assert.deepEqual([...new Set(requests.filter(r => r.includes('/api/')))].sort(),
+      name === 'browser' ? ['GET /api/status'] : ['GET /api/catalog', 'GET /api/status']);
+    assert.ok(requests.every(r => r.startsWith('GET ')));
+    if (name === 'browser') {
+      assert.ok(reads.stores.includes('catalog'));
+      assert.deepEqual(reads.stores.filter(s => s !== 'catalog' && s !== 'meta'), []);
+      assert.match(await page.locator('#where').textContent(), /in questo browser/);
+    } else {
+      assert.deepEqual(reads.stores, []);
+      assert.ok((await page.locator('#where').textContent()).includes(fs.realpathSync(env.server.dir)));
+    }
     assert.deepEqual(errors, []);
-  } finally { await context.close(); }
+  } finally { await env.close(); }
 });
