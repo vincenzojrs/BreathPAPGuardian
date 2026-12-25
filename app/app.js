@@ -81,7 +81,7 @@ async function main(){
  onHide=id=>write(()=>archive.hidePolar(id),'Registrazione Polar nascosta. Per ricollegarla importala di nuovo.');
  onExclude=async key=>{if(await write(()=>archive.excludeNight(key),`Notte del ${key} esclusa.`))refocus();};
  onRestore=async key=>{if(await write(()=>archive.restoreNight(key),`Notte del ${key} ripristinata.`))refocus();};
- polar.disabled(false);
+ free();
  $('folder').onchange=async()=>{
   const files=[...$('folder').files].map(file=>({path:file.webkitRelativePath||file.name,file}));
   if(!files.length)return;

@@ -166,11 +166,13 @@ export function createArchive(backend){
    // Cambia Glasgow solo un file che può contenere il flusso: PLD, SAD, EVE, CSL e STR non ne hanno.
    const stale=[...new Set(fresh.filter(f=>!f.parsed&&!NO_FLOW.test(f.path)).flatMap(f=>[...f.keys,...f.previous?.keys??[]]))];
    const {device}=buildNights(fresh.filter(f=>f.tags).map(f=>({path:f.path,imported:0,tags:f.tags})));
+   // Letto prima della conclusione: dopo, un errore direbbe fallito un import già salvato.
+   const out=new Set(await backend.excluded());
    // L'unico passo che rende visibile ciò che è nuovo.
    await backend.commit(operation,{expected:state.revision,device:device==='PAP'&&state.device||device,serial:serial||state.serial,imported,stale,
     sources:added.map(({path,keys})=>({path,keys}))},nights);
    // Le escluse si aggiornano lo stesso, ma non contano tra le nuove o aggiornate.
-   const out=new Set(await backend.excluded()),seen=nights.filter(n=>!out.has(n.key)),updated=seen.filter(n=>before.has(n.key)).length;
+   const seen=nights.filter(n=>!out.has(n.key)),updated=seen.filter(n=>before.has(n.key)).length;
    return {added:seen.length-updated,updated,excluded:nights.length-seen.length};
   }catch(e){
    await backend.discard(operation).catch(()=>{});
@@ -339,6 +341,8 @@ export function createArchive(backend){
  const getExcluded=async()=>(await backend.excluded()).sort();
  const excludeNight=key=>writing(async()=>{
   const {revision}=await backend.state();
+  // Già esclusa, per esempio da un'altra scheda: non è un errore.
+  if((await backend.excluded()).includes(key))return;
   if(!(await catalog({from:key,to:key})).length)throw fail('NO_NIGHT',`La notte ${key} non è nell'archivio.`);
   await backend.saveExcluded(revision,key,true);
  });

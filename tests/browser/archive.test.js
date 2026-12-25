@@ -1083,10 +1083,10 @@ both('una notte esclusa sparisce, resta esclusa rileggendo lo STR comune e al ri
   // Originali e catalogo non si toccano.
   const after = await env.dump(page);
   assert.deepStrictEqual([after.sources, after.catalog], [stored.sources, stored.catalog]);
-  // Due volte non si esclude, e ripristinare ciò che non è escluso non scrive.
-  assert.equal((await exclude(page, '2026-12-20')).code, 'NO_NIGHT');
+  // Escludere di nuovo, per esempio da una scheda rimasta aperta, o ripristinare ciò che non è escluso non scrive.
   assert.equal((await exclude(page, '2027-01-01')).code, 'NO_NIGHT');
   const revision = await revisionOf(page);
+  assert.equal((await exclude(page, '2026-12-20')).code, undefined);
   await restore(page, '2026-12-21');
   assert.equal(await revisionOf(page), revision);
 
@@ -1100,13 +1100,15 @@ both('una notte esclusa sparisce, resta esclusa rileggendo lo STR comune e al ri
 
 both('Philips: esclusa una notte, l\'altra che usa gli stessi file resta intera', async (env, page) => {
   const start = Date.UTC(2024, 0, 2, 12) / 1000 - 60;
-  const card = [philipsCard()[0], ...[['001', summary({on: 0, use: 120}, {start})], ['002', events({start})], ['005', flow(120, {start})]]
+  const card = [philipsCard()[0], ...[['001', summary({on: 0, use: 120, start})], ['002', events({start})], ['005', flow(120, {start})]]
     .map(([ext, data]) => ({path: `${DEVICE}P0/0000002A.${ext}`, data}))];
   await importFiles(page, card);
   assert.deepEqual(keys(await nights(page)), ['2024-01-01', '2024-01-02']);
   const read = () => page.evaluate(() => window.archive.getNight('2024-01-02').then(({revision, ...night}) => night));
   const before_ = await read();
   assert.ok(before_.events.length > 0 && before_.channels.length > 0 && before_.usage > 0);
+  // La sessione del riepilogo è a cavallo: un minuto per notte.
+  assert.deepEqual((await nights(page)).map(n => n.intervals), [[[(start) * 1000, (start + 60) * 1000]], [[(start + 60) * 1000, (start + 120) * 1000]]]);
   await exclude(page, '2024-01-01');
   assert.deepStrictEqual(await read(), before_);
   assert.deepEqual(keys(await nights(page)), ['2024-01-02']);
@@ -1150,4 +1152,12 @@ both('di due esclusioni partite dalla stessa revisione la seconda riceve un conf
     return [done.map(d => d.reason?.code ?? 'ok').sort(), (await window.archive.getExcluded()).length, await window.archive.getRevision()];
   });
   assert.deepEqual(outcome, [['CONFLICT', 'ok'], 1, 2]);
+});
+
+only('portatile', 'un import concluso non risulta fallito se dopo il server non risponde più sulle escluse', async (env, page) => {
+  let committed = false;
+  page.on('request', request => { if (request.url().endsWith('/commit')) committed = true; });
+  await page.route('**/api/excluded', route => committed ? route.abort() : route.continue());
+  const {result, code} = await importFiles(page, sample());
+  assert.deepEqual([code, result?.added], [undefined, 2]);
 });

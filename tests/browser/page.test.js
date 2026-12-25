@@ -160,6 +160,30 @@ for (const name of Object.keys(BACKENDS)) test(`${name}: escludere una notte dal
     assert.deepEqual(await rows(page), first);
     assert.equal(await page.locator('#excluded').isVisible(), false);
 
+    // La scheda cambia una notte esclusa: l'import lo dice.
+    await openLast();
+    await page.locator('#night-exclude').click();
+    await status(/Notte del 2026-12-20 esclusa/);
+    const more = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sd3-'));
+    fs.cpSync(card, more, {recursive: true});
+    fs.writeFileSync(path.join(more, 'DATALOG/20261220/20261221_030000_PLD.edf'), therapyFile('PLD', 0, Date.UTC(2026, 11, 21, 3), 60));
+    await page.locator('#folder:enabled').setInputFiles(more);
+    await status(/aggiornate 0.*1 resta esclusa\./);
+    fs.rmSync(more, {recursive: true, force: true});
+
+    // Finché la pagina si avvia i comandi sono spenti.
+    if (name === 'portatile') {
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route('**/api/glasgow', async route => { await held; await route.continue(); });
+      await page.reload();
+      await page.locator('#excluded:visible').waitFor();
+      assert.equal(await page.getByRole('button', {name: /Ripristina/}).isDisabled(), true);
+      release();
+    }
+    await page.getByRole('button', {name: 'Ripristina la notte del 2026-12-20'}).click();
+    await status(/Notte del 2026-12-20 ripristinata/);
+
     // Un errore si dice e la notte resta.
     await openLast();
     await page.evaluate(() => { IDBDatabase.prototype.transaction = () => { throw Error('guasto'); }; });
