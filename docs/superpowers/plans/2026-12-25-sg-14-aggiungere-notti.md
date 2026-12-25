@@ -41,7 +41,7 @@ Una versione di un file è `(operation, path)`. È definitiva quando la sua oper
 
 `importSources(files)` in `archive/archive.js`:
 
-1. Legge l'elenco delle versioni salvate e, per ogni file della SD, calcola l'impronta. Impronta uguale alla versione attuale (stesso percorso, o qualsiasi percorso): il file è già presente.
+1. Legge l'elenco delle versioni salvate e, per ogni file della SD, calcola l'impronta. Impronta uguale alla versione attuale dello stesso file: è già presente. Un percorso senza `DATALOG` (scelta la cartella di una notte) indica il file salvato con lo stesso nome.
 2. Nessun file nuovo: nessuna operazione, nessuna scrittura, revisione invariata.
 3. Altrimenti apre l'operazione (spazio richiesto: **solo i file nuovi**) e li salva.
 4. Notti coinvolte: i giorni dei file nuovi; per lo STR solo i giorni con valori diversi.
@@ -107,6 +107,9 @@ Dalla radice, con Node 22.24.0:
 - In locale con `caffeinate -dis`, poi `pmset -g log`: su 30 notti, tempo di una SD invariata e di una notte in più, nella PR accanto al primo import.
 
 ## Fuori perimetro
+
+Se la versione attuale di un file non tocca più una notte che resta senza altri dati, la notte conserva il riepilogo di prima: toglierla è il lavoro di SG-20.
+
 
 Eliminare notti (SG-20), note (SG-21), import Philips e Polar dalla pagina, rimozione delle versioni vecchie, ricalcolo al cambio di versione del lettore.
 

@@ -142,6 +142,34 @@ both('un file aggiornato ma illeggibile lascia la versione precedente', async (e
   assert.deepStrictEqual(await env.dump(page), before_);
 });
 
+both('un file aggiornato scelto dalla cartella della notte sostituisce quello di prima, in entrambi gli ordini', async (env, page) => {
+  const bare = f => ({...f, path: f.path.split('/').at(-1)});
+  for (const [first, second, day] of [[pld(20), bare(pld(20, 120)), 20], [bare(pld(21)), pld(21, 120), 21]]) {
+    await importFiles(page, [first]);
+    const {result} = await importFiles(page, [second]);
+    assert.deepEqual([result.saved, result.replaced], [1, 1]);
+    const night = (await catalog(env, page)).find(n => n.key === `2026-12-${day}`);
+    assert.ok(Math.abs(night.usage - 120 / 3600) < 1e-9, `${day}: ${night.usage}`);
+  }
+});
+
+both('un contenuto uguale a quello di un altro file non lo fa saltare', async (env, page) => {
+  const events = writeEVE({start: START, events: [{onset: 10, duration: 12, text: 'Obstructive apnea'}]});
+  const at = kind => ({path: `DATALOG/20261220/20261220_220000_${kind}.edf`, data: events});
+  await importFiles(page, [pld(20), at('CSL')]);
+  assert.equal((await importFiles(page, [at('EVE')])).result.saved, 1);
+});
+
+both('una copia più vecchia della SD torna a valere, e le versioni restano tutte', async (env, page) => {
+  const old = [str([240, 180]), pld(20)], recent = [str([240, 200]), pld(20, 120)];
+  await importFiles(page, old);
+  await importFiles(page, recent);
+  const {result} = await importFiles(page, old);
+  assert.deepEqual([result.saved, result.replaced, result.updated], [2, 2, 1]);
+  assert.deepStrictEqual(await catalog(env, page), await once(env.name, old));
+  assert.equal((await env.dump(page)).sources.length, 6);
+});
+
 both('la SD di un altro apparecchio è rifiutata', async (env, page) => {
   const serial = n => text('Identification.tgt', `#SRN ${n}\n#PNA AirSense_10\n`);
   await importFiles(page, [serial(1), pld(20)]);

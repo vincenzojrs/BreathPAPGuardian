@@ -57,17 +57,26 @@ export function createArchive(backend){
   for(const v of [...versions].sort((a,b)=>a.revision-b.revision))if(!isSummary(v.name)||v.keys.includes(key))chosen.set(v.path,v);
   return [...chosen.values()].filter(v=>v.keys.includes(key)).sort((a,b)=>a.path<b.path?-1:1);
  }
+ // Scegliendo solo la cartella di una notte il percorso perde DATALOG: vale il file salvato con lo stesso nome.
+ function asStored(picked,stored){
+  const base=path=>path.split('/').at(-1),saved=new Map(stored.map(v=>[base(v.path),v.path])),paths=new Set(saved.values());
+  return new Map([...picked].map(([path,file])=>{
+   const other=saved.get(base(path));
+   const same=other&&!paths.has(path)&&!picked.has(other)&&(other===base(path)||path===base(path));
+   return [same?other:path,file];
+  }));
+ }
  // Di una versione in più si salva solo ciò che ha un'impronta nuova ed è leggibile.
  async function newFiles(picked,stored,onProgress){
   const latest=new Map();
   for(const v of [...stored].sort((a,b)=>a.revision-b.revision))latest.set(v.path,v);
-  const known=new Set([...latest.values()].map(v=>v.sha256)),fresh=[],errors=[];let present=0,empty=0,count=0;
+  const fresh=[],errors=[];let present=0,empty=0,count=0;
   for(const [path,file] of [...picked].sort(([a],[b])=>a<b?-1:1)){
    await onProgress?.({phase:'files',done:count++,total:picked.size});
    try{
     const bytes=await file.arrayBuffer();
     const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
-    if(known.has(sha256)){present++;continue;}
+    if(latest.get(path)?.sha256===sha256){present++;continue;}
     const source={path,file,sha256,size:bytes.byteLength,keys:[],previous:latest.get(path)};
     if(path.endsWith('.TGT'))source.tags=readTags(bytes);
     else{
@@ -136,7 +145,7 @@ export function createArchive(backend){
   return navigator.locks.request(backend.lock,async()=>{
    const state=await backend.state(),{picked,serials,errors,ignored}=await read(files),[serial]=serials;
    if(serial&&state.serial&&serial!==state.serial)throw fail('OTHER_DEVICE','La cartella è di un altro apparecchio: un archivio ne contiene uno solo.');
-   const stored=await backend.sources(),found=await newFiles(picked,stored,onProgress);
+   const stored=await backend.sources(),found=await newFiles(asStored(picked,stored),stored,onProgress);
    errors.push(...found.errors);
    try{
     if(!found.fresh.length&&!state.revision)throw fail('NO_NIGHTS','Nessuna notte leggibile nella cartella scelta.');

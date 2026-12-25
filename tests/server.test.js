@@ -214,10 +214,18 @@ test('gli originali conclusi restano dopo un nuovo import scartato, superato o c
   assert.equal(await revision(server), 2);
   assert.deepEqual((await sources()).map(s => s.revision).sort(), [1, 2]);
   assert.deepEqual(files(), [sha(DATA), sha(other)].sort());
+  // Un'operazione scartata con lo stesso contenuto di un originale concluso non ne cancella il file.
+  const {json: {operation: copy}} = await begin(server, {expected: 2, size: DATA.length});
+  await call(server, 'PUT', source(copy), {body: DATA});
+  await call(server, 'DELETE', `/api/import/${copy}`);
+  assert.deepEqual(files(), [sha(DATA), sha(other)].sort());
   // Senza notti cambiate il catalogo resta com'è.
   const {json: {operation: third}} = await begin(server, {expected: 2, size: 1});
   await call(server, 'PUT', source(third), {body: DATA});
-  assert.equal((await commit(server, third, {expected: 2, nights: []})).status, 200);
+  await call(server, 'PUT', source(third, DATA, {path: 'DATALOG/NON_ELENCATO.EDF'}), {body: DATA});
+  assert.equal((await commit(server, third, {expected: 2, nights: []})).json.code, 'MISSING');
+  const sources_ = [PATH, 'DATALOG/NON_ELENCATO.EDF'].map(p => ({path: p, keys: []}));
+  assert.equal((await commit(server, third, {expected: 2, nights: [], sources: sources_})).status, 200);
   assert.deepEqual(await catalog(server), [night]);
 }));
 
