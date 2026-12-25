@@ -11,6 +11,8 @@ const {wave, varied} = require('../tests/synthetic/waves.js');
 const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js')};
 const enginePhilips = require('../engine/philips.js');
 const engineDS2 = require('../engine/dreamstation2.js');
+const enginePolar = require('../engine/polar.js');
+const {zip} = require('../tests/synthetic/zip.js');
 const {extractV1} = require('./v1.js');
 
 const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} invece di ${expected}`);
@@ -97,6 +99,32 @@ async function main() {
     assert.equal(gaps.length, 8);
     close((gaps[4].times[0] - gaps[3].times.at(-1) - 1000 / 130) / 1000, 60, 'vuoto ECG (s)', 1e-4);
     await assert.rejects(() => load(dstSession()), /not monotonic/);
+    // Il motore nuovo deve leggere PolarPAP come la v1, da cartella e da ZIP.
+    const {zipEntries} = require(path.join(dir, 'web/import-files.js'));
+    const asFiles = files => files.map(f => new File([f.data], path.basename(f.path)));
+    const newChannels = async record => enginePolar.channels({...record, zone: record.info.zone});
+    const sameAsV1 = async (files, what) => {
+      const expected = await Polar.prepare(files, zipEntries), actual = await enginePolar.prepare(files);
+      assert.deepStrictEqual([actual.session, actual.info], [expected.session, expected.info], 'sessione Polar diversa dalla v1: ' + what);
+      assert.deepStrictEqual(await newChannels(actual), await Polar.channels({...expected, zone: expected.info.zone}), 'Polar diverso dalla v1: ' + what);
+    };
+    await sameAsV1(asFiles(polarOf()), 'completa');
+    await sameAsV1(asFiles(polarOf({missing: 'ecg'})), 'senza ECG');
+    await sameAsV1([new File([zip(polarOf())], 'sessione.zip')], 'ZIP');
+    await assert.rejects(async () => newChannels(await enginePolar.prepare(asFiles(dstSession()))), /not monotonic/);
+    // Differenze volute dalla v1 (piano di SG-08). 1: FC senza contatto, qualità 0 invece di 1.
+    const hrFile = (name, ...rows) => ({path: name, data: ['timestamp_unix_ns,hr_bpm,sensor_contact', ...rows, ''].join('\n')});
+    const withHr = (...hrFiles) => asFiles([...polarOf().filter(f => !f.path.endsWith('_hr.csv')), ...hrFiles]);
+    const stamp = iso => String(BigInt(Date.parse(iso)) * 1000000n);
+    const loose = withHr(hrFile('000_hr.csv', stamp('2026-12-20T21:00:00Z') + ',0,false'));
+    const oldQuality = await Polar.channels({...await Polar.prepare(loose, null), zone: 'Europe/Rome'}, ['hr']);
+    const newQuality = await enginePolar.channels({...await enginePolar.prepare(loose), zone: 'Europe/Rome'}, ['hr']);
+    assert.deepEqual([...oldQuality.hr.segments[0].quality], [1], 'contatto nella v1');
+    assert.deepEqual([...newQuality.hr.segments[0].quality], [0], 'contatto nel motore nuovo');
+    // 2: ora ripetuta tra due file, accettata dalla v1 e rifiutata qui.
+    const repeated = withHr(hrFile('000_hr.csv', stamp('2026-10-25T00:30:00Z') + ',60,true'), hrFile('001_hr.csv', stamp('2026-10-25T01:10:00Z') + ',70,true'));
+    await Polar.channels({...await Polar.prepare(repeated, null), zone: 'Europe/Rome'}, ['hr']);
+    await assert.rejects(async () => enginePolar.channels({...await enginePolar.prepare(repeated), zone: 'Europe/Rome'}, ['hr']), /not monotonic/);
     // Due sessioni Philips a un'ora di distanza, eventi solo per la prima: copertura parziale.
     const {chunk, summary, eventFile, start, props} = require('../tests/synthetic/philips.js');
     const Philips = require(path.join(dir, 'web/philips.js'));
