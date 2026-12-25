@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Pagina: import dalla cartella della SD e tabella delle notti letta dal catalogo.
+import {openArchive} from '../archive/browser.js';
+
+const $=id=>document.getElementById(id);
+const status=text=>$('status').textContent=text;
+const number=v=>v===null?'-':v.toLocaleString('it-IT',{maximumFractionDigits:2});
+function duration(hours){const minutes=Math.round(hours*60);return `${Math.floor(minutes/60)} h ${String(minutes%60).padStart(2,'0')} min`;}
+const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressione media'],['mean:Leak.2s','Perdite medie'],['mean:FlowLim.2s','Limitazione di flusso media']];
+
+const row=(tag,values)=>{const tr=document.createElement('tr');for(const value of values){const cell=document.createElement(tag);cell.textContent=value;tr.append(cell);}return tr;};
+
+async function show(archive){
+ const nights=await archive.listNights();
+ const {units,rows}=await archive.getTrend({},['usage',...COLUMNS.map(([metric])=>metric)]);
+ const heading=([metric,name])=>metric.startsWith('mean:')&&units[metric]?`${name} (${units[metric]==='index'?'indice':units[metric]})`:name;
+ $('nights').tHead.replaceChildren(row('th',['Notte','Uso','Dati',...COLUMNS.map(heading)]));
+ const data=nights.map((night,i)=>row('td',[night.key,duration(night.usage),night.channels.length?night.channels.length+' segnali':'solo riepilogo',
+  ...COLUMNS.map(([metric])=>number(rows[i][metric]))]));
+ $('nights').tBodies[0].replaceChildren(...data.reverse());
+ $('nights').hidden=!nights.length;
+}
+
+const excluded=errors=>$('errors').replaceChildren(...errors.map(({path,message})=>{const li=document.createElement('li');li.textContent=`${path}: ${message}`;return li;}));
+
+function run(files){
+ const worker=new Worker(new URL('import-worker.js',import.meta.url),{type:'module'});
+ return new Promise((resolve,reject)=>{
+  worker.onerror=e=>reject(Error(e.message||'Import non avviato'));
+  worker.onmessage=({data:{progress,result,error}})=>{
+   if(progress)status(`${progress.phase==='files'?'Lettura file':'Preparazione notte'} ${progress.done+1} di ${progress.total}`);
+   else if(result)resolve(result);else reject(Object.assign(Error(error.message),error));
+  };
+  worker.postMessage({files});
+ }).finally(()=>worker.terminate());
+}
+
+async function main(){
+ const archive=await openArchive();
+ await show(archive);
+ $('folder').onchange=async()=>{
+  const files=[...$('folder').files].map(file=>({path:file.webkitRelativePath||file.name,file}));
+  if(!files.length)return;
+  $('folder').disabled=true;excluded([]);
+  try{
+   const persisted=await navigator.storage.persist();
+   status('Import in corso: tieni aperta la pagina.');
+   const result=await run(files);
+   excluded(result.errors);
+   await show(archive);
+   status(`Importate ${result.nights} notti da ${result.saved} file. Ignorati ${result.ignored} file estranei, ${result.empty} senza registrazioni, ${result.errors.length} esclusi.`
+    +(persisted?'':' Il browser non garantisce di conservare i dati.'));
+  }catch(e){excluded(e.errors??[]);status(e.message);}
+  finally{$('folder').value='';$('folder').disabled=false;}
+ };
+}
+
+$('folder').disabled=true;
+main().then(()=>{$('folder').disabled=false;},e=>status(e.message));
