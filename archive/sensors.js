@@ -21,18 +21,26 @@ export function createSensors(backend){
  // A parte da quella delle notti: un indice grande non le espelle.
  const cache=createCache(128*1024*1024);
  let held=null;
+ // I canali di una registrazione si chiedono insieme: l'indice si legge una volta sola.
+ const loading=new Map();
  const forget=()=>{held=null;};
  const rows=async()=>visible((await backend.polar()).filter(r=>r.type==='sensor'),new Set(await backend.excluded()));
  const night=async key=>(await(held??=rows().catch(e=>{forget();throw e;}))).filter(r=>r.night===key);
 
+ async function read(row,key){
+  const bytes=await inflate(await backend.load(row.index.operation,`${SENSOR}${row.id}/${INDEX}`));
+  if(await hex(bytes)!==row.index.sha256)throw Error('Indice del sensore alterato: reimporta la registrazione.');
+  const found=unpackIndex(bytes);
+  // Tutti i vettori sono viste dello stesso blocco.
+  cache.set(key,found,found[0].times.buffer.byteLength);
+  return found;
+ }
  async function index(row,signal){
   const key=`${row.id}/${row.index.operation}`;
   let found=cache.get(key);
   if(!found){
-   const bytes=await inflate(await backend.load(row.index.operation,`${SENSOR}${row.id}/${INDEX}`,signal));
-   if(await hex(bytes)!==row.index.sha256)throw Error('Indice del sensore alterato: reimporta la registrazione.');
-   found=unpackIndex(bytes);
-   cache.set(key,found,found.reduce((sum,c)=>sum+c.times.byteLength+c.values.byteLength+c.quality.byteLength,0));
+   if(!loading.has(key))loading.set(key,read(row,key).finally(()=>loading.delete(key)));
+   found=await loading.get(key);
   }
   signal?.throwIfAborted();
   return found;

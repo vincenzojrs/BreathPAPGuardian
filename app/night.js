@@ -14,7 +14,7 @@ const ECG_LIMIT=600000;
 const EPAP='EprPress.2s',PRESSURES={'Press.2s':'IPAP','Press.40ms':'Pressione'};
 const nameOf=label=>NAMES[label]??(label.startsWith('sensor:')?sensorName(label):label);
 const SENSOR_EVENTS={marcatore:'Marcatore',wifi_spento:'Wi-Fi spento'};
-const eventOf=({type})=>SENSOR_EVENTS[type]??type;
+const eventOf=({type})=>Object.hasOwn(SENSOR_EVENTS,type)?SENSOR_EVENTS[type]:type;
 const item=text=>{const li=document.createElement('li');li.append(text);return li;};
 export const row=(tag,values)=>{const tr=document.createElement('tr');tr.append(...values.map(v=>{const cell=document.createElement(tag);cell.textContent=v;return cell;}));return tr;};
 function button(text,label,onclick){const b=document.createElement('button');b.type='button';b.textContent=text;if(label)b.ariaLabel=label;b.onclick=onclick;return b;}

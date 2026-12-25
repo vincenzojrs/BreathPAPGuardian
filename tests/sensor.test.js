@@ -169,9 +169,73 @@ test('l\'indice conserva tempi, valori, qualità e tagli identici', async () => 
   const bytes = packIndex(got.channels), back = unpackIndex(bytes);
   for (const [i, c] of got.channels.entries()) for (const key of ['times', 'values', 'quality', 'breaks']) assert.deepEqual(Array.from(back[i][key]), Array.from(c[key]), key);
   assert.equal(back[0].times, back[1].times);
+  // Un solo blocco in memoria, con i valori interi a due byte.
+  assert.deepEqual([back[0].values.constructor.name, back[1].values.constructor.name], ['Int16Array', 'Float64Array']);
+  assert.equal(new Set(back.flatMap(c => [c.times.buffer, c.values.buffer, c.quality.buffer])).size, 1);
 });
 
 test('oltre 128 MB la registrazione si rifiuta', async () => {
   const {readSensor} = await import('../engine/sensor.js');
   await assert.rejects(readSensor([{name: 'grande.csv', size: 129 * 1048576}], {}), /128 MB/);
+});
+
+test('revisione: gli originali sono i file citati dal manifest, qualunque estensione', async () => {
+  const files = writeManifest({change: m => { m.channels[0].files[0].path = 'masseter.txt'; return m; }});
+  files[1].path = 'masseter.txt';
+  const got = await read([...files, {path: 'estraneo.csv', data: csv(['a,b'])}], {});
+  assert.deepEqual(got.files.map(f => f.name), ['events.csv', 'manifest.json', 'masseter.txt']);
+});
+
+test('revisione: un evento troncato o senza campione non si usa e si segnala', async () => {
+  for (const line of ['# evento,ora_mac,5,17662680', '# evento,marcatore,19', '# evento,ora_mac,,1766268000000']) {
+    const files = writeLogger({anchor: null});
+    files[0].data = Buffer.from(files[0].data.toString() + line + (line.includes(',,') ? '\n' : ''));
+    const got = await read(files, {});
+    assert.deepEqual([got.needsStart, got.events], [true, []], line);
+    assert.match(got.warnings.join(), /evento/, line);
+  }
+});
+
+test('revisione: un byte non UTF-8 perde solo la sua riga', async () => {
+  const files = writeLogger();
+  const data = files[0].data, at = data.indexOf('4,6040');
+  files[0].data = Buffer.concat([data.subarray(0, at), Buffer.from([0xff]), data.subarray(at)]);
+  const got = await read(files, {});
+  assert.deepEqual([got.channels[0].values.length, got.channels[0].problemCount], [7, 1]);
+});
+
+test('revisione: qualità, tempi fuori scala, limiti e frequenza errati si segnalano', async () => {
+  const spaced = await read([{path: 'a.csv', data: csv(['t,v,quality', `${WALL},1, 0`, `${WALL + 1},2,7`])}], {});
+  assert.deepEqual([Array.from(spaced.channels[0].quality), spaced.channels[0].problemCount], [[0, 0], 1]);
+  const huge = await read(withSeries(['timestamp_unix_ns,value', '1766000000000000000,1', '99999999999999999999999999,2'], 2), {});
+  assert.deepEqual([huge.channels[0].values.length, huge.channels[0].problemCount], [1, 1]);
+  for (const change of [c => { c.rate_hz = -1; }, c => { c.valid_range = [3100, 0]; }]) {
+    const [channel] = (await read(edit(m => change(m.channels[0])), {})).channels;
+    assert.match(channel.error, /rate_hz|valid_range/);
+  }
+  await assert.rejects(read(edit(m => { m.channels[0].name = 5; }), {}), /name/);
+  const data = Buffer.alloc(0);
+  const empty = await read(edit(m => { m.events = {path: 'events.csv', sha256: sha256(data), rows: 0}; }).map(f => f.path === 'events.csv' ? {path: f.path, data} : f), {});
+  assert.deepEqual([empty.channels[0].error, empty.warnings.length], [undefined, 1]);
+});
+
+test('revisione: avvisi per CSV troncato e ora riferita a un campione perso; taglio nel cambio d\'ora', async () => {
+  const cut = await read([{path: 'a.csv', data: Buffer.from(`t,v\n${WALL},1380\n${WALL + 10},13`)}], {});
+  assert.match(cut.warnings.join(), /troncat/);
+  const gap = await read(writeLogger({index: i => i >= 3 ? i + 1 : i}), {});
+  assert.match(gap.warnings.join(), /campione 3/);
+  // 29 marzo 2026: alle 01:00 UTC l'ora di Roma salta dalle 2 alle 3.
+  const spring = await read(writeLogger({start: Date.UTC(2026, 2, 29, 0, 59, 59, 960), anchor: 0}), {});
+  assert.deepEqual(spring.channels[0].breaks, [4]);
+  await read(writeLogger({header: ['# minimo_valido,__proto__,5']}), {});
+  assert.equal({}.minimo_valido, undefined);
+});
+
+test('revisione: il validatore rifiuta ciò che l\'app rifiuta', t => {
+  for (const [files, pattern] of [
+    [edit(m => { m.time_zone = 'Europe/Roma'; }), /time_zone/],
+    [edit(m => { m.channels[0].name = 5; }), /name/],
+    [withSeries(['timestamp_unix_ns,value', '99999999999999999999999999,1'], 1), /intervallo/],
+    [withSeries(['timestamp_unix_ns,value', '1,"1,5"'], 1), /colonne/],
+  ]) assert.match(validate(t, files).out, pattern);
 });

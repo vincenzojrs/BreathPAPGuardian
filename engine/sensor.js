@@ -38,7 +38,7 @@ async function manifestOf(entries){
  if(typeof manifest.time_zone!=='string'||!manifest.time_zone)bad('manca time_zone.');
  if(!INTEGER.test(manifest.applied_shift_ns??'0'))bad('applied_shift_ns non è un intero.');
  const {channels}=manifest;
- if(!Array.isArray(channels)||!channels.length||new Set(channels.map(c=>c?.id)).size!==channels.length||!channels.every(c=>c?.id&&c.name&&typeof c.unit==='string'))bad('ogni canale ha id diverso, name e unit.');
+ if(!Array.isArray(channels)||!channels.length||new Set(channels.map(c=>c?.id)).size!==channels.length||!channels.every(c=>c?.id&&c.name&&typeof c.name==='string'&&typeof c.unit==='string'))bad('ogni canale ha id diverso, name e unit.');
  return manifest;
 }
 
@@ -48,14 +48,15 @@ async function table(blob,row,comment){
  for await(const group of lines(blob))for(const {number,text,partial} of group){
   const line=number===1?text.replace(/^\ufeff/,''):text;
   if(!line)continue;
-  if(isComment(line)){comment?.(line.slice(1).trim().split(',').map(s=>s.trim()),line,number);continue;}
+  if(isComment(line)){comment?.(line.slice(1).trim().split(',').map(s=>s.trim()),line,number,partial);continue;}
   if(!header){
    header=fields(line).map(s=>s.trim());
    if(header.length<2)throw fail(/[;\t]/.test(line)?'Le colonne si separano con la virgola, i decimali col punto.':'Servono almeno due colonne separate da virgola.');
    if(new Set(header).size!==header.length)throw fail('Ci sono due colonne con lo stesso nome.');
    continue;
   }
-  row({number,cells:fields(line),partial},header);
+  // Un byte guasto perde la sua riga, non il file.
+  row({number,cells:line.includes('\ufffd')?[]:fields(line),partial},header);
  }
  if(!header)throw fail('Il file non ha intestazione.');
  return header;
@@ -66,7 +67,11 @@ const channel=info=>({...info,values:[],quality:[],problems:[],problemCount:0});
 function problem(c,line,message,file){
  if(c.problemCount++<SHOWN)c.problems.push({line,message,...(file&&{file})});
 }
+// Oltre il 2100 un istante è un errore di scrittura.
+const inRange=ms=>Math.abs(ms)<4.1e12;
 function push(c,text,flag,line){
+ flag=flag?.trim();
+ if(flag&&flag!=='0'&&flag!=='1'){problem(c,line,'la qualità è 0 oppure 1');flag='0';}
  let value=NaN;
  if(text!==''){
   if(NUMBER.test(text))value=Number(text);
@@ -98,9 +103,15 @@ const limitOf=rate=>rate?1000/rate+Math.max(5,500/rate):Infinity;
 // Un canale del manifest: i suoi file, uno dopo l'altro.
 async function series(entries,spec,channelName,clock){
  const c=channel({column:spec.id,name:channelName?.name??spec.name,unit:channelName?.unit??spec.unit,rate:spec.rate_hz??null,range:spec.valid_range??null});
+ const {rate_hz:hz,valid_range:valid}=spec;
+ const badRate=hz!==undefined&&!(typeof hz==='number'&&hz>0),badRange=valid!==undefined&&!(Array.isArray(valid)&&valid.length===2&&valid.every(v=>typeof v==='number')&&valid[0]<valid[1]);
+ if(badRate)c.rate=null;
+ if(badRange)c.range=null;
  const times=[],breaks=[],limit=limitOf(c.rate);
  let previous=null,wall=-Infinity,gap=false;
  const stop=error=>finish({...c,error},Float64Array.from(times),breaks);
+ if(badRate)return stop('rate_hz è un numero positivo.');
+ if(badRange)return stop('valid_range è [minimo, massimo].');
  if(spec.kind!=='series')return stop(`Tipo ${spec.kind} non ancora supportato.`);
  if(!Array.isArray(spec.files)||!spec.files.length)return stop('Manca l\'elenco dei file.');
  for(const part of spec.files){
@@ -119,8 +130,10 @@ async function series(entries,spec,channelName,clock){
     if(!INTEGER.test(stamp)){problem(c,number,'il tempo non è un intero in nanosecondi',path);gap=true;return;}
     const ns=BigInt(stamp);
     if(previous!==null&&ns<previous){problem(c,number,'il tempo torna indietro',path);gap=true;return;}
+    const utc=Number(ns/1000000n)+Number(ns%1000000n)/1e6;
+    if(!inRange(utc)){problem(c,number,'il tempo è fuori dall\'intervallo ammesso',path);gap=true;return;}
     previous=ns;
-    const utc=Number(ns/1000000n)+Number(ns%1000000n)/1e6,time=clock(utc);
+    const time=clock(utc);
     if(time<wall)throw fail('L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.');
     if(times.length&&(gap||time-wall>limit))breaks.push(times.length);
     wall=time;gap=false;times.push(time);
@@ -141,12 +154,14 @@ async function manifestEvents(entries,spec,clock){
  if(await hex(await blob.arrayBuffer())!==spec.sha256)return {events,warnings:['Eventi non letti: l\'impronta sha256 non corrisponde.']};
  const wall=ns=>{const n=BigInt(ns);return clock(Number(n/1000000n)+Number(n%1000000n)/1e6);};
  let rows=0;
- await table(blob,({number,cells},names)=>{
+ try{await table(blob,({number,cells},names)=>{
   rows++;
   const row=Object.fromEntries(names.map((n,i)=>[n,cells[i]])),{start_unix_ns:start,end_unix_ns:end='',type,value=''}=row;
   if(cells.length!==names.length||!INTEGER.test(start??'')||end&&!INTEGER.test(end)||!type){if(warnings.length<SHOWN)warnings.push(`Eventi, riga ${number}: illeggibile.`);return;}
+  if(![start,end||start].every(n=>inRange(Number(BigInt(n)/1000000n)))){if(warnings.length<SHOWN)warnings.push(`Eventi, riga ${number}: tempo fuori dall'intervallo ammesso.`);return;}
   events.push({type,time:wall(start),value,...(end&&{end:wall(end)})});
- });
+ });}
+ catch(e){return {events,warnings:['Eventi non letti: '+e.message]};}
  if(rows!==spec.rows)warnings.push(`Eventi: attese ${spec.rows} righe, trovate ${rows}.`);
  return {events,warnings};
 }
@@ -156,7 +171,8 @@ async function manifestRecord(entries,options){
  const chosen=options.channels?new Map(options.channels.map(c=>[c.column,c])):null,channels=[];
  for(const spec of manifest.channels)if(!chosen||chosen.has(spec.id))channels.push(await series(entries,spec,chosen?.get(spec.id),clock));
  const {events,warnings}=await manifestEvents(entries,manifest.events,clock),offsetNs=manifest.applied_shift_ns??'0';
- return {kind:'manifest',identity:['manifest',manifest.id],zone,channels,events,warnings,shift:{applied:BigInt(offsetNs)!==0n,offsetNs},
+ const cited=[...manifest.channels.flatMap(c=>Array.isArray(c.files)?c.files.map(f=>f?.path):[]),manifest.events?.path];
+ return {kind:'manifest',cited,identity:['manifest',manifest.id],zone,channels,events,warnings,shift:{applied:BigInt(offsetNs)!==0n,offsetNs},
   source:{name:manifest.source?.name??'Sensore',version:manifest.source?.version??''},anchor:{kind:'absolute'},needsStart:false};
 }
 function clockOf(zone){
@@ -165,7 +181,7 @@ function clockOf(zone){
 
 async function loggerRecord(file,options){
  const blob=await file.blob(),zone=options.zone||'Europe/Rome',clock=clockOf(zone);
- const comments=[],limits={},marks=[];
+ const comments=[],limits=Object.create(null),marks=[],skipped=[];
  // Le colonne si leggono riga per riga: tenere le righe intere costerebbe gigabyte.
  let columns=null,rate=null,title='',previous=null,gap=false;
  const sample=[],ticks=[],gaps=new Set(),lost=[],shared=channel({});
@@ -178,9 +194,12 @@ async function loggerRecord(file,options){
   if(previous&&(gap||n!==previous.n+1))gaps.add(sample.length);
   previous={n,t};gap=false;sample.push(n);ticks.push(t);
   for(const {i,data} of columns)push(data,cells[i].trim(),undefined,number);
- },(parts,line)=>{
-  if(parts[0]==='evento')marks.push({type:parts[1],at:Number(parts[2]),value:parts[3]??''});
-  else{
+ },(parts,line,number,partial)=>{
+  if(parts[0]==='evento'){
+   const [,type,at='',value='']=parts;
+   if(partial||!/^\d+$/.test(at)||type==='ora_mac'&&!INTEGER.test(value))skipped.push(`Riga ${number}: evento incompleto, non usato.`);
+   else marks.push({type,at:Number(at),value});
+  }else if(!partial){
    comments.push(line);
    if(parts[0]==='frequenza_hz')rate=Number(parts[1])>0?Number(parts[1]):null;
    else if(parts[0]==='minimo_valido'||parts[0]==='massimo_valido')(limits[parts[1]]??={})[parts[0]]=Number(parts[2]);
@@ -192,7 +211,7 @@ async function loggerRecord(file,options){
  // Il primo campione con indice almeno n: la riga dell'evento può precedere i suoi campioni.
  const rowOf=n=>{let a=0,b=sample.length;while(a<b){const m=a+b>>1;if(sample[m]<n)a=m+1;else b=m;}return a<sample.length?a:null;};
  marks.sort((a,b)=>a.at-b.at);
- const anchors=marks.filter(m=>m.type==='ora_mac'&&NUMBER.test(m.value)).map(m=>({...m,row:rowOf(m.at)})).filter(m=>m.row!==null);
+ const anchors=marks.filter(m=>m.type==='ora_mac'&&inRange(Number(m.value))).map(m=>({...m,row:rowOf(m.at)})).filter(m=>m.row!==null);
  const first=anchors[0];
  const manual=!first,start=options.start;
  // Istante UTC (o, senza ora_mac, sull'orologio PAP) della riga i.
@@ -202,12 +221,14 @@ async function loggerRecord(file,options){
  for(let i=0;i<sample.length;i++){
   times[i]=toWall(origin+ticks[i]);
   if(i&&times[i]<times[i-1])throw fail('L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.');
-  if(i&&ticks[i]-ticks[i-1]>limit)gaps.add(i);
+  // Anche il salto in avanti dell'ora legale interrompe.
+  if(i&&(ticks[i]-ticks[i-1]>limit||times[i]-times[i-1]>limit))gaps.add(i);
  }
  for(const m of marks.filter(m=>m.type==='persi')){
   const i=rowOf(m.at);if(i)gaps.add(i);
   lost.push(`Il logger segnala campioni persi (${m.value}) al campione ${m.at}.`);
  }
+ if(first&&sample[first.row]!==first.at)lost.push(`L'ora del logger è riferita al campione ${first.at}, che manca: vale il successivo, quindi l'inizio può risultare anticipato.`);
  const breaks=[...gaps].sort((a,b)=>a-b);
  const events=marks.filter(m=>EVENTS.includes(m.type)).map(m=>({type:m.type,row:rowOf(m.at),value:m.value})).filter(m=>m.row!==null).map(({type,row,value})=>({type,time:times[row],value}));
  const chosen=options.channels?new Map(options.channels.map(c=>[c.column,c])):null;
@@ -218,7 +239,7 @@ async function loggerRecord(file,options){
   return finish(c,times,breaks);
  });
  const deviationMs=anchors.length>1?Number(anchors.at(-1).value)-(origin+ticks[anchors.at(-1).row]):null;
- return {kind:'logger',identity:first?['logger',comments,header,first.value]:null,zone,channels,events,warnings:lost,shift:{applied:false,offsetNs:'0'},
+ return {kind:'logger',identity:first?['logger',comments,header,first.value]:null,zone,channels,events,warnings:[...lost,...skipped.slice(0,SHOWN)],shift:{applied:false,offsetNs:'0'},
   source:{name:title||file.name,version:''},anchor:{kind:manual?'manual':'event',...(deviationMs!==null&&{deviationMs})},needsStart:manual&&start===undefined};
 }
 
@@ -244,8 +265,9 @@ async function plainRecord(file,options){
  const stem=file.name.replace(/\.[^.]*$/,'');
  const chosen=options.channels??columns.filter(h=>h!==time.column&&h!=='quality').map(h=>({column:h,name:h==='value'?stem:h,unit:''})),channels=chosen.map(c=>channel({...c,rate,range:null}));
  const times=[],breaks=[],limit=limitOf(rate),shared=channel({});
- let previous=null,gap=false,first=null,indices;
- await table(await file.blob(),({number,cells},header)=>{
+ let previous=null,gap=false,first=null,indices,cut=false;
+ await table(await file.blob(),({number,cells,partial},header)=>{
+  cut||=!!partial;
   indices??={time:header.indexOf(time.column),quality:header.indexOf('quality'),values:chosen.map(c=>header.indexOf(c.column))};
   if(indices.time<0||indices.values.includes(-1))throw fail('La colonna scelta non c\'è nel file.');
   if(cells.length!==header.length){problem(shared,number,'numero di colonne errato');gap=true;return;}
@@ -253,8 +275,9 @@ async function plainRecord(file,options){
   if(!(time.unit==='ns'?INTEGER:NUMBER).test(text)){problem(shared,number,'il tempo non è un numero');gap=true;return;}
   const stamp=time.unit==='ns'?BigInt(text):Number(text);
   if(previous!==null&&stamp<previous){problem(shared,number,'il tempo torna indietro');gap=true;return;}
-  previous=stamp;
   const ms=time.unit==='ns'?Number(stamp/1000000n)+Number(stamp%1000000n)/1e6:stamp*UNITS[time.unit];
+  if(!inRange(ms)){problem(shared,number,'il tempo è fuori dall\'intervallo ammesso');gap=true;return;}
+  previous=stamp;
   first??=ms;
   const at=relative?(options.start??0)+ms-first:clock(ms);
   if(times.length&&at<times.at(-1))throw fail('L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.');
@@ -264,7 +287,7 @@ async function plainRecord(file,options){
  });
  const all=Float64Array.from(times);
  // columns e time: ciò che l'anteprima lascia scegliere.
- return {kind:'plain',identity:null,zone,columns,time,events:[],warnings:[],shift:{applied:false,offsetNs:'0'},source:{name:file.name,version:''},
+ return {kind:'plain',identity:null,zone,columns,time,events:[],warnings:cut?['L\'ultima riga non ha l\'a capo finale: controlla che il file non sia troncato.']:[],shift:{applied:false,offsetNs:'0'},source:{name:file.name,version:''},
   anchor:{kind:manual?'manual':'absolute'},needsStart:manual&&options.start===undefined,
   channels:channels.map(c=>{c.problems.unshift(...shared.problems);c.problemCount+=shared.problemCount;return finish(c,all,breaks);})};
 }
@@ -296,7 +319,9 @@ export async function readSensor(files,options={},signal){
  }
  const usable=record.channels.filter(c=>!c.error&&c.times.length);
  const start=usable.length?Math.min(...usable.map(c=>c.times[0])):null,end=usable.length?Math.max(...usable.map(c=>c.times.at(-1))):null;
- const names=kind==='manifest'?[...entries.keys()].filter(n=>n==='manifest.json'||/\.csv$/i.test(n)).sort():[file.name];
+ // Gli originali del manifest sono i file che cita, qualunque nome abbiano.
+ const names=kind==='manifest'?[...new Set(['manifest.json',...record.cited])].filter(n=>entries.has(n)).sort():[file.name];
+ delete record.cited;
  const originals=await Promise.all(names.map(async name=>({name,blob:await entries.get(name).blob()})));
  const identity=record.identity??['file',await hex(await originals[0].blob.arrayBuffer())];
  const id=await hex(new TextEncoder().encode(JSON.stringify(identity)));
@@ -329,6 +354,6 @@ export function unpackIndex(bytes){
  const times=groups.map(g=>({times:new Float64Array(data,g.at,g.n),breaks:g.breaks}));
  return channels.map(({group,type,values,quality})=>{
   const {n}=groups[group];
-  return {...times[group],values:type==='i16'?Float64Array.from(new Int16Array(data,values,n)):new Float64Array(data,values,n),quality:new Uint8Array(data,quality,n)};
+  return {...times[group],values:new(type==='i16'?Int16Array:Float64Array)(data,values,n),quality:new Uint8Array(data,quality,n)};
  });
 }

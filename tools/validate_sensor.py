@@ -5,18 +5,21 @@
 python3 tools/validate_sensor.py <cartella|zip>
 Esce con 0 se è valida, altrimenti con 1 e scrive un problema per riga.
 """
-import csv
 import hashlib
 import io
 import json
 import re
 import sys
 import zipfile
+import zoneinfo
 from pathlib import Path
 
 NUMBER = re.compile(r'[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\Z')
 INTEGER = re.compile(r'-?\d+\Z')
 SHOWN = 20
+LIMIT = 128 * 1024 * 1024
+# Come il lettore dell'app: oltre il 2100 un istante è un errore di scrittura.
+MAX_NS = 4_100_000_000 * 1_000_000_000
 
 
 def is_name(value):
@@ -35,7 +38,8 @@ def table(data, required, optional, check, problems, where):
         line = line.rstrip('\n')
         if not line or line.startswith('#'):
             continue
-        row = next(csv.reader([line]))
+        # Come il lettore dell'app: una virgola tra virgolette separa lo stesso.
+        row = [f[1:-1] if len(f) > 1 and f[0] == f[-1] == '"' else f for f in line.split(',')]
         if header is None:
             header = row
             if len(set(row)) != len(row) or not set(required) <= set(row) or set(row) - set(required) - set(optional):
@@ -65,6 +69,8 @@ def series_check():
         stamp = row['timestamp_unix_ns']
         if not INTEGER.match(stamp):
             return 'il tempo non è un intero in nanosecondi'
+        if abs(int(stamp)) >= MAX_NS:
+            return 'il tempo è fuori dall\'intervallo ammesso'
         if last[0] is not None and int(stamp) < last[0]:
             return 'il tempo torna indietro'
         last[0] = int(stamp)
@@ -79,6 +85,8 @@ def event_check(row):
     start, end = row['start_unix_ns'], row.get('end_unix_ns', '')
     if not INTEGER.match(start) or (end and not INTEGER.match(end)):
         return 'il tempo non è un intero in nanosecondi'
+    if any(abs(int(n)) >= MAX_NS for n in (start, end or start)):
+        return 'il tempo è fuori dall\'intervallo ammesso'
     if end and int(end) < int(start):
         return 'la fine viene prima dell\'inizio'
     if not row['type']:
@@ -118,8 +126,10 @@ def validate(files):
     problems = []
     if not re.match(r'[A-Za-z0-9._-]{1,100}\Z', str(manifest.get('id', ''))):
         problems.append('manifest.json: id mancante o non valido')
-    if not isinstance(manifest.get('time_zone'), str) or not manifest['time_zone']:
-        problems.append('manifest.json: manca time_zone')
+    try:
+        zoneinfo.ZoneInfo(manifest['time_zone'])
+    except Exception:
+        problems.append('manifest.json: time_zone mancante o sconosciuto')
     if not INTEGER.match(str(manifest.get('applied_shift_ns', '0'))):
         problems.append('manifest.json: applied_shift_ns non è un intero')
     channels = manifest.get('channels')
@@ -130,7 +140,7 @@ def validate(files):
         problems.append('manifest.json: ogni canale ha un id diverso')
     for channel in channels:
         where = f'canale {channel.get("id")}'
-        if not channel.get('name') or not isinstance(channel.get('unit'), str):
+        if not isinstance(channel.get('name'), str) or not channel['name'] or not isinstance(channel.get('unit'), str):
             problems.append(f'{where}: mancano name o unit')
         rate, valid = channel.get('rate_hz'), channel.get('valid_range')
         if rate is not None and not (isinstance(rate, (int, float)) and rate > 0):
@@ -166,7 +176,9 @@ def main():
     if len(sys.argv) != 2:
         sys.exit('Uso: python3 tools/validate_sensor.py <cartella|zip>')
     try:
-        problems = validate(open_files(Path(sys.argv[1])))
+        files = open_files(Path(sys.argv[1]))
+        total = sum(len(read()) for read in files.values())
+        problems = [f'La registrazione supera {LIMIT // 1048576} MB'] if total > LIMIT else validate(files)
     except (OSError, zipfile.BadZipFile) as error:
         problems = [f'{sys.argv[1]}: {error}']
     print('\n'.join(problems) or 'valido')

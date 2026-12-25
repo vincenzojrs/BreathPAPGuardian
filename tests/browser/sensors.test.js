@@ -163,6 +163,16 @@ both('cambiando i campi conta solo l\'ultima anteprima, e annullare non salva', 
   });
   await ready(page);
   assert.equal(await page.locator('#sensor-night').inputValue(), NIGHT);
+  // Finché la nuova anteprima non è sullo schermo non si conferma, nemmeno toccando un nome.
+  assert.equal(await page.evaluate(() => {
+    const start = document.getElementById('sensor-start');
+    start.value = '2026-12-20T22:05:00';
+    start.dispatchEvent(new Event('change'));
+    document.querySelector('#sensor-channels input[aria-label^="Nome"]').dispatchEvent(new Event('input'));
+    return document.getElementById('sensor-confirm').disabled;
+  }), true);
+  await ready(page);
+  assert.match(await text(page, 'sensor-times'), /dalle 22:05:00/);
   await page.locator('#sensor-cancel').click();
   assert.equal(await page.locator('#sensor-preview').isVisible(), false);
   await openNight(page);

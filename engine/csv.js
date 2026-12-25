@@ -25,9 +25,9 @@ async function* objects(blob,required=[]){
 }
 export {records,objects};
 // Righe fisiche a gruppi, per i CSV dei sensori: una riga guasta si segnala senza fermare le altre.
-// partial: l'ultima riga non finisce con un a capo.
+// partial: l'ultima riga non finisce con un a capo. Un byte non UTF-8 diventa U+FFFD.
 export async function* lines(blob){
- const reader=blob.stream().getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+ const reader=blob.stream().getReader(),decoder=new TextDecoder();
  let rest='',number=0;
  try{
   while(true){
