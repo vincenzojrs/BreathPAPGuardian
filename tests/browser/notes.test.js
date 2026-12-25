@@ -339,3 +339,15 @@ both('un conflitto con un\'altra scheda lascia il testo nel modulo, e il fuoco n
   page.once('dialog', d => d.accept());
   await page.locator('#note-cancel').click();
 });
+
+both('annullare la scelta di un file non chiude la nota', async page => {
+  await page.locator('#note-add').click();
+  await fill(page, {text: 'Da non perdere'});
+  let asked = 0;
+  page.on('dialog', d => { asked++; return d.accept(); });
+  // Il campo file annuncia la rinuncia con un evento cancel che risale fino al modulo.
+  await page.evaluate(() => document.getElementById('note-files').dispatchEvent(new Event('cancel', {bubbles: true})));
+  await settle(page);
+  assert.ok(await dialog(page).isVisible());
+  assert.equal(asked, 0);
+});

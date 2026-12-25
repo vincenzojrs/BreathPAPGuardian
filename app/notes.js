@@ -100,7 +100,8 @@ export function createNotes({archive,go,onChange}){
  $('note-cancel').onclick=cancel;
  // Chromium non lascia rifiutare l'evento cancel più volte di fila: Esc si ferma al tasto.
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('note-dialog').open){e.preventDefault();cancel();}});
- $('note-dialog').oncancel=e=>{e.preventDefault();cancel();};
+ // Anche il campo file emette cancel, e risale fin qui: conta solo quello del dialogo.
+ $('note-dialog').oncancel=e=>{if(e.target===e.currentTarget){e.preventDefault();cancel();}};
  $('note-form').onsubmit=async e=>{
   e.preventDefault();
   const saving=form,files=[...$('note-files').files];
