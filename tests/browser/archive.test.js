@@ -1393,6 +1393,11 @@ both('un sensore si collega alla notte, e i punti riletti sono quelli del file',
   assert.deepEqual(await window_(again, LABEL), [{times: [0, 10, 20, 30, 40, 50].map(t => T0 + t), values: [1380, 1381, 1382, 1383, 1384, 1385]}]);
   const [sample_] = await again.evaluate(([t, label]) => window.archive.getSamples('2026-12-20', [label], t), [T0 + 31, LABEL]);
   assert.deepEqual([sample_.time - T0, sample_.value], [30, 1383]);
+  // Un file del produttore con il nome dell'indice non lo perde.
+  const named = writeManifest({start: T0 - 3000000, id: 'altro', change: m => { m.channels[0].files[0].path = 'index.bin'; return m; }});
+  named[1].path = 'index.bin';
+  const {result: other} = await sensor(again, named);
+  assert.deepEqual(await original(env, again, `SENSOR/${other.id}/index.bin`), named[1].data);
   assert.deepEqual(await recordings(again), []);
   assert.deepEqual((await again.evaluate(() => window.archive.getTrend({}, ['polar:hr']))).rows.map(r => r['polar:hr']), [null, null]);
 });

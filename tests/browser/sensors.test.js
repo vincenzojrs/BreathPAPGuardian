@@ -175,6 +175,13 @@ both('cambiando i campi conta solo l\'ultima anteprima, e annullare non salva', 
   assert.match(await text(page, 'sensor-times'), /dalle 22:05:00/);
   await page.locator('#sensor-cancel').click();
   assert.equal(await page.locator('#sensor-preview').isVisible(), false);
+  // Dopo un file senza ora, un fuso sbagliato nel manifest si può ancora correggere.
+  await choose(writeManifest({start: UTC, change: m => { m.time_zone = 'Europe/Roma'; return m; }}));
+  await status(page, /Fuso non valido/);
+  await page.locator('#sensor-zone').fill('Europe/Rome');
+  await page.locator('#sensor-zone').blur();
+  await ready(page);
+  await page.locator('#sensor-cancel').click();
   await openNight(page);
   assert.equal(await page.locator('#night-sensors').isVisible(), false);
 });

@@ -104,7 +104,7 @@ const limitOf=rate=>rate?1000/rate+Math.max(5,500/rate):Infinity;
 async function series(entries,spec,channelName,clock){
  const c=channel({column:spec.id,name:channelName?.name??spec.name,unit:channelName?.unit??spec.unit,rate:spec.rate_hz??null,range:spec.valid_range??null});
  const {rate_hz:hz,valid_range:valid}=spec;
- const badRate=hz!==undefined&&!(typeof hz==='number'&&hz>0),badRange=valid!==undefined&&!(Array.isArray(valid)&&valid.length===2&&valid.every(v=>typeof v==='number')&&valid[0]<valid[1]);
+ const badRate=hz!=null&&!(typeof hz==='number'&&hz>0),badRange=valid!=null&&!(Array.isArray(valid)&&valid.length===2&&valid.every(v=>typeof v==='number')&&valid[0]<valid[1]);
  if(badRate)c.rate=null;
  if(badRange)c.range=null;
  const times=[],breaks=[],limit=limitOf(c.rate);

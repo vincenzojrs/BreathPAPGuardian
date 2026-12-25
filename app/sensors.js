@@ -83,7 +83,7 @@ export function createSensorImport({run,status,busy,done,failed}){
   files=[...input.files];input.value='';found=null;current=false;edits=new Map();lock(false);
   for(const id of ['sensor-zone','sensor-start','sensor-rate'])$(id).value='';
   $('sensor-times').textContent='';$('sensor-warnings').replaceChildren();$('sensor-channels').tBodies[0].replaceChildren();$('sensor-night').replaceChildren();
-  $('sensor-preview').hidden=false;
+  $('sensor-preview').hidden=false;show('sensor-zone',true);
   look();
  };
  for(const id of ['sensor-zone','sensor-start','sensor-rate','sensor-time','sensor-time-unit'])$(id).onchange=look;

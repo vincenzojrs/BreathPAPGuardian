@@ -239,3 +239,8 @@ test('revisione: il validatore rifiuta ciò che l\'app rifiuta', t => {
     [withSeries(['timestamp_unix_ns,value', '1,"1,5"'], 1), /colonne/],
   ]) assert.match(validate(t, files).out, pattern);
 });
+
+test('revisione: rate_hz e valid_range null valgono come assenti', async () => {
+  const [channel] = (await read(edit(m => { m.channels[0].rate_hz = null; m.channels[0].valid_range = null; }), {})).channels;
+  assert.deepEqual([channel.error, channel.rate, channel.range], [undefined, null, null]);
+});

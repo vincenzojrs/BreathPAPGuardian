@@ -8,7 +8,8 @@ import {visible,overlaps,mostShared} from './polar.js';
 import {fail} from './archive.js';
 
 export const SENSOR='SENSOR/';
-const INDEX='index.bin';
+// Il manifest vieta "/": nessun file del produttore può avere questo nome.
+const INDEX='.index/index.bin';
 const labelOf=c=>`sensor:${c.unit}:${c.name}`;
 // Le etichette dei canali presenti in una notte.
 export const sensorLabels=list=>[...new Map(list.flatMap(r=>r.channels).map(c=>[labelOf(c),{label:labelOf(c),unit:c.unit}])).values()];
