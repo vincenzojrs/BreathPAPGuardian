@@ -92,11 +92,11 @@ for (const name of Object.keys(BACKENDS)) test(`${name}: import dalla cartella, 
     assert.equal(reads.workers, 0);
     // Oltre ai file dell'app, solo stato, catalogo e risultati salvati: nessun originale.
     assert.deepEqual([...new Set(requests.filter(r => r.includes('/api/')))].sort(),
-      name === 'browser' ? ['GET /api/status'] : ['GET /api/catalog', 'GET /api/glasgow', 'GET /api/polar', 'GET /api/status']);
+      name === 'browser' ? ['GET /api/status'] : ['GET /api/catalog', 'GET /api/excluded', 'GET /api/glasgow', 'GET /api/polar', 'GET /api/status']);
     assert.ok(requests.every(r => r.startsWith('GET ')));
     if (name === 'browser') {
       assert.ok(reads.stores.includes('catalog'));
-      assert.deepEqual(reads.stores.filter(s => !['catalog', 'meta', 'glasgow', 'polar'].includes(s)), []);
+      assert.deepEqual(reads.stores.filter(s => !['catalog', 'excluded', 'meta', 'glasgow', 'polar'].includes(s)), []);
       assert.match(await page.locator('#where').textContent(), /in questo browser/);
     } else {
       assert.deepEqual(reads.stores, []);
