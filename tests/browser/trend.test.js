@@ -408,9 +408,11 @@ test('escludi zeri: vale l\'ultima scelta, anche se le risposte arrivano in diso
     assert.match(await page.locator('#ranges').textContent(), /a 10 bpm/);
     assert.ok((await press(page, 'Home')).startsWith(keyOf(89)));
     // Se la lettura non riesce la casella torna com'era.
+    // Anche con due scelte ravvicinate, torna all'ultima applicata.
     await page.locator('#exclude-zeros').evaluate(e => e.click());
-    while (held.length < 3) await page.waitForTimeout(10);
-    await held[2].abort();
+    await page.locator('#exclude-zeros').evaluate(e => e.click());
+    while (held.length < 4) await page.waitForTimeout(10);
+    for (const route of held.slice(2)) await route.abort();
     await page.waitForFunction(() => /non risponde/.test(document.getElementById('episodes').textContent));
     assert.equal(await page.locator('#exclude-zeros').isChecked(), false);
   });
@@ -450,6 +452,26 @@ test('un errore del server si dice e i filtri fanno ripartire il calcolo', async
     await page.locator('#smoothing').selectOption('1');
     await counted(page);
     assert.equal(await press(page, 'End'), `${keyOf(0)} · ${EPISODES}1 episodi`);
+  });
+});
+
+test('una notte fallita si ritenta anche cambiando metrica a calcolo in corso', async () => {
+  await withNights('portatile', async (page, env) => {
+    let hold = true;
+    const last = keyOf(0).replaceAll('-', '');
+    await env.context.route('**/api/import/**', async route => {
+      if (route.request().url().includes(last)) return route.fulfill({status: 500, body: ''});
+      while (hold) await new Promise(r => setTimeout(r, 20));
+      return route.continue().catch(() => {});
+    });
+    await threshold(page, '0.1');
+    await pick(page, 'flowLim');
+    await page.waitForFunction(() => /originale non letto/.test(document.getElementById('episodes').textContent));
+    await pick(page, 'apnea');
+    hold = false;
+    await page.waitForFunction(text => document.getElementById('episodes').textContent === text, `Episodi non calcolati, originale non letto, per 1 notti: ${keyOf(0)}.`, {timeout: 10000});
+    await settle(page);
+    assert.equal(page.workers().length, 0);
   });
 });
 

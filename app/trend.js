@@ -24,7 +24,7 @@ function saved(){
 
 export function createTrend(){
  const chosen=saved(),counted=new Map();
- let archive,nights=[],rows=[],units={},definitions=[],active=[],hovered=null,selected=null,job=null,timer=0,failure='',turn=0;
+ let archive,nights=[],rows=[],units={},definitions=[],active=[],hovered=null,selected=null,job=null,timer=0,failure='',turn=0,withoutZeros=false;
  const chart=createChart({host:$('chart'),onHover:key=>{hovered=key;readout();},onSelect:key=>{selected=key;readout();}});
  const threshold=d=>Math.max(0,$(d.input).valueAsNumber||0);
  const id=(key,channel,limit)=>`${key}|${channel}|${limit}`;
@@ -116,7 +116,8 @@ export function createTrend(){
  // A ogni scelta si ritenta ciò che non era riuscito.
  function refresh(){
   failure='';
-  for(const [k,v] of counted)if(v?.error)counted.delete(k);
+  // Il calcolo in corso ha già consegnato quelle notti: va rifatto partire.
+  for(const [k,v] of counted)if(v?.error){counted.delete(k);stop();}
   render();
  }
  // Notti ed elenco dei valori vengono da due letture: si abbinano per data.
@@ -126,9 +127,9 @@ export function createTrend(){
  }
  // false: nel frattempo c'è stata una lettura più recente.
  async function reread(){
-  const mine=++turn,trend=await archive.getTrend({},catalogMetrics(nights),{excludeZeros:$('exclude-zeros').checked});
+  const mine=++turn,excludeZeros=$('exclude-zeros').checked,trend=await archive.getTrend({},catalogMetrics(nights),{excludeZeros});
   if(mine!==turn)return false;
-  take(nights,trend);
+  take(nights,trend);withoutZeros=excludeZeros;
   return true;
  }
  for(const name of ['from','to','hide-short','smoothing','snore-threshold','flow-threshold'])$(name).onchange=refresh;
@@ -136,17 +137,17 @@ export function createTrend(){
   const mine=turn+1;
   try{if(await reread())refresh();}
   // Lettura fallita: la casella torna a dire ciò che si vede.
-  catch(e){if(mine===turn){$('exclude-zeros').checked=!$('exclude-zeros').checked;$('episodes').textContent=e.message;}}
+  catch(e){if(mine===turn){$('exclude-zeros').checked=withoutZeros;$('episodes').textContent=e.message;}}
  };
 
  return {
   // trend: le righe di getTrend con catalogMetrics, zeri compresi.
   async load(source,list,trend){
    stop();counted.clear();failure='';
-   turn++;archive=source;take(list,trend);
+   turn++;archive=source;take(list,trend);withoutZeros=false;
+   $('trend').hidden=!nights.length;define();
    if($('exclude-zeros').checked&&!await reread())return;
-   $('trend').hidden=!nights.length;
-   define();render();
+   render();
   },
   stop,resume:refresh
  };
