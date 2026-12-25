@@ -88,12 +88,14 @@ Preferenza in `localStorage`, chiave `sleep-guardian:night`, valore `{shown:[...
 |---|---|
 | `engine/window.js` (nuovo) | Finestra e campione |
 | `engine/stats.js` | Esporta `factor`, invariato |
+| `archive/cache.js` (nuovo) | Memoria con limite in byte |
+| `engine/nights.js`, `engine/catalog.js` | Tratti scoperti, eventi noti o no |
 | `archive/archive.js` | `getNight`, `getSignalWindow`, `getSamples`, memoria limitata. La lettura dei file di una notte diventa comune con `episodes` |
 | `archive/browser.js`, `archive/portable.js` | `load` accetta `signal`. Un originale assente dà un errore leggibile |
 | `app/night.js`, `app/plot.js`, `app/night-worker.js` (nuovi) | Come sopra |
 | `app/trend.js`, `app/format.js` | Pulsante "Apri la notte". I nomi dei segnali passano in `format.js` |
 | `app/app.js`, `app/index.html`, `app/style.css` | Vista della notte, colori nel solo foglio di stile |
-| `tests/window.test.js`, `tests/browser/night.test.js` (nuovi), `tests/browser/archive.test.js` | Prove |
+| `tests/window.test.js`, `tests/cache.test.js`, `tests/browser/night.test.js` (nuovi), `tests/browser/archive.test.js` | Prove |
 | `README.md`, questo piano | Istruzioni |
 
 Nessuna dipendenza nuova, nessun formato persistente toccato, `verify.yml` e server invariati.

@@ -101,17 +101,17 @@ async function drag(page, signal, from, to, shift) {
   await settle(page);
 }
 // Le altezze (px dall'alto) in cui c'è la curva, in una frazione dell'intervallo.
-const curve = (page, signal, fraction) => plot(page, signal).evaluate((host, fraction) => {
+const curve = (page, signal, fraction, color = '--curve') => plot(page, signal).evaluate((host, [fraction, color]) => {
   const canvas = host.querySelector('canvas'), dpr = devicePixelRatio, x = Math.round((60 + fraction * (host.clientWidth - 72)) * dpr);
   const probe = document.createElement('i');
-  probe.style.color = 'var(--curve)';
+  probe.style.color = `var(${color})`;
   host.append(probe);
   const [r, g, b] = getComputedStyle(probe).color.match(/\d+/g).map(Number);
   probe.remove();
   const {data} = canvas.getContext('2d').getImageData(x, 0, 1, canvas.height), found = [];
   for (let y = 0; y < canvas.height; y++) if (Math.abs(data[4 * y] - r) + Math.abs(data[4 * y + 1] - g) + Math.abs(data[4 * y + 2] - b) < 60) found.push(y / dpr);
   return found.length ? [Math.round(found[0]), Math.round(found.at(-1))] : null;
-}, fraction);
+}, [fraction, color]);
 const near = (actual, expected, what) => assert.ok(actual && actual.every((v, i) => Math.abs(v - expected[i]) <= 2), `${what}: ${actual} invece di ${expected}`);
 const DEFAULTS = ['Flow.40ms', 'Press.2s', 'Leak.2s', 'FlowLim.2s'];
 
@@ -134,6 +134,9 @@ for (const scale of [1, 2]) both(`dalla barra al flusso, poi fino ai campioni, a
   near(await curve(page, 'Press.2s', 0.1), [140, 140], 'pressione 6');
   near(await curve(page, 'Press.2s', 0.5), [80, 80], 'pressione 8');
   near(await curve(page, 'Press.2s', 0.95), [20, 20], 'pressione 10');
+
+  // La linea dell'evento a 600 s sta sopra il flusso.
+  assert.ok((await Promise.all([-1, 0, 1].map(px => curve(page, 'Flow.40ms', 600 / 12600 + px / 1100, '--event')))).some(Boolean));
 
   // Dieci secondi dall'inizio: onda quadra, 2 s su e 2 s giù.
   await page.locator('#span').selectOption('10');

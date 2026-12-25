@@ -21,7 +21,8 @@ export function createPlot({onZoom,onPan,onCursor}){
   canvas.width=Math.round(w*dpr);canvas.height=Math.round(HEIGHT*dpr);
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='11px system-ui';ctx.fillStyle=css.color;
   ctx.textAlign='center';
-  for(let i=0;i<5;i++)ctx.fillText(clock(start+(end-start)*i/4,end-start<10000),Math.min(w-34,LEFT+width()*i/4),BASE+18);
+  const hours=width()<400?2:4;
+  for(let i=0;i<=hours;i++)ctx.fillText(clock(start+(end-start)*i/hours,end-start<10000),Math.min(w-34,LEFT+width()*i/hours),BASE+18);
   if(lo===null){ctx.textAlign='left';ctx.fillText('Nessun dato in questo intervallo.',LEFT+8,(TOP+BASE)/2);}
   const pad=lo===hi?1:(hi-lo)*.08,min=lo-pad,max=hi+pad,y=v=>BASE-(v-min)/(max-min)*(BASE-TOP);
   if(lo!==null){
@@ -29,9 +30,6 @@ export function createPlot({onZoom,onPan,onCursor}){
    for(let i=0;i<5;i++){const v=min+(max-min)*i/4;ctx.fillStyle=css.color;ctx.fillText(number(v),LEFT-6,y(v)+4);ctx.fillStyle=css.getPropertyValue('--line');ctx.fillRect(LEFT,y(v),width(),1);}
   }
   ctx.save();ctx.beginPath();ctx.rect(LEFT,TOP,width(),BASE-TOP);ctx.clip();
-  ctx.strokeStyle=css.getPropertyValue('--event');ctx.setLineDash([4,4]);ctx.beginPath();
-  for(const {time} of events)if(time>=start&&time<=end){ctx.moveTo(xOf(time),TOP);ctx.lineTo(xOf(time),BASE);}
-  ctx.stroke();ctx.setLineDash([]);
   ctx.strokeStyle=ctx.fillStyle=css.getPropertyValue('--curve');
   if(extremes){
    const columns=extremes.length/2,step=width()/columns;
@@ -56,6 +54,10 @@ export function createPlot({onZoom,onPan,onCursor}){
    }
    ctx.stroke();
   }
+  // Sopra la curva: il flusso di una notte intera le coprirebbe.
+  ctx.strokeStyle=css.getPropertyValue('--event');ctx.setLineDash([4,4]);ctx.beginPath();
+  for(const {time} of events)if(time>=start&&time<=end){ctx.moveTo(xOf(time),TOP);ctx.lineTo(xOf(time),BASE);}
+  ctx.stroke();ctx.setLineDash([]);
   ctx.restore();
  }
  function cursor(time,text=''){
