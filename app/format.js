@@ -5,7 +5,8 @@ export function duration(hours){const minutes=Math.round(hours*60);return `${Mat
 // Ora dell'apparecchio, senza conversioni di fuso.
 export const clock=(time,thousandths=false)=>new Date(time).toISOString().slice(11,thousandths?23:19).replace('.',',');
 export const NAMES={'Flow.40ms':'Flusso','Press.40ms':'Pressione ad alta risoluzione','MaskPress.2s':'Pressione in maschera','Press.2s':'Pressione IPAP','EprPress.2s':'Pressione EPAP','Leak.2s':'Perdite','RespRate.2s':'Frequenza respiratoria','TidVol.2s':'Volume corrente','MinVent.2s':'Ventilazione al minuto','TgtVent.2s':'Ventilazione obiettivo','Snore.2s':'Russamento','FlowLim.2s':'Limitazione di flusso',
- 'PRS1.Flow':'Flusso','PRS1.Pressure':'Pressione impostata','PRS1.EPAP':'EPAP impostata','PRS1.IPAP':'IPAP impostata','PRS1.MaskPressure':'Pressione in maschera','PRS1.TotalLeak':'Perdite totali, sfiato compreso','PRS1.SnoreCount':'Russamenti','PRS1.FlexPressure':'Pressione Flex media','PRS1.AveragePressure':'Pressione media'};
+ 'PRS1.Flow':'Flusso','PRS1.Pressure':'Pressione impostata','PRS1.EPAP':'EPAP impostata','PRS1.IPAP':'IPAP impostata','PRS1.MaskPressure':'Pressione in maschera','PRS1.TotalLeak':'Perdite totali, sfiato compreso','PRS1.SnoreCount':'Russamenti','PRS1.FlexPressure':'Pressione Flex media','PRS1.AveragePressure':'Pressione media',
+ 'polar:ecg':'ECG','polar:hr':'Frequenza cardiaca','polar:rr':'Intervalli R-R','polar:hrv':'HRV (RMSSD, candidato)'};
 const UNITS={index:'indice','count/interval':'per intervallo'};
 export const unitName=unit=>UNITS[unit]??unit;
 // Motivi e avvisi di Glasgow, scritti in inglese nel motore come nella v1.
@@ -16,6 +17,16 @@ const GLASGOW={'High-resolution flow unavailable. Import BRP EDF data.':'manca i
  'Flow run shorter than 51 samples excluded.':'Escluso un tratto di flusso più corto di 51 campioni.',
  'Less than five minutes analyzed; interpret short runs cautiously.':'Meno di cinque minuti analizzati: leggere con cautela.'};
 export const glasgowText=text=>GLASGOW[text]??text.replace('Unsupported flow unit:','unità del flusso non supportata:');
+// Lo scarto che l'esportatore ha già messo negli orari.
+export const shiftText=({applied,offsetNs})=>applied?`scarto di ${number(Number(BigInt(offsetNs))/1e9)} s già applicato`:'nessuno scarto applicato dall\'esportatore';
+// Errori del lettore PolarPAP, scritti in inglese nel motore come nella v1.
+const POLAR=[[/session\.json not found/,'manca session.json: scegli una cartella di sessione completa o il suo ZIP.'],[/^Missing (\w+) CSV/,'manca il file $1.'],
+ [/^Duplicate file name.*: /,'file ripetuto: '],[/^Invalid time zone/,'fuso non valido.'],[/not monotonic/,'gli orari tornano indietro sull\'orologio del ventilatore: la registrazione va divisa al cambio d\'ora.'],
+ [/^Unsupported PolarPAP session schema/,'versione di PolarPAP non supportata.']];
+export function polarText(message){
+ const found=POLAR.find(([pattern])=>pattern.test(message));
+ return found?'Registrazione Polar: '+message.match(found[0])[0].replace(found[0],found[1])+(found[0].source.endsWith(': ')?message.replace(found[0],''):''):message;
+}
 const EVENTS={'Obstructive apnea':'Apnea ostruttiva','Central apnea':'Apnea centrale','Apnea':'Apnea','Hypopnea':'Ipopnea',
  'RERA':'RERA','Clear airway apnea':'Apnea a vie aperte','Flow limitation':'Limitazione di flusso','Vibratory snore':'Russamento vibratorio','Variable breathing':'Respiro variabile','Periodic breathing':'Respiro periodico','Large leak':'Perdita elevata','Pressure pulse':'Impulso di pressione'};
 export const eventName=text=>Object.hasOwn(EVENTS,text)?EVENTS[text]:text;

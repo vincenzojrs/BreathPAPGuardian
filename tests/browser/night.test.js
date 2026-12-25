@@ -704,3 +704,97 @@ test('a calcolo in corso la media mobile di Glasgow è detta provvisoria', async
     assert.equal(await text(page, 'glasgow-status'), 'Calcolo di Glasgow: mancano 2 notti. Le medie mobili sono provvisorie.');
   } finally { await env.close(); }
 });
+
+// Nove minuti di fascia dalle 22 sulla notte del 20, importati dalla pagina.
+const band = sampleNight().filter(f => f.path.startsWith('polar/'));
+async function attachBand(page, env) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-polar-'));
+  for (const f of band) fs.writeFileSync(path.join(dir, path.basename(f.path)), f.data);
+  await page.locator('#polar-files').setInputFiles(band.map(f => path.join(dir, path.basename(f.path))));
+  await page.locator('#polar-confirm:enabled').waitFor();
+  // I file restano finché la pagina li rilegge: per il fuso e per l'import.
+  return () => fs.rmSync(dir, {recursive: true, force: true});
+}
+const linked = page => page.waitForFunction(() => /collegata/.test(document.getElementById('status').textContent));
+
+both('la fascia si collega dalla pagina, si vede nella notte e si nasconde', async (page, env) => {
+  const remove = await attachBand(page, env);
+  assert.equal(await text(page, 'polar-times'), 'Orologio del ventilatore: dalle 22:00:00 alle 22:09:00 · nessuno scarto applicato dall\'esportatore');
+  assert.equal(await page.locator('#polar-zone').inputValue(), 'Europe/Rome');
+  assert.equal(await page.locator('#polar-night').inputValue(), '2026-12-20');
+  await page.locator('#polar-zone').fill('Nessuno/Qui');
+  await page.locator('#polar-zone').blur();
+  await page.waitForFunction(() => /fuso non valido/.test(document.getElementById('status').textContent));
+  assert.ok(await page.locator('#polar-confirm').isDisabled());
+  await page.locator('#polar-zone').fill('Europe/Rome');
+  await page.locator('#polar-zone').blur();
+  await page.locator('#polar-confirm:enabled').click();
+  await linked(page);
+  remove();
+  assert.equal(await page.locator('#polar-preview').isVisible(), false);
+
+  await openNight(page, '2026-12-20');
+  assert.deepEqual(await signals(page), [...DEFAULTS, 'polar:ecg', 'polar:hr', 'polar:rr', 'polar:hrv']);
+  assert.match(await page.locator('#polar-list li').textContent(), /^22:00:00 - 22:09:00 · fuso Europe\/Rome · .*FC media 60 bpm · RMSSD media 32 ms · in comune con il ventilatore circa 0 h 09 min Nascondi$/);
+  // Notte intera: l'ECG non si legge e lo dice, il battito c'è.
+  assert.ok(await curve(page, 'polar:hr', 0.02));
+  assert.equal(await curve(page, 'polar:ecg', 0.02), null);
+  assert.match((await hover(page, 'polar:hr', 0.02))['polar:ecg'], /ingrandisci per leggere$/);
+  await page.locator('#span').selectOption('120');
+  await settle(page);
+  assert.ok(await curve(page, 'polar:ecg', 0.5));
+  const shown = await hover(page, 'polar:hr', 0.5);
+  assert.match(shown['polar:hr'], /^22:01:00 · 60 bpm$/);
+  assert.match(shown['polar:rr'], /· 1000 ms$|· 1\.000 ms$/);
+  assert.match(shown['polar:hrv'], /· 32 ms$/);
+  assert.match(shown['polar:ecg'], /· -?[\d.]+ µV$/);
+
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#polar-list button').click();
+  await page.waitForFunction(() => /nascosta/.test(document.getElementById('status').textContent));
+  await settle(page);
+  assert.deepEqual(await signals(page), DEFAULTS);
+  assert.equal(await page.locator('#night-polar').isVisible(), false);
+});
+
+// La fascia messa direttamente nell'archivio, senza passare dalla pagina.
+const storeBand = (page, module) => page.evaluate(async ([module, files]) => {
+  const archive = await (await import(module)).openArchive();
+  await archive.importPolar(files.map(({path, data}) => new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], path.split('/').at(-1))), {zone: 'Europe/Rome', night: '2026-12-20'});
+  archive.close();
+}, [module, encode(band)]);
+
+test('un originale della fascia perso si dice nel suo grafico, gli altri restano', async () => {
+  await withNights('portatile', async (page, env) => {
+    await storeBand(page, env.module);
+    const ecg = band.find(f => f.path.endsWith('000_ecg.csv'));
+    const rows = await page.evaluate(() => fetch('/api/polar', {headers: {'X-Sleep-Guardian': '1'}}).then(r => r.json()));
+    const file = rows[0].files.find(f => f.name === path.basename(ecg.path));
+    const sources = await page.evaluate(() => fetch('/api/sources', {headers: {'X-Sleep-Guardian': '1'}}).then(r => r.json()));
+    fs.rmSync(path.join(env.server.dir, 'sources', sources.find(s => s.operation === file.operation && s.path.endsWith('/000_ecg.csv')).sha256));
+    await openApp(page, env);
+    await openNight(page, '2026-12-20');
+    await page.locator('#span').selectOption('120');
+    await settle(page);
+    assert.ok(await curve(page, 'Press.2s', 0.5));
+    assert.equal(await curve(page, 'polar:ecg', 0.2), null);
+    assert.equal(await text(page, 'night-status'), '');
+  });
+});
+
+test('una finestra ECG in ritardo non compare sulla notte scelta dopo', async () => {
+  await withNights('browser', async (page, env) => {
+    await storeBand(page, env.module);
+    await openApp(page, env);
+    await openNight(page, '2026-12-20');
+    await page.evaluate(() => { window.hold = m => m.method === 'getSignalWindow' && m.args[1] === 'polar:ecg'; });
+    await page.locator('#span').selectOption('120');
+    await page.waitForFunction(() => window.held.length);
+    await page.locator('#night-next').click();
+    await page.waitForFunction(() => document.getElementById('night-title').textContent.endsWith('2026-12-21') && document.getElementById('night-summary').textContent);
+    await page.evaluate(() => { window.hold = null; window.held.splice(0).forEach(run => run()); });
+    await settle(page);
+    assert.deepEqual(await signals(page), ['Press.2s', 'Leak.2s', 'FlowLim.2s']);
+    assert.equal(await page.locator('#night-polar').isVisible(), false);
+  });
+});
