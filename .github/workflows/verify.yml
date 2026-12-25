@@ -12,7 +12,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # il confronto legge la v1 dalla cronologia
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22.24.0'
       - run: node --test tests/*.test.js
+        timeout-minutes: 5
+      - name: Confronto con la v1
+        if: ${{ !cancelled() }}
+        run: node tools/check-v1.js
+        timeout-minutes: 5
