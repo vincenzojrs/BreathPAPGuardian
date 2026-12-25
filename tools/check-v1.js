@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Legge la notte campione con la v1 e confronta i risultati attesi. Solo in locale: serve il ramo legacy/portable.
+// Confronta la v1 con i risultati attesi e il motore nuovo con la v1. Gira in CI; serve il commit della v1 nella cronologia.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,8 +14,19 @@ const engineDS2 = require('../engine/dreamstation2.js');
 const enginePolar = require('../engine/polar.js');
 const {zip} = require('../tests/synthetic/zip.js');
 const {extractV1} = require('./v1.js');
+const {differences} = require('./compare.js');
 
 const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} invece di ${expected}`);
+
+// Le differenze tra motore e v1 si raccolgono tutte e si stampano alla fine, al massimo 10 per caso.
+const failures = [];
+function same(what, actual, expected) {
+  const found = differences(actual, expected);
+  if (found.length > 10) found.splice(10, Infinity, `altre ${found.length - 10} differenze`);
+  // Il comparatore serve a dare il nome; l'ultima parola resta a deepStrictEqual.
+  if (!found.length) try { assert.deepStrictEqual(actual, expected); } catch (error) { found.push(error.message); }
+  failures.push(...found.map(line => `${what}: ${line}`));
+}
 
 async function main() {
   const dir = extractV1(['web']);
@@ -54,31 +65,44 @@ async function main() {
     }));
     const sampleFiles = options => sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => [f.path, f.data, 1]);
     for (const [what, files] of Object.entries({...CASES, completa: sampleFiles(), 'senza BRP': sampleFiles({missing: 'brp'})}))
-      assert.deepStrictEqual(buildWith(engine, files), buildWith({readEDF, buildNights}, files), 'motore diverso dalla v1: ' + what);
+      same('ResMed, ' + what, buildWith(engine, files), buildWith({readEDF, buildNights}, files));
+    // Sessione mai chiusa dal ventilatore: solo intestazione, stesso rifiuto.
+    // Due forme: con le intestazioni dei segnali e con la sola intestazione principale.
+    for (const length of [256 * 6, 256]) {
+      const headerOnly = new Uint8Array(summaryFile(Date.UTC(2026, 11, 18, 12), [200])).slice(0, length);
+      headerOnly.set(Buffer.from('-1'.padEnd(8)), 236);
+      const failure = read => { try { read(headerOnly.slice().buffer, 'a_BRP.edf'); return 'letto'; } catch ({code, message}) { return {code, message}; } };
+      assert.equal(failure(readEDF).code, 'EDF_NO_DATA');
+      same(`ResMed, sola intestazione (${length} byte)`, failure(engine.readEDF), failure(readEDF));
+    }
     // Glasgow: stesso risultato della v1, respiro per respiro.
     const Glasgow = require(path.join(dir, 'web/glasgow.js'));
     const flowOf = (values, unit = 'L/s') => ({unit, segments: [{start: Date.UTC(2026, 11, 20, 22), dt: 0.04, values}]});
-    const same = (channel, what) => {
+    const sameGlasgow = (channel, what) => {
       const timed = analyze => { const from = performance.now(), result = analyze(channel); return [result, Math.round(performance.now() - from)]; };
       const [expected, v1ms] = timed(Glasgow.analyzeChannel), [actual, engineMs] = timed(engine.analyzeChannel);
       assert.equal(expected.status, 'ok', 'confronto vuoto: ' + what);
-      assert.deepStrictEqual(actual, expected, 'Glasgow diverso dalla v1: ' + what);
+      same('Glasgow, ' + what, actual, expected);
       return `${actual.inspirations} respiri, v1 ${v1ms} ms, motore ${engineMs} ms`;
     };
     for (const kind of [0, 1, 2]) {
-      same(flowOf(wave(300, kind)), `onda ${kind}`);
-      same(flowOf(wave(300, kind).map(v => v * 60), 'L/min'), `onda ${kind} in L/min`);
+      sameGlasgow(flowOf(wave(300, kind)), `onda ${kind}`);
+      sameGlasgow(flowOf(wave(300, kind).map(v => v * 60), 'L/min'), `onda ${kind} in L/min`);
     }
     const mixed = Glasgow.analyzeChannel(flowOf(varied(3600)));
     assert.ok(Object.values(mixed.components).every(v => v > 0 && v < 1), 'il segnale vario deve toccare tutte le componenti');
-    same(flowOf(varied(3600)), 'respiri vari');
+    sameGlasgow(flowOf(varied(3600)), 'respiri vari');
     const broken = flowOf(wave(600, 1));
     broken.segments[0].values.fill(NaN, 2500, 2600).fill(Infinity, 5000, 5001);
     broken.segments.push({start: broken.segments[0].start + 900000, dt: 0.04, values: wave(120, 2)}, {start: broken.segments[0].start + 1200000, dt: 0.2, values: wave(60)});
-    same(broken, 'NaN, buchi e tratto non a 25 Hz');
+    sameGlasgow(broken, 'NaN, buchi e tratto non a 25 Hz');
     for (const [options, what] of [[{}, 'notte campione'], [{missing: 'brp'}, 'notte senza BRP']])
-      same(read(options)[1].channels['Flow.40ms'], what);
-    console.log('Glasgow, notte di 8 ore: ' + same(flowOf(varied(28800)), 'notte di 8 ore'));
+      sameGlasgow(read(options)[1].channels['Flow.40ms'], what);
+    // Il flusso Philips a 5 Hz non dà Glasgow, né qui né nella v1.
+    const slow = {unit: 'L/s', segments: [{start: 0, dt: 0.2, values: wave(60)}]};
+    assert.equal(Glasgow.analyzeChannel(slow).status, 'unavailable');
+    same('Glasgow, flusso a 5 Hz', engine.analyzeChannel(slow), Glasgow.analyzeChannel(slow));
+    console.log('Glasgow, notte di 8 ore: ' + sameGlasgow(flowOf(varied(28800)), 'notte di 8 ore'));
     // Cancellare la notte di mezzo di uno STR di tre giorni lascia i due record derivati.
     const str = summaryFile(Date.UTC(2026, 11, 18, 12), [200, 240, 180]);
     const removed = removeNightFromParsed(readEDF(new Uint8Array(str).slice().buffer, 'STR.edf'), '2026-12-19');
@@ -105,8 +129,8 @@ async function main() {
     const newChannels = async record => enginePolar.channels({...record, zone: record.info.zone});
     const sameAsV1 = async (files, what) => {
       const expected = await Polar.prepare(files, zipEntries), actual = await enginePolar.prepare(files);
-      assert.deepStrictEqual([actual.session, actual.info], [expected.session, expected.info], 'sessione Polar diversa dalla v1: ' + what);
-      assert.deepStrictEqual(await newChannels(actual), await Polar.channels({...expected, zone: expected.info.zone}), 'Polar diverso dalla v1: ' + what);
+      same('Polar, ' + what, {session: actual.session, info: actual.info}, {session: expected.session, info: expected.info});
+      same('Polar, ' + what, await newChannels(actual), await Polar.channels({...expected, zone: expected.info.zone}));
     };
     await sameAsV1(asFiles(polarOf()), 'completa');
     await sameAsV1(asFiles(polarOf({missing: 'ecg'})), 'senza ECG');
@@ -134,7 +158,7 @@ async function main() {
     assert.equal(philips.eventsComplete, false, 'copertura Philips parziale');
     close(philips.eventCoverageSeconds, 120, 'secondi Philips coperti');
     // Parità Philips DS1 e DS2 tra motore nuovo e v1.
-    assert.deepStrictEqual(enginePhilips.properties(props), Philips.properties(props), 'proprietà Philips');
+    same('Philips, proprietà', enginePhilips.properties(props), Philips.properties(props));
     const noon = Date.UTC(2024, 0, 2, 12) / 1000, noonMs = noon * 1000;
     const philipsCases = {
       completa: [[summary({on: 0, use: 120}), '001'], [summary({on: 0, use: 120}), '001'], [eventFile(), '002'], [eventFile(), '002'], [chunk(5), '005']],
@@ -144,7 +168,7 @@ async function main() {
     };
     const buildPhilips = (reader, nightsFn, list) => nightsFn(list.map(([bytes, ext]) => ({imported: 0, parsed: reader.parse(bytes, '0000002A.' + ext)})));
     for (const [what, list] of Object.entries(philipsCases))
-      assert.deepStrictEqual(buildPhilips(enginePhilips, engine.buildNights, list), buildPhilips(Philips, buildNights, list), 'Philips diverso dalla v1: ' + what);
+      same('Philips, ' + what, buildPhilips(enginePhilips, engine.buildNights, list), buildPhilips(Philips, buildNights, list));
     const stepCases = [
       {start: noonMs - 30000, duration: 120, vendor: 'Philips', events: [],
         signals: [{label: 'PRS1.TotalLeak', unit: 'L/min', step: true, start: noonMs - 30000, dt: 120, values: Float64Array.of(20)}]},
@@ -152,7 +176,7 @@ async function main() {
         signals: [{label: 'PRS1.TotalLeak', unit: 'L/min', step: true, start: noonMs - 90000, dt: 60, values: Float64Array.of(10, 20)}]},
     ];
     for (const parsed of stepCases)
-      assert.deepStrictEqual(engine.buildNights([{imported: 0, parsed}]), buildNights([{imported: 0, parsed}]), 'step Philips diverso dalla v1');
+      same(`Philips, step di ${parsed.signals[0].dt} s`, engine.buildNights([{imported: 0, parsed}]), buildNights([{imported: 0, parsed}]));
     const ds2Props = props.replace('500X150', '520X150C');
     const ds2Inputs = [
       ['PROP.BIN', envelope(ds2Props, 1)],
@@ -169,14 +193,12 @@ async function main() {
       }
       return nightsFn(records);
     };
-    assert.deepStrictEqual(
-      await buildDS2(engineDS2, enginePhilips, engine.buildNights),
-      await buildDS2(DS2, Philips, buildNights),
-      'DS2 diverso dalla v1'
-    );
-    console.log('v1: risultati attesi confermati');
+    same('DreamStation 2', await buildDS2(engineDS2, enginePhilips, engine.buildNights), await buildDS2(DS2, Philips, buildNights));
+    if (!failures.length) console.log('v1: risultati attesi confermati');
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
+    // Anche se un controllo successivo interrompe lo script, le differenze già trovate si vedono.
+    if (failures.length) { console.error(['Il motore nuovo diverge dalla v1:', ...failures].join('\n')); process.exitCode = 1; }
   }
 }
 
