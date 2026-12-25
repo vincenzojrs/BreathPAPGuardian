@@ -13,6 +13,7 @@ const {writePolar} = require('../synthetic/polar.js');
 const {zip} = require('../synthetic/zip.js');
 const S = require('../synthetic/signals.js');
 const {writeEVE} = require('../synthetic/edf.js');
+const {markers} = require('../synthetic/media.js');
 const {brp, expected} = require('../synthetic/flow.js');
 const {chunk, summary} = require('../synthetic/philips.js');
 const {philipsCard, events, flow, later, laterSummary, DEVICE} = require('../synthetic/philips-card.js');
@@ -278,7 +279,7 @@ only('browser', 'senza spazio non si salva nulla', async (env, page) => {
 only('browser', 'un archivio di una versione più recente non si apre e non si tocca', async (env, page) => {
   await page.evaluate(() => new Promise(resolve => {
     window.archive.close();
-    const request = indexedDB.open('sleep-guardian', 6);
+    const request = indexedDB.open('sleep-guardian', 7);
     request.onsuccess = () => { request.result.close(); resolve(); };
   }));
   const error = await page.evaluate(async () => (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code));
@@ -1160,4 +1161,171 @@ only('portatile', 'un import concluso non risulta fallito se dopo il server non 
   await page.route('**/api/excluded', route => committed ? route.abort() : route.continue());
   const {result, code} = await importFiles(page, sample());
   assert.deepEqual([code, result?.added], [undefined, 2]);
+});
+
+const NIGHT = '2026-12-20';
+// Le note come le scrive la pagina: gli allegati nuovi sono File, quelli già salvati le voci ricevute.
+const save = (page, change, expected = 0) => page.evaluate(([change, expected]) => {
+  const media = change.media.map(m => m.data === undefined ? m
+    : new File([Uint8Array.from(atob(m.data), c => c.charCodeAt(0))], m.name, {type: m.type}));
+  return window.archive.saveAnnotation({...change, media}, expected)
+    .then(result => ({result}), ({code, message}) => ({code, message}));
+}, [change, expected]);
+const notes = (page, key = NIGHT) => page.evaluate(key => window.archive.getAnnotations(key), key);
+const bytes = (page, media) => page.evaluate(media => window.archive.loadMedia(media)
+  .then(async blob => ({type: blob.type, data: btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), c => String.fromCharCode(c)).join(''))}),
+    ({code}) => ({code})), media);
+const PHOTO = {name: 'foto.jpg', type: 'image/jpeg', data: markers()[0].media[0].data.toString('base64')};
+const note = (extra = {}) => ({id: crypto.randomUUID(), night: NIGHT, start: T0 + 60000, end: T0 + 60000, title: 'Sintetico', text: '', media: [], ...extra});
+const sampleNotes = () => markers().map(m => note({start: m.time, end: m.time, title: m.title, text: m.note,
+  media: m.media.map(f => ({name: f.name, type: f.type, data: f.data.toString('base64')}))}));
+
+both('le note della notte campione si rileggono uguali, con gli allegati identici byte per byte', async (env, page) => {
+  await importFiles(page, sample());
+  const written = sampleNotes();
+  for (const change of [...written].reverse()) assert.equal((await save(page, change)).code, undefined);
+  await page.close();
+  await env.restart?.();
+  const again = await open(env), read = await notes(again);
+  assert.deepEqual(read.map(({id, start, end, title, text, revision}) => ({id, start, end, title, text, revision})),
+    written.map(({id, start, end, title, text}) => ({id, start, end, title, text, revision: 1})));
+  for (const [i, saved] of read.entries()) {
+    assert.deepEqual(saved.media.map(m => m.name), written[i].media.map(m => m.name));
+    for (const [j, media] of saved.media.entries())
+      assert.deepEqual(await bytes(again, media), {type: written[i].media[j].type, data: written[i].media[j].data});
+  }
+  assert.deepEqual(await notes(again, '2026-12-19'), []);
+});
+
+both('una nota si modifica e si rimuove sulla sua revisione: due schede sulla stessa nota vanno in conflitto', async (env, page) => {
+  await importFiles(page, sample());
+  const first = (await save(page, note({media: [PHOTO]}))).result, second = (await save(page, note({start: T0, end: T0 + 120000}))).result;
+  assert.deepEqual([first.revision, second.revision], [1, 1]);
+  const other = await open(env);
+  assert.equal((await save(page, {...first, title: 'Qui'}, 1)).result.revision, 2);
+  assert.equal((await save(other, {...first, title: 'Là'}, 1)).code, 'CONFLICT');
+  assert.equal((await save(other, {...second, title: 'Altra'}, 1)).result.revision, 2);
+  assert.equal((await call(other, 'removeAnnotation', first.id, 1)).code, 'CONFLICT');
+  assert.equal((await call(other, 'removeAnnotation', first.id, 2)).code, undefined);
+  assert.deepEqual((await notes(page)).map(n => n.title), ['Altra']);
+  assert.equal((await bytes(page, first.media[0])).code, 'MEDIA_LOST');
+});
+
+both('una risposta persa e un nuovo tentativo lasciano una nota sola', async (env, page) => {
+  await importFiles(page, sample());
+  const change = note({media: [PHOTO]});
+  assert.equal((await save(page, change)).result.revision, 1);
+  assert.equal((await save(page, change)).result.revision, 1);
+  assert.equal((await notes(page)).length, 1);
+  // Un contenuto diverso resta un conflitto.
+  assert.equal((await save(page, {...change, title: 'Diverso'})).code, 'CONFLICT');
+});
+
+both('un allegato condiviso resta finché una nota lo usa', async (env, page) => {
+  await importFiles(page, sample());
+  const [a, b] = [(await save(page, note({media: [PHOTO]}))).result, (await save(page, note({media: [PHOTO]}))).result];
+  await call(page, 'removeAnnotation', a.id, 1);
+  assert.equal((await bytes(page, b.media[0])).data, PHOTO.data);
+  await save(page, {...b, media: []}, 1);
+  assert.equal((await bytes(page, b.media[0])).code, 'MEDIA_LOST');
+});
+
+both('note non valide, troppo grandi o di un tipo diverso non si salvano', async (env, page) => {
+  await importFiles(page, sample());
+  for (const [change, code] of [[note({night: '2027-01-01'}), 'NO_NIGHT'], [note({end: T0}), 'BAD_NOTE'], [note({start: T0 - 86400000}), 'BAD_NOTE'],
+    [note({end: T0 + 86400000}), 'BAD_NOTE'], [note({title: ' ', text: ''}), 'BAD_NOTE'],
+    [note({media: [{name: 'a.txt', type: 'text/plain', data: 'eA=='}]}), 'BAD_MEDIA']])
+    assert.equal((await save(page, change)).code, code, code);
+  assert.equal(await page.evaluate(change => window.archive.saveAnnotation({...change,
+    media: [new File([new Uint8Array(200 * 1024 * 1024 + 1)], 'grande.mp4', {type: 'video/mp4'})]}, 0).then(() => null, e => e.code), note()), 'TOO_LARGE');
+  assert.deepEqual(await notes(page), []);
+});
+
+both('una nota non cambia statistiche, Glasgow e revisione, e non fa fallire un import in corso', async (env, page) => {
+  await importFiles(page, [brp(20), brp(21)]);
+  await analyze(page);
+  const read = () => page.evaluate(async () => [await window.archive.getTrend({}, ['usage', 'apnea']), await window.archive.getGlasgow(), await window.archive.getRevision()]);
+  const before_ = await read();
+  await save(page, note({media: [PHOTO]}));
+  assert.deepStrictEqual(await read(), before_);
+  const result = await page.evaluate(([files, change]) => window.archive.importSources(window.toFiles(files), {onProgress: async p => {
+    if (p.phase === 'nights' && !p.done) await window.archive.saveAnnotation(change, 0);
+  }}), [encode([brp(22)]), note({title: 'Durante'})]);
+  assert.equal(result.added, 1);
+  assert.equal((await notes(page)).length, 2);
+});
+
+both('le note restano dopo reimport e import interrotto, e seguono la propria notte esclusa', async (env, page) => {
+  const files = [str([240, 180]), pld(20), pld(21)];
+  await importFiles(page, files);
+  const saved = [(await save(page, note())).result];
+  await importFiles(page, [...files, pld(22)]);
+  await page.evaluate(list => { window.archive.importSources(window.toFiles(list), {onProgress: p => {
+    if (p.phase === 'nights') { window.stuck = true; return new Promise(() => {}); }
+  }}); }, encode([pld(23)]));
+  await page.waitForFunction(() => window.stuck);
+  await page.close();
+  await env.restart?.();
+  const again = await open(env);
+  await importFiles(again, [pld(23)]);
+  assert.deepEqual(await notes(again), saved);
+  await exclude(again, '2026-12-21');
+  assert.deepEqual(await notes(again), saved);
+  await exclude(again, NIGHT);
+  assert.deepEqual(await notes(again), []);
+  assert.equal((await save(again, note())).code, 'NO_NIGHT');
+  await restore(again, NIGHT);
+  assert.deepEqual(await notes(again), saved);
+});
+
+both('salvare un testo non tocca gli allegati; uno perso o alterato si segnala', async (env, page) => {
+  await importFiles(page, sample());
+  const first = (await save(page, note({media: [PHOTO]}))).result;
+  const requests = [];
+  env.context.on('request', request => { if (request.url().includes('/api/media/')) requests.push(request.url()); });
+  const touched = await page.evaluate(async change => {
+    const seen = [];
+    for (const method of ['put', 'get', 'delete']) {
+      const real = IDBObjectStore.prototype[method];
+      IDBObjectStore.prototype[method] = function (...args) { seen.push(this.name); return real.apply(this, args); };
+    }
+    await window.archive.saveAnnotation({...change, text: 'Solo testo'}, 1);
+    return seen.filter(name => name === 'media');
+  }, first);
+  assert.deepEqual([touched, requests], [[], []]);
+  const [{sha256}] = first.media;
+  if (env.name === 'browser') await page.evaluate(sha256 => new Promise(resolve => {
+    const request = indexedDB.open('sleep-guardian');
+    request.onsuccess = () => {
+      const tx = request.result.transaction('media', 'readwrite');
+      tx.objectStore('media').put({sha256, blob: new Blob(['altro'])});
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+    };
+  }), sha256);
+  else fs.writeFileSync(path.join(env.server.dir, 'media', sha256), 'altro');
+  assert.equal((await bytes(page, first.media[0])).code, 'MEDIA_LOST');
+  if (env.name === 'portatile') {
+    fs.rmSync(path.join(env.server.dir, 'media', sha256));
+    assert.equal((await bytes(page, first.media[0])).code, 'MEDIA_LOST');
+  }
+});
+
+only('browser', 'un archivio di versione 5 si converte tenendo le notti escluse', async (env, page) => {
+  await page.evaluate(async () => {
+    window.archive.close();
+    await new Promise(resolve => { indexedDB.deleteDatabase('sleep-guardian').onsuccess = resolve; });
+    await new Promise(resolve => {
+      const request = indexedDB.open('sleep-guardian', 5);
+      request.onupgradeneeded = () => {
+        for (const [name, keyPath] of [['meta', 'id'], ['sources', ['operation', 'path']], ['glasgow', 'key'], ['polar', 'id']])
+          request.result.createObjectStore(name, {keyPath});
+        request.result.createObjectStore('catalog', {keyPath: 'key'}).put({key: '2026-12-20', usage: 3, intervals: [], channels: {}});
+        request.result.createObjectStore('excluded', {keyPath: 'key'}).put({key: '2026-12-19'});
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+    });
+  });
+  const again = await open(env);
+  assert.deepEqual(await excluded(again), ['2026-12-19']);
+  assert.deepEqual(await notes(again), []);
 });
