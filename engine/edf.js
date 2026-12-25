@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Lettore EDF ResMed, portato da web/core.js della v1.
+export const VERSION='resmed-edf-v1';
 export function readEDF(buffer,name){
  const bytes=new Uint8Array(buffer),dv=new DataView(buffer),dec=new TextDecoder('utf-8'),txt=(p,n)=>dec.decode(bytes.subarray(p,p+n)).trim();
  if(bytes.length<256)throw Error('Incomplete EDF header');
