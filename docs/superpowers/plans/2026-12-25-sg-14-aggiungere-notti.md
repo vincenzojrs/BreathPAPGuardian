@@ -110,6 +110,8 @@ Dalla radice, con Node 22.24.0:
 
 Se la versione attuale di un file non tocca più una notte che resta senza altri dati, la notte conserva il riepilogo di prima: toglierla è il lavoro di SG-20.
 
+Se dalla sola cartella di una notte si salva un file, e poi si sceglie una cartella con due copie diverse con quel nome, il secondo import identico salva ancora un file; dal terzo è stabile e nessun originale si perde.
+
 Eliminare notti (SG-20), note (SG-21), import Philips e Polar dalla pagina, rimozione delle versioni vecchie, ricalcolo al cambio di versione del lettore.
 
 ## Rischi e ritorno
