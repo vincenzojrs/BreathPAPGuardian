@@ -79,10 +79,17 @@ export function createPolar(backend,cache){
   }
  }
 
+ // Una notte, un valore: la media di tutte le sue registrazioni, pesata sui campioni.
+ function nightMean(list,key,value,count){
+  let sum=0,n=0;
+  for(const {night,summary} of list)if(night===key&&summary[count]){sum+=summary[value]*summary[count];n+=summary[count];}
+  return n?sum/n:null;
+ }
+
  async function hide(id){
   const {revision}=await backend.state(),row=(await backend.polar()).find(r=>r.id===id);
   if(row)await backend.savePolar(revision,{...row,hidden:true});
  }
 
- return {rows,preview,add,hide};
+ return {rows,preview,add,hide,nightMean};
 }

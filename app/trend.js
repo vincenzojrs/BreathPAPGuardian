@@ -10,11 +10,13 @@ const EPISODES=[
  {metric:'snoreMinutes',label:'Russamento sopra soglia',unit:'min',channel:'Snore.2s',field:'minutes',input:'snore-threshold'},
  {metric:'flowLim',label:'Episodi di limitazione di flusso',unit:'episodi',channel:'FlowLim.2s',field:'count',input:'flow-threshold'},
  {metric:'flowLimMinutes',label:'Limitazione di flusso sopra soglia',unit:'min',channel:'FlowLim.2s',field:'minutes',input:'flow-threshold'}];
+// Dalle righe delle registrazioni: ci sono solo se qualche notte ha il valore.
+const POLAR=[{metric:'polar:hr',label:'FC media (Polar)',unit:'bpm'},{metric:'polar:rmssd',label:'RMSSD media (Polar)',unit:'ms'}];
 const STORE='sleep-guardian:trend';
 
 const channelsOf=nights=>[...new Set(nights.flatMap(n=>n.channels))];
 // Le metriche che si leggono dal catalogo.
-export const catalogMetrics=nights=>['usage','apnea','hypopnea',...channelsOf(nights).map(c=>'mean:'+c)];
+export const catalogMetrics=nights=>['usage','apnea','hypopnea','polar:hr','polar:rmssd',...channelsOf(nights).map(c=>'mean:'+c)];
 
 function saved(){
  try{const {metrics}=JSON.parse(localStorage.getItem(STORE));if(Array.isArray(metrics))return new Set(metrics);}catch{}
@@ -35,6 +37,7 @@ export function createTrend({onOpen,glasgow}){
   const channels=channelsOf(nights);
   definitions=[{metric:'usage',label:'Uso',unit:'h'},...channels.includes('Flow.40ms')?[{metric:'glasgow',label:'Glasgow',unit:'su 9'}]:[],{metric:'apnea',label:'Apnee',unit:'eventi'},{metric:'hypopnea',label:'Ipopnee',unit:'eventi'},
    ...EPISODES.filter(d=>channels.includes(d.channel)),
+   ...POLAR.filter(d=>rows.some(row=>row[d.metric]!==null)),
    ...channels.map(c=>({metric:'mean:'+c,label:`${NAMES[c]??c} - media`,unit:units['mean:'+c]==='index'?'(indice)':unitName(units['mean:'+c])}))];
   $('metrics').replaceChildren(...definitions.map((d,i)=>{
    const label=document.createElement('label'),input=document.createElement('input'),swatch=document.createElement('span');

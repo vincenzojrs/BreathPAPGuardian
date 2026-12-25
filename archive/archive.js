@@ -33,15 +33,17 @@ export function createArchive(backend){
  }
  // Righe pronte per movingMean. Un valore assente è null, mai zero.
  async function getTrend(filter,metrics,{excludeZeros=false}={}){
-  const nights=await backend.catalog(filter);
+  const nights=await backend.catalog(filter),band=metrics.some(m=>m.startsWith('polar:'))?await polar.rows():[];
   const value=(night,metric)=>{
    if(metric==='usage')return night.usage;
+   if(metric==='polar:hr')return polar.nightMean(band,night.key,'meanHR','hrCount');
+   if(metric==='polar:rmssd')return polar.nightMean(band,night.key,'meanRMSSD','hrvCount');
    if(metric==='apnea'||metric==='hypopnea')return night.events?.[metric]??null;
    if(!metric.startsWith('mean:'))throw Error('Metrica sconosciuta: '+metric);
    const channel=night.channels[metric.slice(5)];
    return (excludeZeros&&channel?.withoutZeros!==undefined?channel.withoutZeros:channel?.all)?.mean??null;
   };
-  const unit=metric=>metric==='usage'?'h':metric.startsWith('mean:')?nights.find(n=>n.channels[metric.slice(5)])?.channels[metric.slice(5)].unit??'':'eventi';
+  const unit=metric=>metric==='usage'?'h':metric==='polar:hr'?'bpm':metric==='polar:rmssd'?'ms':metric.startsWith('mean:')?nights.find(n=>n.channels[metric.slice(5)])?.channels[metric.slice(5)].unit??'':'eventi';
   return {units:Object.fromEntries(metrics.map(m=>[m,unit(m)])),
    rows:nights.map(night=>Object.fromEntries([['key',night.key],...metrics.map(m=>[m,value(night,m)])]))};
  }

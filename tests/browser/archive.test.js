@@ -989,3 +989,14 @@ both('dopo una registrazione Polar la stessa SD si reimporta, anche Philips', as
   assert.equal(again.code, undefined, again.message);
   assert.equal(again.result.saved, 0);
 });
+
+both('il trend Polar è la media per notte, pesata sui campioni di tutte le registrazioni', async (env, page) => {
+  await importFiles(page, sample());
+  await attach(page, band());
+  const second = band(T0 - 3600000 + 600000, 1).map(f => f.path === '000_hr.csv' ? {path: f.path, data: Buffer.from(String(f.data).replaceAll(',60,true', ',90,true'))} : f);
+  await attach(page, second);
+  const trend = await page.evaluate(() => window.archive.getTrend({}, ['polar:hr', 'polar:rmssd']));
+  assert.deepEqual(trend.units, {'polar:hr': 'bpm', 'polar:rmssd': 'ms'});
+  assert.deepEqual(trend.rows[0], {key: '2026-12-19', 'polar:hr': null, 'polar:rmssd': null});
+  assert.deepEqual(trend.rows[1], {key: '2026-12-20', 'polar:hr': (540 * 60 + 60 * 90) / 600, 'polar:rmssd': 32});
+});
