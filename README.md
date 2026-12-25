@@ -14,7 +14,7 @@ Scelta una barra, "Apri la notte" mostra le curve dei segnali, rilette dagli ori
 
 Sulla pressione è sovrapposta l'EPAP, con la stessa scala. Due riquadri mostrano le statistiche della notte intera (calcolate all'import) e le impostazioni dell'apparecchio, lette dallo STR o dalle sessioni Philips. I codici di cui non è noto il nome restano "Codice N".
 
-Per Philips si sceglie la cartella che contiene `PROP.TXT` o `PROP.BIN`, o una che la comprende; gli ZIP vanno prima estratti. Se gli eventi non coprono tutto l'uso, il numero di apnee e ipopnee è "non disponibile". Un archivio contiene un solo apparecchio. DreamStation 2 è provata solo con dati sintetici.
+Per Philips si sceglie la cartella che contiene `PROP.TXT` o `PROP.BIN`, o una che la comprende; gli ZIP vanno prima estratti. Se gli eventi non coprono tutto l'uso, o se una sessione ha eventi ma non il riepilogo `.001`, il numero di apnee e ipopnee è "non disponibile". Un archivio contiene un solo apparecchio. DreamStation 2 è provata solo con dati sintetici.
 
 Gli archivi di prova creati prima di questa versione non si convertono: l'app li segnala senza toccarli. Spostare la cartella dell'archivio (sul Mac), eliminare il volume (Docker) o cancellare i dati del sito (browser), poi reimportare.
 

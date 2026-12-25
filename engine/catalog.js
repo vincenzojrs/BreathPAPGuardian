@@ -7,9 +7,9 @@ const recordKey=(p,r)=>nightKey(p.start+r*p.recordDuration*1000);
 // Come nella v1: solo per questi segnali lo zero può valere "nessuna misura".
 const ZEROS=/^(RespRate|TidVol|MinVent)/;
 // Come nella v1: senza un file EVE leggibile gli eventi non si sanno, non sono zero.
-// Philips: contano solo se gli eventi coprono tutto l'uso.
+// Philips: contano solo se gli eventi coprono tutto l'uso e, a differenza della v1, se vengono tutti da sessioni con il riepilogo.
 export function eventCounts(night,files){
- const known=night.vendor==='Philips'?night.eventsComplete:night.events.some(e=>/apnea|hypopnea/i.test(e.text))||files.some(f=>f.parsed&&!f.parsed.summary&&/EVE/i.test(f.parsed.name)&&nightKey(f.parsed.start)===night.key);
+ const known=night.vendor==='Philips'?night.eventsComplete&&night.events.every(e=>night.sessionSettings.some(s=>s.id===e.sessionId)):night.events.some(e=>/apnea|hypopnea/i.test(e.text))||files.some(f=>f.parsed&&!f.parsed.summary&&/EVE/i.test(f.parsed.name)&&nightKey(f.parsed.start)===night.key);
  if(!known)return null;
  const apnea=night.events.filter(e=>/apnea/i.test(e.text)&&!/hypopnea/i.test(e.text)).length;
  return {apnea,hypopnea:night.events.filter(e=>/hypopnea/i.test(e.text)).length};

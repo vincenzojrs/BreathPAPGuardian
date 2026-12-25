@@ -41,7 +41,7 @@ Criteri di accettazione:
 
 **Notte Philips.** Uso e tratti dai file `.001`. Se mancano, il titolo dice "registrate, riepilogo assente". Senza forma d'onda la notte si apre con ciò che c'è, e le ore senza flusso si segnalano come mancanti solo se all'import il flusso c'era.
 
-Una sessione con eventi o flusso ma senza `.001` non conta nell'uso, come nella v1, però si vede sull'asse e la notte lo dice (aggiunto dopo la revisione).
+Una sessione con eventi o flusso ma senza `.001` non conta nell'uso, come nella v1, però si vede sull'asse e la notte lo dice (aggiunto dopo la revisione). Se ha eventi, il numero di apnee e ipopnee della notte è "non disponibile": differenza voluta dalla v1, decisa dal proprietario il 25 dicembre 2026.
 
 **Statistiche.** Una riga per segnale con unità. Valori assenti: "-". Presente anche per i segnali non mostrati nei grafici.
 

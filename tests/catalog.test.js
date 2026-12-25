@@ -82,6 +82,14 @@ test('Philips: conteggi solo con la copertura completa, altrimenti non si sanno'
   for (const partial of ['copertura parziale', 'solo flusso ed eventi']) assert.equal(summaries(PHILIPS[partial])[0].events, null, partial);
 });
 
+test('Philips: eventi di una sessione senza riepilogo rendono il conteggio non disponibile', () => {
+  const loose = {start: start + 3600, id: 43}, night = more => summaries([...PHILIPS.completa, ...more])[0];
+  assert.equal(night([philips(eventFile(loose), '002', '0000002B')]).events, null);
+  // Con il suo riepilogo si contano tutti. Il solo flusso non aggiunge eventi.
+  assert.deepEqual(night([philips(eventFile(loose), '002', '0000002B'), philips(summary({...loose, on: 0, use: 120}), '001', '0000002B')]).events, {apnea: 4, hypopnea: 2});
+  assert.deepEqual(night([philips(chunk(5, [], loose), '005', '0000002B')]).events, {apnea: 2, hypopnea: 1});
+});
+
 test('Philips: una notte per volta dà le stesse notti di tutti i file insieme, anche a cavallo delle 12', () => {
   for (const [what, files] of Object.entries(PHILIPS)) {
     const keys = [...new Set(files.flatMap(f => nightKeys(f.parsed)))].sort();

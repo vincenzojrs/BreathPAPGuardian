@@ -720,6 +720,7 @@ both('Philips: impostazioni di ogni sessione, valgono quelle dell\'ultima', asyn
 both('Philips: una sessione senza riepilogo si vede e si dice', async (env, page) => {
   await importFiles(page, philipsCard({more: [['0000002B', '002', events(later)]]}));
   let night = await page.evaluate(() => window.archive.getNight('2024-01-01'));
+  assert.equal((await catalog(env, page))[0].events, null);
   const [from, to] = [PHILIPS_DAY + 3600000, PHILIPS_DAY + 3720000];
   assert.deepEqual([night.intervals, night.origin, night.end, night.unsummarized, night.estimated], [[[PHILIPS_DAY, PHILIPS_DAY + 120000]], PHILIPS_DAY, to, [[from, to]], false]);
   // Riepilogo con uso zero e flusso di un'altra sessione: l'asse è quello del flusso.
