@@ -171,7 +171,7 @@ test('spazio insufficiente all\'inizio, su un file o alla conclusione: NO_SPACE 
 });
 
 test('un archivio di un\'altra versione non parte e non viene toccato', async () => {
-  for (const [version, message] of [[4, /più recente/], [1, /versione di prova/]]) {
+  for (const [version, message] of [[5, /più recente/], [1, /versione di prova/]]) {
     const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
     const db = new DatabaseSync(file);
     db.exec('PRAGMA user_version=' + version);
@@ -345,16 +345,68 @@ test('la conclusione elimina solo i risultati indicati, e nessuno se è rifiutat
   assert.deepEqual((await saved(server)).map(r => r.key), [other.key]);
 }));
 
+const ROW = {id: 'a'.repeat(64), night: NIGHT.key, hidden: false, summary: {meanHR: 60}};
+const recordings = async server => (await call(server, 'GET', '/api/polar')).json;
+const savePolar = (server, expected, row = ROW) => call(server, 'POST', '/api/polar', {body: {expected, row}});
+const CSV = Buffer.from('timestamp_unix_ns,hr_bpm');
+const POLAR = `POLAR/${ROW.id}/000_hr.csv`;
+
+test('la registrazione Polar entra con i suoi originali o non entra, poi si aggiorna sulla revisione attesa', async () => {
+  const dir = tempDir();
+  await withServer(async server => {
+    await imported(server);
+    assert.deepEqual(await recordings(server), []);
+    const {json: {operation}} = await begin(server, {expected: 1, size: CSV.length});
+    await call(server, 'PUT', source(operation, CSV, {path: POLAR}), {body: CSV});
+    const add = row => commit(server, operation, {expected: 1, nights: [], sources: [{path: POLAR, keys: []}], polar: row});
+    for (const row of [{...ROW, night: '2026-12-21'}, {...ROW, id: '../x'}, 3])
+      assert.equal((await add(row)).status, 400, JSON.stringify(row));
+    assert.deepEqual(await recordings(server), []);
+    assert.equal((await add(ROW)).status, 200);
+    assert.deepEqual(await recordings(server), [ROW]);
+    assert.equal(await revision(server), 2);
+
+    assert.equal((await savePolar(server, 1)).json.code, 'CONFLICT');
+    for (const row of [{...ROW, id: 'b'.repeat(64)}, {...ROW, night: '2026-12-21'}])
+      assert.equal((await savePolar(server, 2, row)).status, 400, JSON.stringify(row));
+    assert.equal((await savePolar(server, 2, {...ROW, hidden: true})).status, 200);
+    assert.equal(await revision(server), 3);
+
+    const read = query => call(server, 'GET', `/api/import/${operation}/source?path=${POLAR}${query}`);
+    assert.deepEqual((await read('&at=10&length=4')).raw, CSV.subarray(10, 14));
+    assert.deepEqual((await read('')).raw, CSV);
+    for (const query of ['&at=20&length=100', '&at=-1&length=2', '&at=1'])
+      assert.equal((await read(query)).status, 400, query);
+  }, {dir});
+  await withServer(async server => assert.deepEqual(await recordings(server), [{...ROW, hidden: true}]), {dir});
+});
+
+test('un archivio di versione 3 si converte senza toccare il resto', async () => {
+  const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
+  await withServer(async server => { await imported(server); await save(server, 1); }, {dir});
+  let db = new DatabaseSync(file);
+  db.exec('DROP TABLE polar; PRAGMA user_version=3');
+  db.close();
+  await withServer(async server => {
+    assert.deepEqual(await recordings(server), []);
+    assert.deepEqual(await saved(server), [RESULT]);
+    assert.deepEqual(await catalog(server), [NIGHT]);
+  }, {dir});
+  db = new DatabaseSync(file, {readOnly: true});
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+  db.close();
+});
+
 test('un archivio di versione 2 si converte senza toccare originali e catalogo, o resta com\'era', async () => {
   const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
   await withServer(imported, {dir});
   const db = new DatabaseSync(file);
-  db.exec('DROP TABLE glasgow; PRAGMA user_version=2');
+  db.exec('DROP TABLE glasgow; DROP TABLE polar; PRAGMA user_version=2');
   db.close();
   const read = () => {
     const db = new DatabaseSync(file, {readOnly: true});
     const result = ['meta', 'sources', 'catalog'].map(t => db.prepare(`SELECT * FROM ${t}`).all().map(row => ({...row})));
-    result.push(db.prepare('PRAGMA user_version').get().user_version, db.prepare("SELECT name FROM sqlite_master WHERE name='glasgow'").all().length);
+    result.push(db.prepare('PRAGMA user_version').get().user_version, db.prepare("SELECT name FROM sqlite_master WHERE name IN ('glasgow', 'polar')").all().length);
     db.close();
     return result;
   };
@@ -370,5 +422,5 @@ sqlite3.connect=lambda *a,**k:real(*a,factory=Broken,**k)`;
   await assert.rejects(startServer({dir, wrapper}), e => /interrotta/.test(e.output));
   assert.deepEqual(read(), before);
   await withServer(async server => assert.deepEqual(await saved(server), []), {dir});
-  assert.deepEqual(read(), [...before.slice(0, 3), 3, 1]);
+  assert.deepEqual(read(), [...before.slice(0, 3), 4, 2]);
 });

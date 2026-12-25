@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Logica comune agli archivi: lettura dei trend dal solo catalogo e import degli originali.
-// Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard, glasgow, saveGlasgow.
+// Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard, glasgow, saveGlasgow, polar, savePolar.
 // Un originale concluso non si cancella più: un file cambiato è una versione in più.
 import {isSummary} from '../engine/edf.js';
 import {buildNights,uncovered,unionIntervals} from '../engine/nights.js';
