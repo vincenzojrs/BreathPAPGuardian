@@ -77,3 +77,23 @@ test('il campione sotto il cursore è il più vicino, nella lacuna non c\'è', (
   assert.deepEqual(at(101.9), {time: T + 100000, value: 9});
   assert.equal(at(102), null);
 });
+
+// Intervalli Philips: ogni valore vale per tutta la sua durata.
+const steps = (...segments) => { const ch = channel('cmH2O', ...segments); ch.segments.forEach(s => { s.step = true; }); return ch; };
+
+test('un intervallo cominciato prima della vista si vede e fa la scala, anche con un pixel', () => {
+  const ch = steps([0, 120, [8]], [120, 60, [10, 12]], [600, 60, [20]]);
+  const parts = (from, to, pixels = 800) => { const {lo, hi, extremes, segments} = signalWindow(ch, T + from * 1000, T + to * 1000, pixels); return [lo, hi, extremes, segments.map(s => [s.start - T, s.dt, [...s.values], s.step])]; };
+  assert.deepEqual(parts(50, 60), [8, 8, undefined, [[0, 120, [8], true]]]);
+  assert.deepEqual(parts(100, 190, 1), [8, 12, undefined, [[0, 120, [8], true], [120000, 60, [10, 12], true]]]);
+  // Finisce dove comincia la vista, o comincia dove finisce: non c'è.
+  assert.deepEqual(parts(180, 240), [12, 12, undefined, [[180000, 60, [12], true]]]);
+  assert.deepEqual(parts(240, 600), [null, null, undefined, []]);
+});
+
+test('il cursore dà il valore dell\'intervallo in cui si trova', () => {
+  const ch = steps([0, 60, [8, 10]], [600, 60, [20]]);
+  const at = seconds => sampleAt(ch, T + seconds * 1000);
+  assert.deepEqual([at(0), at(59.9), at(60), at(119.9)], [{time: T, value: 8}, {time: T, value: 8}, {time: T + 60000, value: 10}, {time: T + 60000, value: 10}]);
+  assert.deepEqual([at(120), at(599)], [null, null]);
+});
