@@ -113,6 +113,12 @@
         <table id="raw-table"><tbody></tbody></table>
       </details>
     </details>
+    <details id="night-notes" open hidden>
+      <summary>Note</summary>
+      <button id="note-add" type="button">Annota l'intervallo visibile</button>
+      <p id="note-status" role="status"></p>
+      <ul id="note-list"></ul>
+    </details>
     <div id="night-body" hidden>
       <details open>
         <summary>Segnali</summary>
@@ -145,6 +151,22 @@
       <div id="plots"></div>
     </div>
   </section>
+  <dialog id="note-dialog" aria-labelledby="note-heading">
+    <h2 id="note-heading"></h2>
+    <form id="note-form">
+      <label>Titolo <input id="note-title"></label>
+      <label>Inizio <input id="note-start" type="datetime-local" step="0.001" required></label>
+      <label>Fine <input id="note-end" type="datetime-local" step="0.001" required></label>
+      <label>Testo <textarea id="note-text" rows="5"></textarea></label>
+      <ul id="note-attached"></ul>
+      <label>Aggiungi immagini, audio o video, fino a 200 MB ciascuno <input id="note-files" type="file" multiple accept="image/*,audio/*,video/*"></label>
+      <p id="note-error" role="alert"></p>
+      <div class="bar">
+        <button id="note-save" type="submit">Salva</button>
+        <button id="note-cancel" type="button">Annulla</button>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="app.js"></script>
 </body>
 </html>

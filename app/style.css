@@ -1,5 +1,5 @@
 /* Colori e spazi stanno solo qui: il design si sceglie con SG-42. */
-:root { --ink: #1c2b33; --paper: #fff; --line: #d5dee2; --selected: #e6eef2; --curve: #1f6f8b; --epap: #7a4fa3; --event: #b4581a; --error: #a32020; --space: 0.5rem; }
+:root { --ink: #1c2b33; --paper: #fff; --line: #d5dee2; --selected: #e6eef2; --curve: #1f6f8b; --epap: #7a4fa3; --event: #b4581a; --note: #a3286b; --error: #a32020; --space: 0.5rem; }
 body { font-family: system-ui, sans-serif; color: var(--ink); background: var(--paper); margin: calc(var(--space) * 4); }
 table { border-collapse: collapse; margin-top: calc(var(--space) * 2); }
 th, td { border-bottom: 1px solid var(--line); padding: var(--space); text-align: right; }
@@ -13,7 +13,7 @@ summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 #readout { min-height: 1.5em; font-variant-numeric: tabular-nums; }
 #ranges { padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0 calc(var(--space) * 3); }
 .bar { align-items: center; }
-#night-problems { color: var(--error); }
+#night-problems, .warning, #note-error { color: var(--error); }
 #events { display: flex; flex-wrap: wrap; gap: var(--space); padding: 0; list-style: none; max-height: 12rem; overflow-y: auto; }
 #range { font-variant-numeric: tabular-nums; }
 .signal { margin-top: calc(var(--space) * 2); }
@@ -28,6 +28,14 @@ summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 .plot .cursor span { position: absolute; top: 0; left: 4px; padding: 0 4px; white-space: nowrap; background: var(--paper); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .plot .cursor.left span { left: auto; right: 5px; }
 .plot .zoom { background: var(--curve); opacity: 0.2; }
+.plot .note-mark { position: absolute; top: 10px; height: 140px; box-sizing: content-box; pointer-events: none; border-left: 2px solid var(--note); background: color-mix(in srgb, var(--note) 15%, transparent); }
+#note-list { padding: 0; list-style: none; }
+#note-list > li { margin-top: calc(var(--space) * 2); }
+.note-text { white-space: pre-wrap; }
+#note-list img, #note-list video { display: block; max-width: min(100%, 30rem); }
+#note-dialog { width: min(32rem, 90vw); }
+#note-form > label { display: block; margin: var(--space) 0; }
+#note-title, #note-text { display: block; width: 100%; box-sizing: border-box; }
 .legend { display: flex; gap: calc(var(--space) * 2); margin: 0 0 0 60px; }
 .legend span::before { content: ""; display: inline-block; width: 1.2em; margin-right: 0.3em; vertical-align: middle; border-top: 3px solid var(--curve); }
 .legend .epap::before { border-color: var(--epap); }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Vista di una notte: richieste al worker, zoom, cursore, eventi, scelta e ordine dei segnali.
 import {createPlot} from './plot.js';
+import {createNotes} from './notes.js';
 import {number,duration,clock,eventName,unitName,glasgowText,shiftText,NAMES} from './format.js';
 import {settingRows,rawRows} from './settings.js';
 import {COMPONENTS} from '../engine/glasgow.js';
@@ -43,9 +44,13 @@ function createClient(){
  });
 }
 
-export function createNight({onClose,glasgow,onHide,onExclude}){
+export function createNight({archive,onClose,glasgow,onHide,onExclude}){
  const ask=createClient(),{shown,order}=saved(),cards=new Map();
- let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,dragged=null,width=0;
+ let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,dragged=null,width=0,marks=[];
+ const notes=createNotes({archive,
+  // Un istante si guarda nei due minuti attorno, come un evento.
+  go:(start,end)=>{if(view)end>start?go(start,end-start):go(start-60000,120000);},
+  onChange(list){marks=list;for(const {plot} of cards.values())plot.notes(list);}});
 
  const labels=()=>night.channels.map(c=>c.label);
  const rank=label=>{const i=order.indexOf(label);return i<0?order.length:i;};
@@ -60,6 +65,7 @@ export function createNight({onClose,glasgow,onHide,onExclude}){
  function wipe(){
   opening.abort();drawing.abort();
   night=view=cursor=answered=null;history=[];
+  notes.clear();$('night-notes').hidden=true;
   for(const {plot} of cards.values())plot.clear();
   $('night-body').hidden=true;$('night-summary').textContent='';$('night-problems').replaceChildren();
   $('night-stats').hidden=true;$('night-glasgow').hidden=true;$('night-polar').hidden=true;clearSettings('');
@@ -76,6 +82,7 @@ export function createNight({onClose,glasgow,onHide,onExclude}){
   stats();
   figures();
   band();
+  $('night-notes').hidden=false;notes.open(night);
   if(night.channels.length){
    $('night-body').hidden=false;
    choices();events();arrange();go(night.origin,night.end-night.origin,false).then(()=>settings(signal));
@@ -166,7 +173,7 @@ export function createNight({onClose,glasgow,onHide,onExclude}){
  function card(name){
   if(cards.has(name))return cards.get(name);
   const element=document.createElement('section'),header=document.createElement('header'),title=document.createElement('h3'),handle=document.createElement('span');
-  const plot=createPlot({onZoom:(from,to)=>go(from,to-from),onPan:start=>go(start,view.end-view.start,false),onCursor:time=>{cursor=time;follow();}});
+  const plot=createPlot({onZoom:(from,to)=>go(from,to-from),onPan:start=>go(start,view.end-view.start,false),onCursor:time=>{cursor=time;follow();},onNote:time=>notes.add(time,time)});
   const step=(text,label,by)=>{const b=button(text,`${label}: ${nameOf(name)}`,()=>{const list=visible();move(name,list[list.indexOf(name)+by]);b.focus();});return b;};
   element.className='signal';element.dataset.signal=name;
   handle.className='handle';handle.textContent='::';handle.ariaHidden='true';handle.title='Trascina per riordinare';handle.draggable=true;
@@ -232,7 +239,7 @@ export function createNight({onClose,glasgow,onHide,onExclude}){
   if(signal.aborted)return;
   $('night-status').textContent='';
   const of=name=>windows[asked.indexOf(name)];
-  for(const name of list)card(name).plot.show({start,end,window:of(name),overlay:pressures(name)?of(EPAP):null,events});
+  for(const name of list)card(name).plot.show({start,end,window:of(name),overlay:pressures(name)?of(EPAP):null,events,notes:marks});
   answered=null;follow();
  }
  // Linea, ora e valori si spostano insieme, a risposta arrivata: mai il valore di un altro punto.
@@ -261,6 +268,8 @@ export function createNight({onClose,glasgow,onHide,onExclude}){
 
  function close(){wipe();key=null;$('night').hidden=true;onClose();}
  $('night-close').onclick=close;
+ // Senza segnali vale la notte intera, o il mezzogiorno del suo giorno.
+ $('note-add').onclick=()=>{const noon=Date.parse(key+'T12:00:00Z'),start=view?.start??night.origin??noon;notes.add(start,view?.end??night.end??start);};
  $('night-exclude').onclick=()=>{if(confirm(`Escludere la notte del ${key}? Non comparirà più, nemmeno reimportando la scheda SD. I suoi dati restano nell'archivio e puoi ripristinarla dalla pagina iniziale.`))onExclude(key);};
  $('night-previous').onclick=()=>open(keys[keys.indexOf(key)-1]);
  $('night-next').onclick=()=>open(keys[keys.indexOf(key)+1]);
@@ -270,7 +279,8 @@ export function createNight({onClose,glasgow,onHide,onExclude}){
  $('later').onclick=()=>shift(1);
  $('undo-zoom').onclick=()=>{const {start,end}=history.pop();go(start,end-start,false);};
  document.addEventListener('keydown',e=>{
-  if(!view||e.altKey||e.ctrlKey||e.metaKey)return;
+  // Nel modulo di una nota e nei lettori i tasti restano loro.
+  if(!view||e.altKey||e.ctrlKey||e.metaKey||e.target.closest?.('dialog,audio,video'))return;
   if(e.key==='Escape')whole();
   else if(/^(INPUT|SELECT)$/.test(e.target.tagName))return;
   else if(e.key==='ArrowLeft')shift(-1);

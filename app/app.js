@@ -13,8 +13,8 @@ const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressi
 const PHILIPS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:PRS1.Pressure','Pressione media'],['mean:PRS1.TotalLeak','Perdite totali medie']];
 
 const glasgow=createGlasgow({onChange(){trend.update();night.glasgow();}});
-let onHide,onExclude,onRestore;
-const night=createNight({glasgow:glasgow.get,onClose(){$('home').hidden=false;$('open-night').focus();},onHide:id=>onHide(id),onExclude:key=>onExclude(key)});
+let archive,onHide,onExclude,onRestore;
+const night=createNight({archive:()=>archive,glasgow:glasgow.get,onClose(){$('home').hidden=false;$('open-night').focus();},onHide:id=>onHide(id),onExclude:key=>onExclude(key)});
 const trend=createTrend({glasgow:glasgow.get,onOpen(key){$('home').hidden=true;night.open(key);}});
 
 async function show(archive){
@@ -60,7 +60,7 @@ function run(script,message,onProgress){
 }
 
 async function main(){
- const archive=await openArchive();
+ archive=await openArchive();
  $('where').textContent=archive.where;
  await show(archive);
  // Una scrittura per volta: i calcoli in sottofondo si fermano e ripartono dopo.

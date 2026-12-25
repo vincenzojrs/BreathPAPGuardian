@@ -476,7 +476,7 @@ class Handler(BaseHTTPRequestHandler):
         if match and command == 'GET':
             file = self.store.media / match.group(1)
             if not file.is_file():
-                raise Refused(404, 'MEDIA_LOST', 'Allegato non trovato.')
+                raise Refused(404, 'MEDIA_LOST', 'L\'allegato non è più disponibile.')
             return self.reply(200, file.read_bytes(), 'application/octet-stream')
         if command == 'POST' and path == '/api/import':
             request = self.request_json()

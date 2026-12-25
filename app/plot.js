@@ -3,18 +3,18 @@
 import {number,clock} from './format.js';
 const HEIGHT=180,LEFT=60,RIGHT=12,TOP=10,BASE=150;
 
-// onZoom(da, a), onPan(inizio), onCursor(istante|null). Tempi in ms.
-export function createPlot({onZoom,onPan,onCursor}){
+// onZoom(da, a), onPan(inizio), onCursor(istante|null), onNote(istante). Tempi in ms.
+export function createPlot({onZoom,onPan,onCursor,onNote}){
  const element=document.createElement('div'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
  const line=document.createElement('div'),label=document.createElement('span'),zoom=document.createElement('div');
  element.className='plot';line.className='cursor';zoom.className='zoom';line.append(label);line.hidden=zoom.hidden=true;
  element.append(canvas,line,zoom);
- let view=null,drag=null,mark=[null];
+ let view=null,drag=null,mark=[null],marks=[];
  const width=()=>element.clientWidth-LEFT-RIGHT;
  const xOf=time=>LEFT+(time-view.start)/(view.end-view.start)*width();
  const timeAt=e=>view.start+Math.max(0,Math.min(1,(e.clientX-element.getBoundingClientRect().left-LEFT)/width()))*(view.end-view.start);
 
- // shown: {start, end, window, overlay, events}, con window e overlay come li dà getSignalWindow. Una scala sola per i due.
+ // shown: {start, end, window, overlay, events, notes}, con window e overlay come li dà getSignalWindow. Una scala sola per i due.
  function show(shown){
   view=shown;
   const {start,end,window,overlay,events}=view,both=[window,overlay].filter(w=>w&&w.lo!==null),dpr=devicePixelRatio||1,w=element.clientWidth,css=getComputedStyle(element);
@@ -69,9 +69,22 @@ export function createPlot({onZoom,onPan,onCursor}){
   for(const {time} of events)if(time>=start&&time<=end){ctx.moveTo(xOf(time),TOP);ctx.lineTo(xOf(time),BASE);}
   ctx.stroke();ctx.setLineDash([]);
   ctx.restore();
+  place();
   // La linea resta sul suo istante anche se l'intervallo è cambiato.
   cursor(...mark);
  }
+ // Le note stanno sopra il canvas: cambiarle non ridisegna la curva.
+ function place(){
+  marks.forEach(m=>m.remove());marks=[];
+  if(!view)return;
+  for(const {start,end} of view.notes){
+   if(end<view.start||start>view.end)continue;
+   const m=document.createElement('div'),x=xOf(Math.max(start,view.start));
+   m.className='note-mark';m.style.left=x+'px';m.style.width=Math.max(0,xOf(Math.min(end,view.end))-x)+'px';
+   element.insertBefore(m,line);marks.push(m);
+  }
+ }
+ function notes(list){if(view){view.notes=list;place();}}
  function cursor(time,text=''){
   mark=[time,text];
   line.hidden=!view||time===null||time<view.start||time>view.end;
@@ -79,7 +92,7 @@ export function createPlot({onZoom,onPan,onCursor}){
   const x=xOf(time);
   line.style.left=x+'px';line.classList.toggle('left',x>element.clientWidth/2);label.textContent=text;
  }
- function clear(){view=drag=null;canvas.width=canvas.width;cursor(null);zoom.hidden=true;}
+ function clear(){view=drag=null;place();canvas.width=canvas.width;cursor(null);zoom.hidden=true;}
 
  element.onpointerdown=e=>{
   if(!view||e.button)return;
@@ -102,7 +115,8 @@ export function createPlot({onZoom,onPan,onCursor}){
  };
  element.onpointercancel=()=>{drag=null;zoom.hidden=true;};
  element.onpointerleave=()=>{if(!drag)onCursor(null);};
+ element.ondblclick=e=>{if(view)onNote(timeAt(e));};
 
  // Colonne in pixel del dispositivo.
- return {element,show,cursor,clear,get pixels(){return Math.max(1,Math.round(width()*(devicePixelRatio||1)));}};
+ return {element,show,cursor,notes,clear,get pixels(){return Math.max(1,Math.round(width()*(devicePixelRatio||1)));}};
 }
