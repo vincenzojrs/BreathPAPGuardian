@@ -4,3 +4,4 @@ body { font-family: system-ui, sans-serif; color: var(--ink); background: var(--
 table { border-collapse: collapse; margin-top: calc(var(--space) * 2); }
 th, td { border-bottom: 1px solid var(--line); padding: var(--space); text-align: right; }
 th:first-child, td:first-child { text-align: left; }
+td { white-space: nowrap; }
