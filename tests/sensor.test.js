@@ -56,7 +56,6 @@ test('il validatore dice cosa non va, una riga per problema', t => {
 });
 
 const read = (files, options) => import('../engine/sensor.js').then(m => m.readSensor(files.map(f => new File([f.data], f.path)), options));
-const describe = files => import('../engine/sensor.js').then(m => m.describe(files.map(f => new File([f.data], f.path))));
 // 2026-12-10 21:00 UTC sono le 22:00 sull'orologio a Roma.
 const WALL = Date.UTC(2026, 11, 10, 22);
 const offsets = times => Array.from(times, t => t - times[0]);
@@ -152,16 +151,16 @@ test('l\'ora ripetuta sull\'orologio PAP rifiuta la registrazione', async () => 
 
 test('il CSV semplice si mappa a mano: colonna, unità, frequenza e inizio', async () => {
   const files = [{path: 'spo2.csv', data: csv(['secondi,spo2,quality', '0,97,1', '1,96,0', '2.5,95,1'])}];
-  const found = await describe(files);
-  assert.deepEqual([found.kind, found.columns, found.defaults.time], ['plain', ['secondi', 'spo2', 'quality'], {column: 'secondi', unit: 'rel-s'}]);
-  assert.deepEqual(found.defaults.channels, [{column: 'spo2', name: 'spo2', unit: ''}]);
+  const found = await read(files, {});
+  assert.deepEqual([found.kind, found.columns, found.time, found.needsStart], ['plain', ['secondi', 'spo2', 'quality'], {column: 'secondi', unit: 'rel-s'}, true]);
+  assert.deepEqual(found.channels.map(c => [c.column, c.name, c.unit]), [['spo2', 'spo2', '']]);
   const got = await read(files, {start: WALL, rate: 1, channels: [{column: 'spo2', name: 'SpO2', unit: '%'}]});
   assert.deepEqual([got.channels[0].name, got.channels[0].unit, got.channels[0].rate, Array.from(got.channels[0].quality)], ['SpO2', '%', 1, [1, 0, 1]]);
   // Con 1 Hz dichiarato 1,5 s non tagliano, oltre sì.
   assert.deepEqual([offsets(got.channels[0].times), got.channels[0].breaks], [[0, 1000, 2500], []]);
-  const unix = await describe([{path: 'a.csv', data: csv(['t,v', `${WALL},1`])}]);
-  assert.equal(unix.defaults.time.unit, 'ms');
-  await assert.rejects(describe([{path: 'a.csv', data: csv(['t;v', '1;2'])}]), /virgola/);
+  const unix = await read([{path: 'a.csv', data: csv(['t,v', `${WALL},1`])}], {});
+  assert.equal(unix.time.unit, 'ms');
+  await assert.rejects(read([{path: 'a.csv', data: csv(['t;v', '1;2'])}], {}), /virgola/);
 });
 
 test('l\'indice conserva tempi, valori, qualità e tagli identici', async () => {

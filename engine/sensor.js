@@ -239,7 +239,7 @@ async function plainDefaults(file){
  return {columns:header,defaults:{rate:null,time:{column,unit:timeUnit(column,first?.[header.indexOf(column)]??0)},channels:values.map(h=>({column:h,name:h==='value'?stem:h,unit:''}))}};
 }
 async function plainRecord(file,options){
- const {defaults}=await plainDefaults(file),zone=options.zone||'Europe/Rome',clock=clockOf(zone);
+ const {columns,defaults}=await plainDefaults(file),zone=options.zone||'Europe/Rome',clock=clockOf(zone);
  const time=options.time??defaults.time,rate=options.rate??null,relative=time.unit.startsWith('rel-'),manual=relative;
  const chosen=options.channels??defaults.channels,channels=chosen.map(c=>channel({...c,rate,range:null}));
  const times=[],breaks=[],limit=limitOf(rate),shared=channel({});
@@ -262,7 +262,8 @@ async function plainRecord(file,options){
   channels.forEach((c,i)=>push(c,cells[indices.values[i]].trim(),indices.quality<0?undefined:cells[indices.quality],number));
  });
  const all=Float64Array.from(times);
- return {kind:'plain',identity:null,zone,events:[],warnings:[],shift:{applied:false,offsetNs:'0'},source:{name:file.name,version:''},
+ // columns e time: ciò che l'anteprima lascia scegliere.
+ return {kind:'plain',identity:null,zone,columns,time,events:[],warnings:[],shift:{applied:false,offsetNs:'0'},source:{name:file.name,version:''},
   anchor:{kind:manual?'manual':'absolute'},needsStart:manual&&options.start===undefined,
   channels:channels.map(c=>{c.problems.unshift(...shared.problems);c.problemCount+=shared.problemCount;return finish(c,all,breaks);})};
 }
@@ -279,15 +280,6 @@ async function recognize(files){
   if(header!==undefined&&header!==null)break;
  }
  return {kind:fields(header??'').slice(0,2).join()==='campione,tempo_ms'?'logger':'plain',entries,file};
-}
-
-// Cosa si può scegliere prima di leggere: -> {kind, columns, defaults}.
-export async function describe(files){
- const {kind,entries,file}=await recognize(files);
- if(kind==='plain')return {kind,...await plainDefaults(file)};
- const record=kind==='manifest'?await manifestRecord(entries,{}):await loggerRecord(file,{});
- return {kind,columns:record.channels.map(c=>c.column),
-  defaults:{zone:record.zone,rate:record.channels[0]?.rate??null,channels:record.channels.map(({column,name,unit})=>({column,name,unit}))}};
 }
 
 // -> {kind, id, zone, start, end, shift, source, anchor, needsStart, channels, events, warnings, files}
