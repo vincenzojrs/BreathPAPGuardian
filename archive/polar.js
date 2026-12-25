@@ -15,7 +15,11 @@ const bytesOf=channel=>channel.segments.reduce((sum,s)=>sum+s.values.byteLength+
 export const labelsOf=list=>Object.entries(KINDS).filter(([kind])=>list.some(r=>r.files.some(f=>kindOf(f.name)===kind))).map(([kind,unit])=>({label:'polar:'+kind,unit}));
 
 export function createPolar(backend,cache){
- const rows=async key=>(await backend.polar()).filter(r=>!r.hidden&&(!key||r.night===key)).sort((a,b)=>a.start-b.start);
+ // Una registrazione di una notte esclusa sparisce con lei.
+ const rows=async key=>{
+  const out=new Set(await backend.excluded());
+  return (await backend.polar()).filter(r=>!r.hidden&&!out.has(r.night)&&(!key||r.night===key)).sort((a,b)=>a.start-b.start);
+ };
  // Le righe della lettura in corso: il cursore le chiede a ogni movimento. forget dopo una scrittura.
  let held=null;
  const forget=()=>{held=null;};

@@ -50,7 +50,7 @@ const only = (name, title, run) => test(`${name}: ${title}`, () => fresh(name, r
 
 both('dopo un import, la riapertura dà le stesse notti', async (env, page) => {
   const {result} = await importFiles(page, sample());
-  assert.deepEqual(result, {added: 2, updated: 0, saved: sample().length, replaced: 0, present: 0, ignored: 0, empty: 0, errors: []});
+  assert.deepEqual(result, {added: 2, updated: 0, excluded: 0, saved: sample().length, replaced: 0, present: 0, ignored: 0, empty: 0, errors: []});
   const first = await nights(page);
   assert.deepEqual(first.map(n => [n.key, n.usage, n.intervals.length]), [['2026-12-19', 4, 0], ['2026-12-20', 3, 3]]);
   assert.ok(first[1].channels.includes('Flow.40ms'));
@@ -83,7 +83,7 @@ both('la stessa SD due volte, anche scelta da una sottocartella, non aggiunge nu
   const flat = sample().map(f => ({...f, path: f.path.split('/').at(-1)}));
   for (const files of [sample(), flat]) {
     assert.deepEqual((await importFiles(page, files)).result,
-      {added: 0, updated: 0, saved: 0, replaced: 0, present: files.length, ignored: 0, empty: 0, errors: []});
+      {added: 0, updated: 0, excluded: 0, saved: 0, replaced: 0, present: files.length, ignored: 0, empty: 0, errors: []});
     assert.deepStrictEqual(await env.dump(page), before_);
   }
 });
@@ -278,7 +278,7 @@ only('browser', 'senza spazio non si salva nulla', async (env, page) => {
 only('browser', 'un archivio di una versione più recente non si apre e non si tocca', async (env, page) => {
   await page.evaluate(() => new Promise(resolve => {
     window.archive.close();
-    const request = indexedDB.open('sleep-guardian', 5);
+    const request = indexedDB.open('sleep-guardian', 6);
     request.onsuccess = () => { request.result.close(); resolve(); };
   }));
   const error = await page.evaluate(async () => (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code));
@@ -574,7 +574,7 @@ const PHILIPS_DAY = Date.UTC(2024, 0, 1, 22);
 for (const ds2 of [false, true]) both(`una scheda Philips DreamStation ${ds2 ? 2 : 1} si importa e si riapre`, async (env, page) => {
   const card = philipsCard({ds2});
   const {result} = await importFiles(page, card);
-  assert.deepEqual(result, {added: 1, updated: 0, saved: 4, replaced: 0, present: 0, ignored: 0, empty: 0, errors: []});
+  assert.deepEqual(result, {added: 1, updated: 0, excluded: 0, saved: 4, replaced: 0, present: 0, ignored: 0, empty: 0, errors: []});
   const {sources, catalog: [night], meta} = await env.dump(page);
   assert.match(meta.find(m => m.revision).device, ds2 ? /^Philips DreamStation 2 520X150C$/ : /^Philips DreamStation 500X150$/);
   assert.deepEqual(sources.map(s => s.path).sort(), [...['001', '002', '005'].map(e => 'P0/0000002A.' + (ds2 ? 'B' + e.slice(1) : e)), ds2 ? 'PROP.BIN' : 'PROP.TXT']);
@@ -597,7 +597,7 @@ both('Philips: la sola cartella dell\'apparecchio vale come la scheda intera', a
   await importFiles(page, philipsCard());
   const before_ = await env.dump(page);
   const inner = philipsCard().map(f => ({...f, path: f.path.replace(DEVICE, 'SYNTHETIC-DEVICE/')}));
-  assert.deepEqual((await importFiles(page, inner)).result, {added: 0, updated: 0, saved: 0, replaced: 0, present: 4, ignored: 0, empty: 0, errors: []});
+  assert.deepEqual((await importFiles(page, inner)).result, {added: 0, updated: 0, excluded: 0, saved: 0, replaced: 0, present: 4, ignored: 0, empty: 0, errors: []});
   assert.deepStrictEqual(await env.dump(page), before_);
 });
 
@@ -915,6 +915,27 @@ only('browser', 'un archivio di versione 3 si converte tenendo catalogo e Glasgo
   assert.deepEqual(keys(await nights(again)), ['2026-12-20']);
 });
 
+only('browser', 'un archivio di versione 4 si converte tenendo catalogo, Glasgow e registrazioni', async (env, page) => {
+  await page.evaluate(async () => {
+    window.archive.close();
+    await new Promise(resolve => { indexedDB.deleteDatabase('sleep-guardian').onsuccess = resolve; });
+    await new Promise(resolve => {
+      const request = indexedDB.open('sleep-guardian', 4);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('meta', {keyPath: 'id'});
+        request.result.createObjectStore('sources', {keyPath: ['operation', 'path']});
+        request.result.createObjectStore('catalog', {keyPath: 'key'}).put({key: '2026-12-20', usage: 3, intervals: [], channels: {}});
+        request.result.createObjectStore('glasgow', {keyPath: 'key'});
+        request.result.createObjectStore('polar', {keyPath: 'id'}).put({id: 'a', night: '2026-12-20', start: 1, hidden: false});
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+    });
+  });
+  const again = await open(env);
+  assert.deepEqual(keys(await nights(again)), ['2026-12-20']);
+  assert.equal((await recordings(again)).length, 1);
+});
+
 // La fascia Polar: nove minuti dalle 22 sull'orologio PAP, dentro la notte campione.
 const T0 = Date.UTC(2026, 11, 20, 22);
 const band = (start = T0 - 3600000, fragments = 9) => writePolar({night: 0, start, fragments, fragmentSeconds: 60, timeZone: 'Europe/Rome'});
@@ -1040,4 +1061,103 @@ only('browser', 'un errore momentaneo sulle righe Polar non blocca le notti', as
   });
   assert.equal(failed, true);
   assert.equal((await page.evaluate(() => window.archive.getNight('2026-12-20'))).polar.length, 1);
+});
+
+const call = (page, method, ...args) => page.evaluate(([method, args]) => window.archive[method](...args)
+  .then(result => ({result}), ({code, message}) => ({code, message})), [method, args]);
+const exclude = (page, key) => call(page, 'excludeNight', key);
+const restore = (page, key) => call(page, 'restoreNight', key);
+const excluded = page => page.evaluate(() => window.archive.getExcluded());
+
+both('una notte esclusa sparisce, resta esclusa rileggendo lo STR comune e al ripristino è aggiornata', async (env, page) => {
+  const first = [str([240, 180, 100]), pld(20), pld(21)], later = [str([240, 200, 100]), pld(20), pld(21)];
+  await importFiles(page, first);
+  const all = await nights(page), stored = await env.dump(page);
+  assert.equal((await exclude(page, '2026-12-20')).code, undefined);
+  assert.deepEqual(await excluded(page), ['2026-12-20']);
+  const kept = all.filter(n => n.key !== '2026-12-20');
+  assert.deepEqual(await nights(page), kept);
+  const trend = await page.evaluate(() => window.archive.getTrend({}, ['usage']));
+  assert.deepEqual(keys(trend.rows), keys(kept));
+  assert.equal((await call(page, 'getNight', '2026-12-20')).code, 'NO_NIGHT');
+  // Originali e catalogo non si toccano.
+  const after = await env.dump(page);
+  assert.deepStrictEqual([after.sources, after.catalog], [stored.sources, stored.catalog]);
+  // Escludere di nuovo, per esempio da una scheda rimasta aperta, o ripristinare ciò che non è escluso non scrive.
+  assert.equal((await exclude(page, '2027-01-01')).code, 'NO_NIGHT');
+  const revision = await revisionOf(page);
+  assert.equal((await exclude(page, '2026-12-20')).code, undefined);
+  await restore(page, '2026-12-21');
+  assert.equal(await revisionOf(page), revision);
+
+  const {result} = await importFiles(page, later);
+  assert.deepEqual([result.added, result.updated, result.excluded, result.saved], [0, 0, 1, 1]);
+  assert.deepEqual(await nights(page), kept);
+  assert.equal((await restore(page, '2026-12-20')).code, undefined);
+  assert.deepEqual(await excluded(page), []);
+  assert.deepStrictEqual(await catalog(env, page), await once(env.name, later));
+});
+
+both('Philips: esclusa una notte, l\'altra che usa gli stessi file resta intera', async (env, page) => {
+  const start = Date.UTC(2024, 0, 2, 12) / 1000 - 60;
+  const card = [philipsCard()[0], ...[['001', summary({on: 0, use: 120, start})], ['002', events({start})], ['005', flow(120, {start})]]
+    .map(([ext, data]) => ({path: `${DEVICE}P0/0000002A.${ext}`, data}))];
+  await importFiles(page, card);
+  assert.deepEqual(keys(await nights(page)), ['2024-01-01', '2024-01-02']);
+  const read = () => page.evaluate(() => window.archive.getNight('2024-01-02').then(({revision, ...night}) => night));
+  const before_ = await read();
+  assert.ok(before_.events.length > 0 && before_.channels.length > 0 && before_.usage > 0);
+  // La sessione del riepilogo è a cavallo: un minuto per notte.
+  assert.deepEqual((await nights(page)).map(n => n.intervals), [[[(start) * 1000, (start + 60) * 1000]], [[(start + 60) * 1000, (start + 120) * 1000]]]);
+  await exclude(page, '2024-01-01');
+  assert.deepStrictEqual(await read(), before_);
+  assert.deepEqual(keys(await nights(page)), ['2024-01-02']);
+});
+
+both('una notte esclusa in un\'altra scheda non si apre più, e la sua registrazione Polar sparisce e torna', async (env, page) => {
+  await importFiles(page, sample());
+  await attach(page, band());
+  const other = await open(env);
+  assert.equal((await call(other, 'getNight', '2026-12-20')).code, undefined);
+  await exclude(page, '2026-12-20');
+  assert.equal((await call(other, 'getNight', '2026-12-20')).code, 'NO_NIGHT');
+  assert.deepEqual(await recordings(other), []);
+  assert.equal((await preview(other, band())).code, 'NO_OVERLAP');
+  await restore(page, '2026-12-20');
+  assert.equal((await recordings(other)).length, 1);
+  assert.equal((await call(other, 'getNight', '2026-12-20')).result.polar.length, 1);
+});
+
+both('escludere durante il calcolo di Glasgow scarta il risultato in ritardo, le altre notti si completano', async (env, page) => {
+  await importFiles(page, [brp(20), brp(21), brp(22)]);
+  const outcome = await page.evaluate(() => {
+    let first = true;
+    return window.archive.analyzeGlasgow(async () => {
+      if (!first) return;
+      first = false;
+      await window.archive.excludeNight('2026-12-21');
+    }).then(() => 'finito', e => e.code);
+  });
+  assert.equal(outcome, 'CONFLICT');
+  assert.deepEqual(keys(await analyze(page)), ['2026-12-20']);
+  assert.deepEqual(keys(await glasgow(page)), ['2026-12-20', '2026-12-22']);
+});
+
+both('di due esclusioni partite dalla stessa revisione la seconda riceve un conflitto', async (env, page) => {
+  await importFiles(page, sample());
+  const outcome = await page.evaluate(async () => {
+    // Senza il blocco tra schede resta solo il controllo della revisione.
+    navigator.locks.request = (name, run) => run();
+    const done = await Promise.allSettled(['2026-12-19', '2026-12-20'].map(key => window.archive.excludeNight(key)));
+    return [done.map(d => d.reason?.code ?? 'ok').sort(), (await window.archive.getExcluded()).length, await window.archive.getRevision()];
+  });
+  assert.deepEqual(outcome, [['CONFLICT', 'ok'], 1, 2]);
+});
+
+only('portatile', 'un import concluso non risulta fallito se dopo il server non risponde più sulle escluse', async (env, page) => {
+  let committed = false;
+  page.on('request', request => { if (request.url().endsWith('/commit')) committed = true; });
+  await page.route('**/api/excluded', route => committed ? route.abort() : route.continue());
+  const {result, code} = await importFiles(page, sample());
+  assert.deepEqual([code, result?.added], [undefined, 2]);
 });

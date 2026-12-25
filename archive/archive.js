@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Logica comune agli archivi: lettura dei trend dal solo catalogo e import degli originali.
-// Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard, glasgow, saveGlasgow, polar, savePolar.
+// Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard, glasgow, saveGlasgow, polar, savePolar, excluded, saveExcluded.
 // Un originale concluso non si cancella più: un file cambiato è una versione in più.
 import {isSummary} from '../engine/edf.js';
 import {buildNights,uncovered,unionIntervals} from '../engine/nights.js';
@@ -25,15 +25,20 @@ function logicalPath(path){
 }
 
 export function createArchive(backend){
+ // Le notti escluse restano nel catalogo e non si vedono: tutte le letture passano di qui.
+ const catalog=async filter=>{
+  const rows=await backend.catalog(filter),out=new Set(await backend.excluded());
+  return rows.filter(n=>!out.has(n.key));
+ };
  // Le sorgenti del ventilatore: quelle Polar non contano per notti, apparecchio e Glasgow.
  const papSources=async()=>(await backend.sources()).filter(v=>!v.path.startsWith(PREFIX));
- const cache=createCache(CACHE),polar=createPolar(backend,cache);
+ const cache=createCache(CACHE),polar=createPolar({...backend,catalog},cache);
  async function listNights(filter){
-  return (await backend.catalog(filter)).map(({key,usage,intervals,channels})=>({key,usage,intervals,channels:Object.keys(channels)}));
+  return (await catalog(filter)).map(({key,usage,intervals,channels})=>({key,usage,intervals,channels:Object.keys(channels)}));
  }
  // Righe pronte per movingMean. Un valore assente è null, mai zero.
  async function getTrend(filter,metrics,{excludeZeros=false}={}){
-  const nights=await backend.catalog(filter),band=metrics.some(m=>m.startsWith('polar:'))?await polar.rows():[];
+  const nights=await catalog(filter),band=metrics.some(m=>m.startsWith('polar:'))?await polar.rows():[];
   const value=(night,metric)=>{
    if(metric==='usage')return night.usage;
    if(metric==='polar:hr')return polar.nightMean(band,night.key,'meanHR','hrCount');
@@ -161,11 +166,14 @@ export function createArchive(backend){
    // Cambia Glasgow solo un file che può contenere il flusso: PLD, SAD, EVE, CSL e STR non ne hanno.
    const stale=[...new Set(fresh.filter(f=>!f.parsed&&!NO_FLOW.test(f.path)).flatMap(f=>[...f.keys,...f.previous?.keys??[]]))];
    const {device}=buildNights(fresh.filter(f=>f.tags).map(f=>({path:f.path,imported:0,tags:f.tags})));
+   // Letto prima della conclusione: dopo, un errore direbbe fallito un import già salvato.
+   const out=new Set(await backend.excluded());
    // L'unico passo che rende visibile ciò che è nuovo.
    await backend.commit(operation,{expected:state.revision,device:device==='PAP'&&state.device||device,serial:serial||state.serial,imported,stale,
     sources:added.map(({path,keys})=>({path,keys}))},nights);
-   const updated=nights.filter(n=>before.has(n.key)).length;
-   return {added:nights.length-updated,updated};
+   // Le escluse si aggiornano lo stesso, ma non contano tra le nuove o aggiornate.
+   const seen=nights.filter(n=>!out.has(n.key)),updated=seen.filter(n=>before.has(n.key)).length;
+   return {added:seen.length-updated,updated,excluded:nights.length-seen.length};
   }catch(e){
    await backend.discard(operation).catch(()=>{});
    throw e?.name==='QuotaExceededError'?fail('NO_SPACE','Spazio insufficiente nel browser.'):e;
@@ -183,7 +191,7 @@ export function createArchive(backend){
    errors.push(...found.errors);
    try{
     if(!found.fresh.length&&!state.revision)throw fail('NO_NIGHTS','Nessuna notte leggibile nella cartella scelta.');
-    const nights=found.fresh.length?await store(state,stored,found.fresh,serial,onProgress):{added:0,updated:0};
+    const nights=found.fresh.length?await store(state,stored,found.fresh,serial,onProgress):{added:0,updated:0,excluded:0};
     return {...nights,saved:found.fresh.length,replaced:found.fresh.filter(f=>f.previous).length,present:found.present,ignored,empty:found.empty,errors};
    }catch(e){
     if(e.code==='NO_NIGHTS')e.errors=errors;
@@ -228,7 +236,7 @@ export function createArchive(backend){
  // Calcola e salva le notti con flusso senza risultato, dalla più recente. onNight riceve {key, result} oppure {key, error}.
  async function analyzeGlasgow(onNight){
   const {revision}=await backend.state(),done=new Set((await getGlasgow()).map(r=>r.key));
-  const nights=(await backend.catalog()).filter(n=>n.channels['Flow.40ms']&&!done.has(n.key)).reverse();
+  const nights=(await catalog()).filter(n=>n.channels['Flow.40ms']&&!done.has(n.key)).reverse();
   if(!nights.length)return;
   const files=latest((await papSources()).filter(v=>!isSummary(v.name)&&!NO_FLOW.test(v.path)));
   for(const {key,channels} of nights){
@@ -247,7 +255,7 @@ export function createArchive(backend){
  let revision=null,files=[],summaries=[];
  async function openNight(key,signal){
   const found=cache.get(key);if(found)return found;
-  const from=revision,[entry]=await backend.catalog({from:key,to:key});
+  const from=revision,[entry]=await catalog({from:key,to:key});
   if(!entry)throw fail('NO_NIGHT',`La notte ${key} non è nell'archivio.`);
   const {own,missing}=await originals(key,files,signal),night=buildNight(key,own),channels=night?.channels??{};
   // Asse e uso vengono dal catalogo: un originale perso non li cambia. Il primo segnale è quello che dà gli intervalli, come in buildNights.
@@ -330,6 +338,18 @@ export function createArchive(backend){
  const writing=run=>navigator.locks.request(backend.lock,run);
  const importPolar=(files,options,{onProgress}={})=>writing(()=>polar.add(files,options,onProgress));
  const hidePolar=id=>writing(()=>polar.hide(id));
+ const getExcluded=async()=>(await backend.excluded()).sort();
+ const excludeNight=key=>writing(async()=>{
+  const {revision}=await backend.state();
+  // Già esclusa, per esempio da un'altra scheda: non è un errore.
+  if((await backend.excluded()).includes(key))return;
+  if(!(await catalog({from:key,to:key})).length)throw fail('NO_NIGHT',`La notte ${key} non è nell'archivio.`);
+  await backend.saveExcluded(revision,key,true);
+ });
+ const restoreNight=key=>writing(async()=>{
+  const {revision}=await backend.state();
+  if((await backend.excluded()).includes(key))await backend.saveExcluded(revision,key,false);
+ });
 
- return {previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ return {previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }

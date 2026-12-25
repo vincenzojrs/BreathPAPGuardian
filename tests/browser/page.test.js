@@ -92,16 +92,106 @@ for (const name of Object.keys(BACKENDS)) test(`${name}: import dalla cartella, 
     assert.equal(reads.workers, 0);
     // Oltre ai file dell'app, solo stato, catalogo e risultati salvati: nessun originale.
     assert.deepEqual([...new Set(requests.filter(r => r.includes('/api/')))].sort(),
-      name === 'browser' ? ['GET /api/status'] : ['GET /api/catalog', 'GET /api/glasgow', 'GET /api/polar', 'GET /api/status']);
+      name === 'browser' ? ['GET /api/status'] : ['GET /api/catalog', 'GET /api/excluded', 'GET /api/glasgow', 'GET /api/polar', 'GET /api/status']);
     assert.ok(requests.every(r => r.startsWith('GET ')));
     if (name === 'browser') {
       assert.ok(reads.stores.includes('catalog'));
-      assert.deepEqual(reads.stores.filter(s => !['catalog', 'meta', 'glasgow', 'polar'].includes(s)), []);
+      assert.deepEqual(reads.stores.filter(s => !['catalog', 'excluded', 'meta', 'glasgow', 'polar'].includes(s)), []);
       assert.match(await page.locator('#where').textContent(), /in questo browser/);
     } else {
       assert.deepEqual(reads.stores, []);
       assert.ok((await page.locator('#where').textContent()).includes(fs.realpathSync(env.server.dir)));
     }
+    assert.deepEqual(errors, []);
+  } finally { await env.close(); }
+});
+
+for (const name of Object.keys(BACKENDS)) test(`${name}: escludere una notte dalla sua vista, reimportare la scheda e ripristinarla`, async () => {
+  const env = await BACKENDS[name](browser);
+  try {
+    const page = await env.context.newPage();
+    const errors = [], questions = [];
+    let answer = false;
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('dialog', dialog => { questions.push(dialog.message()); return answer ? dialog.accept() : dialog.dismiss(); });
+    const status = pattern => page.waitForFunction(source => new RegExp(source).test(document.getElementById('status').textContent), pattern.source);
+    const pick = async () => { await page.locator('#folder:enabled').setInputFiles(card); await status(/Importate/); };
+    const openLast = async () => {
+      await page.locator('#chart').focus();
+      await page.keyboard.press('End');
+      await page.locator('#open-night').click();
+      await page.locator('#night-exclude:enabled').waitFor();
+    };
+    await page.goto(env.origin + '/app/');
+    await pick();
+    const first = await rows(page);
+    assert.equal(await page.locator('#excluded').isVisible(), false);
+
+    await openLast();
+    await page.locator('#night-exclude').click();
+    assert.match(questions[0], /^Escludere la notte del 2026-12-20\?.*reimportando la scheda SD.*restano nell'archivio/);
+    // Annullata la conferma non cambia nulla.
+    assert.equal(await page.locator('#night').isVisible(), true);
+
+    answer = true;
+    await page.locator('#night-exclude').click();
+    await status(/Notte del 2026-12-20 esclusa/);
+    assert.equal(await page.locator('#night').isVisible(), false);
+    assert.deepEqual(await rows(page), first.slice(1));
+    assert.equal(await page.locator('#excluded legend').textContent(), 'Notti escluse (1)');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Ripristina');
+
+    await page.reload();
+    await page.locator('#excluded:visible').waitFor();
+    await pick();
+    assert.deepEqual(await rows(page), first.slice(1));
+    // Tutte escluse: l'elenco resta raggiungibile.
+    await openLast();
+    await page.locator('#night-exclude').click();
+    await status(/Notte del 2026-12-19 esclusa/);
+    assert.equal(await page.locator('#nights').isVisible(), false);
+    assert.equal(await page.locator('#excluded legend').textContent(), 'Notti escluse (2)');
+
+    await page.getByRole('button', {name: 'Ripristina la notte del 2026-12-20'}).click();
+    await status(/Notte del 2026-12-20 ripristinata/);
+    assert.deepEqual(await rows(page), first.slice(0, 1));
+    await page.getByRole('button', {name: 'Ripristina la notte del 2026-12-19'}).click();
+    await status(/Notte del 2026-12-19 ripristinata/);
+    assert.deepEqual(await rows(page), first);
+    assert.equal(await page.locator('#excluded').isVisible(), false);
+
+    // La scheda cambia una notte esclusa: l'import lo dice.
+    await openLast();
+    await page.locator('#night-exclude').click();
+    await status(/Notte del 2026-12-20 esclusa/);
+    const more = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sd3-'));
+    fs.cpSync(card, more, {recursive: true});
+    fs.writeFileSync(path.join(more, 'DATALOG/20261220/20261221_030000_PLD.edf'), therapyFile('PLD', 0, Date.UTC(2026, 11, 21, 3), 60));
+    await page.locator('#folder:enabled').setInputFiles(more);
+    await status(/aggiornate 0.*1 resta esclusa\./);
+    fs.rmSync(more, {recursive: true, force: true});
+
+    // Finché la pagina si avvia i comandi sono spenti.
+    if (name === 'portatile') {
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route('**/api/glasgow', async route => { await held; await route.continue(); });
+      await page.reload();
+      await page.locator('#excluded:visible').waitFor();
+      assert.equal(await page.getByRole('button', {name: /Ripristina/}).isDisabled(), true);
+      release();
+    }
+    await page.getByRole('button', {name: 'Ripristina la notte del 2026-12-20'}).click();
+    await status(/Notte del 2026-12-20 ripristinata/);
+
+    // Un errore si dice e la notte resta.
+    await openLast();
+    await page.evaluate(() => { IDBDatabase.prototype.transaction = () => { throw Error('guasto'); }; });
+    await env.server?.stop();
+    await page.locator('#night-exclude').click();
+    await status(/guasto|non risponde/);
+    assert.equal(await page.locator('#night').isVisible(), true);
+    assert.equal(await page.locator('#night-exclude').isEnabled(), true);
     assert.deepEqual(errors, []);
   } finally { await env.close(); }
 });
