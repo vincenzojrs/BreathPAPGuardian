@@ -18,7 +18,8 @@ const NO_FLOW=/_(PLD|SAD|EVE|CSL)\.EDF$/;
 const CACHE=64*1024*1024;
 // Un allegato passa intero in memoria.
 export const MEDIA_LIMIT=200*1024*1024;
-const MEDIA_TYPE=/^(image|audio|video)\//;
+// Senza SVG e altri XML: aperti da soli eseguono il loro codice con i dati dell'app.
+const MEDIA_TYPE=/^(image|audio|video)\/(?!.*(svg|xml))/i;
 
 export const fail=(code,message,errors=[])=>Object.assign(Error(message),{code,errors});
 // Percorso logico come nella v1: da DATALOG o SETTINGS in giù, maiuscolo.
@@ -370,7 +371,7 @@ export function createArchive(backend){
   for(const item of media){
    if(!(item instanceof Blob)){listed.push(item);continue;}
    if(item.size>MEDIA_LIMIT)throw fail('TOO_LARGE',`${item.name}: un allegato arriva al massimo a ${MEDIA_LIMIT/1048576} MB.`);
-   if(!MEDIA_TYPE.test(item.type))throw fail('BAD_MEDIA',`${item.name}: si possono allegare solo immagini, audio e video.`);
+   if(!MEDIA_TYPE.test(item.type))throw fail('BAD_MEDIA',`${item.name}: si possono allegare solo immagini, audio e video. Gli SVG non sono accettati.`);
    const sha256=await hash(await item.arrayBuffer());
    files.set(sha256,item);
    listed.push({name:item.name,type:item.type,size:item.size,sha256});

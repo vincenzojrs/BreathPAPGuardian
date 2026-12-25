@@ -1234,7 +1234,9 @@ both('note non valide, troppo grandi o di un tipo diverso non si salvano', async
   await importFiles(page, sample());
   for (const [change, code] of [[note({night: '2027-01-01'}), 'NO_NIGHT'], [note({end: T0}), 'BAD_NOTE'], [note({start: T0 - 86400000}), 'BAD_NOTE'],
     [note({end: T0 + 86400000}), 'BAD_NOTE'], [note({title: ' ', text: ''}), 'BAD_NOTE'],
-    [note({media: [{name: 'a.txt', type: 'text/plain', data: 'eA=='}]}), 'BAD_MEDIA']])
+    [note({media: [{name: 'a.txt', type: 'text/plain', data: 'eA=='}]}), 'BAD_MEDIA'],
+    // Un SVG aperto da solo esegue il suo codice con i dati dell'app.
+    [note({media: [{name: 'a.svg', type: 'image/svg+xml', data: 'PHN2Zy8+'}]}), 'BAD_MEDIA']])
     assert.equal((await save(page, change)).code, code, code);
   assert.equal(await page.evaluate(change => window.archive.saveAnnotation({...change,
     media: [new File([new Uint8Array(200 * 1024 * 1024 + 1)], 'grande.mp4', {type: 'video/mp4'})]}, 0).then(() => null, e => e.code), note()), 'TOO_LARGE');
