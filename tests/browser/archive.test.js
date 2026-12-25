@@ -1293,16 +1293,17 @@ both('salvare un testo non tocca gli allegati; uno perso o alterato si segnala',
     return seen.filter(name => name === 'media');
   }, first);
   assert.deepEqual([touched, requests], [[], []]);
-  const [{sha256}] = first.media;
-  if (env.name === 'browser') await page.evaluate(sha256 => new Promise(resolve => {
+  // Stessa lunghezza, byte diversi: solo l'impronta se ne accorge.
+  const [{sha256, size}] = first.media;
+  if (env.name === 'browser') await page.evaluate(([sha256, size]) => new Promise(resolve => {
     const request = indexedDB.open('sleep-guardian');
     request.onsuccess = () => {
       const tx = request.result.transaction('media', 'readwrite');
-      tx.objectStore('media').put({sha256, blob: new Blob(['altro'])});
+      tx.objectStore('media').put({sha256, blob: new Blob([new Uint8Array(size)])});
       tx.oncomplete = () => { request.result.close(); resolve(); };
     };
-  }), sha256);
-  else fs.writeFileSync(path.join(env.server.dir, 'media', sha256), 'altro');
+  }), [sha256, size]);
+  else fs.writeFileSync(path.join(env.server.dir, 'media', sha256), Buffer.alloc(size));
   assert.equal((await bytes(page, first.media[0])).code, 'MEDIA_LOST');
   if (env.name === 'portatile') {
     fs.rmSync(path.join(env.server.dir, 'media', sha256));
