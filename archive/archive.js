@@ -8,7 +8,7 @@ import {episodes as count,displayUnit} from '../engine/stats.js';
 import {nightKeys,onlyDay,buildNight,summarizeNight,eventCounts} from '../engine/catalog.js';
 import {signalWindow,sampleAt} from '../engine/window.js';
 import {createCache} from './cache.js';
-import {createPolar,PREFIX} from './polar.js';
+import {createPolar,labelsOf,PREFIX} from './polar.js';
 import {analyzeChannel,VERSION as GLASGOW} from '../engine/glasgow.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
 import {interpret,identify,readerOf,isPhilips,encrypted} from './reader.js';
@@ -281,7 +281,7 @@ export function createArchive(backend){
   if(now!==revision){
    const versions=await papSources();
    signal?.throwIfAborted();
-   cache.clear();files=latest(versions.filter(v=>!isSummary(v.name)));summaries=versions.filter(v=>isSummary(v.name));revision=now;
+   cache.clear();polar.forget();files=latest(versions.filter(v=>!isSummary(v.name)));summaries=versions.filter(v=>isSummary(v.name));revision=now;
   }
   signal?.throwIfAborted();
  }
@@ -289,8 +289,9 @@ export function createArchive(backend){
   await renew(signal);
   // Un originale non letto si ritenta a ogni apertura.
   if(cache.get(key)?.summary.missing.length)cache.delete(key);
+  const {summary}=await openNight(key,signal),band=await polar.night(key);
   // La revisione dice se ciò che la pagina ha letto prima vale ancora.
-  return {...(await openNight(key,signal)).summary,revision};
+  return {...summary,channels:[...summary.channels,...labelsOf(band)],polar:band,revision};
  }
  // Impostazioni dell'apparecchio: dal giorno dello STR, o dalle sessioni Philips. null se non ci sono.
  async function getSettings(key,signal){
@@ -305,14 +306,17 @@ export function createArchive(backend){
    return {vendor:'ResMed',settings:night.settings,summary:night.summary};
   }catch(e){signal?.throwIfAborted();throw Error(`${source.path}: ${e.message}`);}
  }
+ async function channelOf(key,label,start,end,signal){
+  if(label.startsWith('polar:'))return polar.channel(key,label,start,end,signal);
+  const {channels}=await openNight(key,signal);
+  return channels[label]??{segments:[]};
+ }
  async function getSignalWindow(key,label,start,end,pixels,signal){
   signal?.throwIfAborted();
-  const {channels}=await openNight(key,signal);
-  return signalWindow(channels[label]??{segments:[]},start,end,pixels);
+  return signalWindow(await channelOf(key,label,start,end,signal),start,end,pixels);
  }
  async function getSamples(key,labels,time){
-  const {channels}=await openNight(key);
-  return labels.map(label=>channels[label]?sampleAt(channels[label],time):null);
+  return Promise.all(labels.map(async label=>sampleAt(await channelOf(key,label,time,time),time)));
  }
 
  // Una scrittura per volta, come l'import della scheda.

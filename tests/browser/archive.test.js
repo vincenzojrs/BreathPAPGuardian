@@ -11,6 +11,7 @@ const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
 const {writePolar} = require('../synthetic/polar.js');
 const {zip} = require('../synthetic/zip.js');
+const S = require('../synthetic/signals.js');
 const {writeEVE} = require('../synthetic/edf.js');
 const {brp, expected} = require('../synthetic/flow.js');
 const {chunk, summary} = require('../synthetic/philips.js');
@@ -999,4 +1000,32 @@ both('il trend Polar è la media per notte, pesata sui campioni di tutte le regi
   assert.deepEqual(trend.units, {'polar:hr': 'bpm', 'polar:rmssd': 'ms'});
   assert.deepEqual(trend.rows[0], {key: '2026-12-19', 'polar:hr': null, 'polar:rmssd': null});
   assert.deepEqual(trend.rows[1], {key: '2026-12-20', 'polar:hr': (540 * 60 + 60 * 90) / 600, 'polar:rmssd': 32});
+});
+
+const read = (page, label, from, to) => page.evaluate(async ([label, from, to]) => {
+  const found = await window.archive.getSignalWindow('2026-12-20', label, from, to, 100000);
+  return found.segments.map(s => ({times: Array.from(s.times), values: Array.from(s.values)}));
+}, [label, from, to]);
+
+both('due minuti di ECG sono i campioni originali e aprono solo i blocchi che servono', async (env, page) => {
+  await importFiles(page, sample());
+  // Un file solo di nove minuti: 70.200 campioni, cinque blocchi da 16.384.
+  await attach(page, writePolar({night: 0, start: T0 - 3600000, fragments: 1, fragmentSeconds: 540, timeZone: 'Europe/Rome'}));
+  const night = await page.evaluate(() => window.archive.getNight('2026-12-20'));
+  assert.deepEqual(night.channels.filter(c => c.label.startsWith('polar:')), [{label: 'polar:ecg', unit: 'µV'}, {label: 'polar:hr', unit: 'bpm'}, {label: 'polar:rr', unit: 'ms'}, {label: 'polar:hrv', unit: 'ms'}]);
+  assert.equal(night.polar.length, 1);
+  const asked = [];
+  env.context.on('request', request => { if (/[?&]at=/.test(request.url())) asked.push(request.url()); });
+  const segments = await read(page, 'polar:ecg', T0 + 200000, T0 + 320000);
+  assert.equal(segments.length, 1);
+  const [{times, values}] = segments;
+  // Dal campione 26.000 al 41.600, uno in più per lato.
+  assert.equal(values.length, 15603);
+  assert.deepEqual(values, Array.from({length: 15603}, (_, i) => S.sample(0, 'ecg', 25999 + i)));
+  assert.ok(Math.abs(times[1] - (T0 + 200000)) < 0.001);
+  if (env.name === 'portatile') assert.equal(asked.length, 2);
+  const [sample_, none] = await page.evaluate(t => window.archive.getSamples('2026-12-20', ['polar:hr', 'polar:ecg'], t), T0 + 600000)
+    .then(async far => [await page.evaluate(t => window.archive.getSamples('2026-12-20', ['polar:hr'], t), T0 + 200400), far]);
+  assert.deepEqual(sample_, [{time: T0 + 200000, value: 60}]);
+  assert.deepEqual(none, [null, null]);
 });

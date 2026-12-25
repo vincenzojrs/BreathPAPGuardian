@@ -10,8 +10,36 @@ export const KINDS={ecg:'µV',hr:'bpm',rr:'ms',hrv:'ms'};
 const hex=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
 const kindOf=name=>name.match(/_(\w+)\.csv$/)?.[1];
 
+const bytesOf=channel=>channel.segments.reduce((sum,s)=>sum+s.values.byteLength+s.times.byteLength+s.quality.byteLength+(s.ends?.byteLength??0),0);
+// Le etichette dei segnali presenti in una notte.
+export const labelsOf=list=>Object.entries(KINDS).filter(([kind])=>list.some(r=>r.files.some(f=>kindOf(f.name)===kind))).map(([kind,unit])=>({label:'polar:'+kind,unit}));
+
 export function createPolar(backend,cache){
  const rows=async key=>(await backend.polar()).filter(r=>!r.hidden&&(!key||r.night===key)).sort((a,b)=>a.start-b.start);
+ // Le righe della lettura in corso: il cursore le chiede a ogni movimento. forget dopo una scrittura.
+ let held=null;
+ const forget=()=>{held=null;};
+ const night=async key=>(await(held??=rows())).filter(r=>r.night===key);
+
+ async function cached(key,read){
+  let found=cache.get(key);
+  if(!found){found=await read();cache.set(key,found,bytesOf(found));}
+  return found;
+ }
+ // I segmenti di un segnale Polar di una notte attorno a [start,end]. Dell'ECG si leggono solo i blocchi che servono.
+ async function channel(key,label,start,end,signal){
+  const kind=label.slice('polar:'.length),segments=[];
+  for(const row of await night(key))for(const file of row.files){
+   if(kindOf(file.name)!==kind)continue;
+   const load=range=>backend.load(file.operation,`${PREFIX}${row.id}/${file.name}`,signal,range),name=`polar/${row.id}/${file.name}`;
+   if(kind==='ecg'){
+    const index=row.ecg.find(e=>e.name===file.name),range=selectBlocks(index,start,end);
+    if(range)segments.push(...(await cached(`${name}/${range}`,()=>readECG(index,row.zone,range,({at,length})=>load({at,length}),signal))).segments);
+   }else segments.push(...(await cached(name,async()=>(await channels({blobs:{[file.name]:new Blob([await load()])},zone:row.zone},[kind],signal))[kind])).segments);
+   signal?.throwIfAborted();
+  }
+  return {unit:KINDS[kind],polarType:kind,segments:segments.sort((a,b)=>a.start-b.start)};
+ }
 
  // Legge l'intestazione della registrazione e trova le notti che sovrappone. Non scrive nulla.
  async function inspect(files,zone){
@@ -91,5 +119,5 @@ export function createPolar(backend,cache){
   if(row)await backend.savePolar(revision,{...row,hidden:true});
  }
 
- return {rows,preview,add,hide,nightMean};
+ return {rows,night,forget,channel,preview,add,hide,nightMean};
 }

@@ -2,13 +2,30 @@
 // Ciò che serve per disegnare e leggere un tratto di segnale. Valori nell'unità mostrata, originali intatti.
 import {factor} from './stats.js';
 
+// Come nella v1: quanto lontano il cursore cerca un campione Polar.
+const NEAR={ecg:20,hr:2000,rr:2500};
+// Primo indice con times[i]>=t.
+function lower(times,t){
+ let a=0,b=times.length;
+ while(a<b){const m=a+b>>1;if(times[m]<t)a=m+1;else b=m;}
+ return a;
+}
+
 // Più di 2 campioni per pixel: minimo e massimo di ogni colonna, NaN se vuota. Altrimenti i campioni, uno in più per lato.
 // lo e hi sono la scala dei soli valori nell'intervallo, null se non ce ne sono.
-// I tratti step (Philips) durano quanto il loro intervallo: sempre valori, con quelli in corso ai bordi.
+// I tratti step (Philips, finestre HRV) durano quanto il loro intervallo: sempre valori, con quelli in corso ai bordi.
+// I segmenti con times (Polar) hanno l'orario di ogni campione: restano times, ed ends per gli intervalli.
 export function signalWindow(channel,start,end,pixels){
  const m=factor(channel.unit),parts=[],intervals=channel.segments.some(s=>s.step);let count=0,lo=Infinity,hi=-Infinity;
  for(const s of channel.segments){
   const step=s.dt*1000;
+  if(s.times){
+   // Una finestra HRV iniziata prima vale ancora.
+   let first=lower(s.times,start);while(s.ends&&first&&s.ends[first-1]>start)first--;
+   let last=lower(s.times,end);if(s.times[last]!==end)last--;
+   parts.push({s,first,last});count+=Math.max(0,last-first+1);
+   continue;
+  }
   if(s.step){parts.push({s,step,first:Math.max(0,Math.floor((start-s.start)/step)),last:Math.min(s.values.length-1,Math.ceil((end-s.start)/step)-1)});continue;}
   const first=Math.max(0,Math.ceil((start-s.start)/step)),last=Math.min(s.values.length-1,Math.floor((end-s.start)/step));
   parts.push({s,step,first,last});count+=Math.max(0,last-first+1);
@@ -20,7 +37,7 @@ export function signalWindow(channel,start,end,pixels){
   const extremes=new Float64Array(2*pixels).fill(NaN),perMs=pixels/(end-start);
   for(const {s,step,first,last} of parts)for(let i=first;i<=last;i++){
    const v=s.values[i]*m;if(!Number.isFinite(v))continue;
-   const at=2*Math.min(pixels-1,Math.floor((s.start+i*step-start)*perMs));
+   const at=2*Math.min(pixels-1,Math.floor(((s.times?s.times[i]:s.start+i*step)-start)*perMs));
    if(!(extremes[at]<=v))extremes[at]=v;
    if(!(extremes[at+1]>=v))extremes[at+1]=v;
    see(v);
@@ -31,6 +48,11 @@ export function signalWindow(channel,start,end,pixels){
  const segments=[];
  for(const {s,step,first,last} of parts){
   for(let i=first;i<=last;i++)if(Number.isFinite(s.values[i]))see(s.values[i]*m);
+  if(s.times){
+   const a=s.ends?first:Math.max(0,first-1),b=s.ends?last+1:Math.min(s.values.length,last+2);
+   if(a<b)segments.push({start:s.times[a],dt:s.dt,times:s.times.slice(a,b),...(s.ends&&{ends:s.ends.slice(a,b)}),points:channel.polarType==='rr',values:Float64Array.from(s.values.subarray(a,b),v=>v*m)});
+   continue;
+  }
   const from=s.step?first:Math.max(0,Math.ceil((start-s.start)/step)-1),to=s.step?last+1:Math.min(s.values.length,Math.floor((end-s.start)/step)+2);
   if(from>=to)continue;
   const part={start:s.start+from*step,dt:s.dt,...(s.step&&{step:true}),values:Float64Array.from(s.values.subarray(from,to),v=>v*m)},before=segments.at(-1);
@@ -44,6 +66,15 @@ export function signalWindow(channel,start,end,pixels){
 // Il campione originale più vicino, o l'intervallo in corso, come nella v1. Fuori dai tratti registrati e sui valori assenti non c'è.
 export function sampleAt(channel,time){
  for(const s of channel.segments){
+  if(s.times){
+   let i=lower(s.times,time);
+   if(s.ends){if(s.times[i]!==time)i--;if(i<0||time>=s.ends[i])continue;}
+   else{
+    if(i===s.times.length||i&&time-s.times[i-1]<s.times[i]-time)i--;
+    if(Math.abs(s.times[i]-time)>NEAR[channel.polarType])continue;
+   }
+   return Number.isFinite(s.values[i])?{time:s.times[i],value:s.values[i]*factor(channel.unit),...(s.quality?.[i]===0&&{excluded:true})}:null;
+  }
   if(time<s.start||time>=s.start+s.values.length*s.dt*1000)continue;
   const i=Math.min(s.values.length-1,(s.step?Math.floor:Math.round)((time-s.start)/1000/s.dt));
   return Number.isFinite(s.values[i])?{time:s.start+i*s.dt*1000,value:s.values[i]*factor(channel.unit)}:null;
