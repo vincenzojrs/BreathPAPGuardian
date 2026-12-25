@@ -12,6 +12,8 @@ export function createPolarImport({run,status,busy,done,failed}){
  const inputs=[$('polar-files'),$('polar-folder')];
  const ask=(method,options,progress)=>run('polar-worker.js',{method,files,options},progress);
  const close=()=>{turn++;files=[];found=null;$('polar-preview').hidden=true;};
+ // Durante l'import la scelta è fatta: non si annulla e non si cambia.
+ const lock=value=>{for(const id of ['polar-confirm','polar-cancel','polar-zone','polar-night'])$(id).disabled=value;};
 
  async function look(){
   const mine=++turn;
@@ -28,7 +30,7 @@ export function createPolarImport({run,status,busy,done,failed}){
  }
  for(const input of inputs)input.onchange=()=>{
   if(!input.files.length)return;
-  files=[...input.files];input.value='';
+  files=[...input.files];input.value='';lock(false);
   $('polar-zone').value=savedZone();$('polar-times').textContent='';$('polar-night').replaceChildren();$('polar-preview').hidden=false;
   look();
  };
@@ -36,13 +38,13 @@ export function createPolarImport({run,status,busy,done,failed}){
  $('polar-cancel').onclick=()=>{close();status('');};
  $('polar-confirm').onclick=async()=>{
   const night=$('polar-night').value,zone=found.zone;
-  busy();$('polar-confirm').disabled=true;
+  busy();lock(true);
   try{
    await ask('importPolar',{zone,night},({done,total})=>status(`Import Polar: file ${done+1} di ${total}. Tieni aperta la pagina.`));
    try{localStorage.setItem(ZONE,zone);}catch{}
    close();
    await done(`Registrazione Polar collegata alla notte del ${night}.`);
-  }catch(e){$('polar-confirm').disabled=false;failed(polarText(e.message));}
+  }catch(e){lock(false);failed(polarText(e.message));}
  };
  return {disabled(value){for(const input of inputs)input.disabled=value;}};
 }

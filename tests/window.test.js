@@ -134,3 +134,10 @@ test('le finestre HRV durano fino alla loro fine, e senza valore non sono zero',
   assert.equal(sampleAt(channel, 300000), null);
   assert.equal(sampleAt(channel, 900000), null);
 });
+
+test('tra due file Polar vicini il cursore prende il campione più vicino, non il primo entro la tolleranza', () => {
+  const [a] = irregular('hr', [58000, 59000], [60, 60]).segments, [b] = irregular('hr', [60000, 61000], [90, 90]).segments;
+  const channel = {unit: 'bpm', polarType: 'hr', segments: [a, b]};
+  assert.deepEqual(sampleAt(channel, 60000), {time: 60000, value: 90});
+  assert.deepEqual(sampleAt(channel, 59400), {time: 59000, value: 60});
+});

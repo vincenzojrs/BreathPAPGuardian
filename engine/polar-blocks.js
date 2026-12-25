@@ -25,8 +25,11 @@ export async function packECG(blob,zone,rows=ROWS){
  let from=0,at=0;
  for(let row=0;row<times.length;row+=rows){
   const count=Math.min(rows,times.length-row),end=ends[row+count],raw=bytes.subarray(from,end);
-  const packed=await through(raw,new CompressionStream('deflate'));
-  blocks.push({at,length:packed.byteLength,sha256:await hex(raw),first:times[row],last:times[row+count-1]});
+  const packed=await through(raw,new CompressionStream('deflate')),sha256=await hex(raw);
+  // L'ECG resta solo compresso: prima di salvarlo si controlla che torni identico.
+  const back=await through(packed,new DecompressionStream('deflate')).catch(()=>null);
+  if(!back||await hex(back)!==sha256)throw Error('ECG: la compressione non restituisce l\'originale. Niente è stato salvato.');
+  blocks.push({at,length:packed.byteLength,sha256,first:times[row],last:times[row+count-1]});
   parts.push(packed);from=end;at+=packed.byteLength;
  }
  const line=i=>bytes.subarray(ends[i-1],ends[i]);

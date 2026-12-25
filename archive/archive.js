@@ -316,7 +316,14 @@ export function createArchive(backend){
   return signalWindow(await channelOf(key,label,start,end,signal),start,end,pixels);
  }
  async function getSamples(key,labels,time){
-  return Promise.all(labels.map(async label=>sampleAt(await channelOf(key,label,time,time),time)));
+  return Promise.all(labels.map(async label=>{
+   try{return sampleAt(await channelOf(key,label,time,time),time);}
+   catch(e){
+    // Un originale della fascia che non si legge non spegne il cursore degli altri segnali: il suo grafico dice perché.
+    if(!label.startsWith('polar:')||e.code==='SERVER_GONE')throw e;
+    return null;
+   }
+  }));
  }
 
  // Una scrittura per volta, come l'import della scheda.

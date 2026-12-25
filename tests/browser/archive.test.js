@@ -1029,3 +1029,15 @@ both('due minuti di ECG sono i campioni originali e aprono solo i blocchi che se
   assert.deepEqual(sample_, [{time: T0 + 200000, value: 60}]);
   assert.deepEqual(none, [null, null]);
 });
+
+only('browser', 'un errore momentaneo sulle righe Polar non blocca le notti', async (env, page) => {
+  await importFiles(page, sample());
+  await attach(page, band());
+  const failed = await page.evaluate(async () => {
+    const all = IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll = function (...args) { if (this.name === 'polar') { IDBObjectStore.prototype.getAll = all; throw Error('intoppo'); } return all.apply(this, args); };
+    return window.archive.getNight('2026-12-20').then(() => false, () => true);
+  });
+  assert.equal(failed, true);
+  assert.equal((await page.evaluate(() => window.archive.getNight('2026-12-20'))).polar.length, 1);
+});

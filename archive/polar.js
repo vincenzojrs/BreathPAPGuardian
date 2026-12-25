@@ -19,7 +19,7 @@ export function createPolar(backend,cache){
  // Le righe della lettura in corso: il cursore le chiede a ogni movimento. forget dopo una scrittura.
  let held=null;
  const forget=()=>{held=null;};
- const night=async key=>(await(held??=rows())).filter(r=>r.night===key);
+ const night=async key=>(await(held??=rows().catch(e=>{forget();throw e;}))).filter(r=>r.night===key);
 
  async function cached(key,read){
   let found=cache.get(key);
@@ -31,7 +31,7 @@ export function createPolar(backend,cache){
   const kind=label.slice('polar:'.length),segments=[];
   for(const row of await night(key))for(const file of row.files){
    if(kindOf(file.name)!==kind)continue;
-   const load=range=>backend.load(file.operation,`${PREFIX}${row.id}/${file.name}`,signal,range),name=`polar/${row.id}/${file.name}`;
+   const load=range=>backend.load(file.operation,`${PREFIX}${row.id}/${file.name}`,signal,range),name=`polar/${row.id}/${file.name}/${file.operation}/${row.zone}`;
    if(kind==='ecg'){
     const index=row.ecg.find(e=>e.name===file.name),range=selectBlocks(index,start,end);
     if(range)segments.push(...(await cached(`${name}/${range}`,()=>readECG(index,row.zone,range,({at,length})=>load({at,length}),signal))).segments);

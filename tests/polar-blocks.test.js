@@ -58,3 +58,15 @@ test('un campo su più righe non si divide in blocchi', async () => {
   const bytes = Buffer.from(HEADER + '\n' + `${T},1,"1\n2"` + '\n');
   await assert.rejects(() => pack(bytes), /righe/);
 });
+
+test('se la compressione guasta un blocco l\'import si ferma prima di salvarlo', async t => {
+  const real = globalThis.CompressionStream;
+  t.after(() => { globalThis.CompressionStream = real; });
+  globalThis.CompressionStream = class {
+    constructor(format) {
+      const inner = new real(format), broken = new TransformStream({transform(chunk, out) { const copy = chunk.slice(); copy[copy.length - 1] ^= 1; out.enqueue(copy); }});
+      return {writable: inner.writable, readable: inner.readable.pipeThrough(broken)};
+    }
+  };
+  await assert.rejects(() => pack(file('\n')), /compress/);
+});

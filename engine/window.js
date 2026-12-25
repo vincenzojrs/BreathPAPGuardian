@@ -65,19 +65,25 @@ export function signalWindow(channel,start,end,pixels){
 
 // Il campione originale più vicino, o l'intervallo in corso, come nella v1. Fuori dai tratti registrati e sui valori assenti non c'è.
 export function sampleAt(channel,time){
+ const found=(s,i)=>Number.isFinite(s.values[i])?{time:s.times[i],value:s.values[i]*factor(channel.unit),...(s.quality?.[i]===0&&{excluded:true})}:null;
+ // Ogni file Polar è un segmento: tra quelli entro la tolleranza vale il campione più vicino.
+ let best=null,away=NEAR[channel.polarType]??0;
  for(const s of channel.segments){
   if(s.times){
    let i=lower(s.times,time);
-   if(s.ends){if(s.times[i]!==time)i--;if(i<0||time>=s.ends[i])continue;}
-   else{
-    if(i===s.times.length||i&&time-s.times[i-1]<s.times[i]-time)i--;
-    if(Math.abs(s.times[i]-time)>NEAR[channel.polarType])continue;
+   if(s.ends){
+    if(s.times[i]!==time)i--;
+    if(i<0||time>=s.ends[i])continue;
+    return found(s,i);
    }
-   return Number.isFinite(s.values[i])?{time:s.times[i],value:s.values[i]*factor(channel.unit),...(s.quality?.[i]===0&&{excluded:true})}:null;
+   if(i===s.times.length||i&&time-s.times[i-1]<s.times[i]-time)i--;
+   const distance=Math.abs(s.times[i]-time);
+   if(distance<=away){away=distance;best=found(s,i);}
+   continue;
   }
   if(time<s.start||time>=s.start+s.values.length*s.dt*1000)continue;
   const i=Math.min(s.values.length-1,(s.step?Math.floor:Math.round)((time-s.start)/1000/s.dt));
   return Number.isFinite(s.values[i])?{time:s.start+i*s.dt*1000,value:s.values[i]*factor(channel.unit)}:null;
  }
- return null;
+ return best;
 }

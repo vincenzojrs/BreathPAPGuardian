@@ -778,7 +778,28 @@ test('un originale della fascia perso si dice nel suo grafico, gli altri restano
     await settle(page);
     assert.ok(await curve(page, 'Press.2s', 0.5));
     assert.equal(await curve(page, 'polar:ecg', 0.2), null);
+    // Il cursore degli altri segnali funziona ancora.
+    const shown = await hover(page, 'Press.2s', 0.5);
+    assert.match(shown['Press.2s'], /IPAP 6 cmH2O/);
+    assert.match(shown['polar:hr'], /60 bpm$/);
+    assert.match(shown['polar:ecg'], /nessun dato$/);
     assert.equal(await text(page, 'night-status'), '');
+  });
+});
+
+test('durante l\'import della fascia non si annulla e il fuso non cambia', async () => {
+  await withNights('browser', async (page, env) => {
+    const remove = await attachBand(page, env);
+    const during = await page.evaluate(() => {
+      document.getElementById('polar-confirm').click();
+      return ['polar-confirm', 'polar-cancel', 'polar-zone', 'polar-night'].map(id => document.getElementById(id).disabled);
+    });
+    assert.deepEqual(during, [true, true, true, true]);
+    await linked(page);
+    remove();
+    const again = await attachBand(page, env);
+    for (const id of ['polar-cancel', 'polar-zone', 'polar-night']) assert.ok(await page.locator('#' + id).isEnabled(), id);
+    again();
   });
 });
 
