@@ -30,8 +30,11 @@ export function signalWindow(channel,start,end,pixels){
   const first=Math.max(0,Math.ceil((start-s.start)/step)),last=Math.min(s.values.length-1,Math.floor((end-s.start)/step));
   parts.push({s,step,first,last});count+=Math.max(0,last-first+1);
  }
- const see=v=>{if(v<lo)lo=v;if(v>hi)hi=v;};
- const scale=()=>lo>hi?{lo:null,hi:null}:{lo,hi};
+ // Dei sensori i campioni esclusi non allargano la scala; se sono tutti esclusi si vedono comunque.
+ let low=Infinity,high=-Infinity;
+ const see=(v,excluded)=>{if(excluded){if(v<low)low=v;if(v>high)high=v;}else{if(v<lo)lo=v;if(v>hi)hi=v;}};
+ const out=(s,i)=>channel.sensor&&s.quality[i]===0;
+ const scale=()=>lo<=hi?{lo,hi}:low<=high?{lo:low,hi:high}:{lo:null,hi:null};
 
  if(!intervals&&count>2*pixels){
   const extremes=new Float64Array(2*pixels).fill(NaN),perMs=pixels/(end-start);
@@ -40,17 +43,17 @@ export function signalWindow(channel,start,end,pixels){
    const at=2*Math.min(pixels-1,Math.floor(((s.times?s.times[i]:s.start+i*step)-start)*perMs));
    if(!(extremes[at]<=v))extremes[at]=v;
    if(!(extremes[at+1]>=v))extremes[at+1]=v;
-   see(v);
+   see(v,out(s,i));
   }
   return {...scale(),extremes};
  }
 
  const segments=[];
  for(const {s,step,first,last} of parts){
-  for(let i=first;i<=last;i++)if(Number.isFinite(s.values[i]))see(s.values[i]*m);
+  for(let i=first;i<=last;i++)if(Number.isFinite(s.values[i]))see(s.values[i]*m,out(s,i));
   if(s.times){
    const a=s.ends?first:Math.max(0,first-1),b=s.ends?last+1:Math.min(s.values.length,last+2);
-   if(a<b)segments.push({start:s.times[a],dt:s.dt,times:s.times.slice(a,b),...(s.ends&&{ends:s.ends.slice(a,b)}),points:channel.polarType==='rr',values:Float64Array.from(s.values.subarray(a,b),v=>v*m)});
+   if(a<b)segments.push({start:s.times[a],dt:s.dt,times:s.times.slice(a,b),...(s.ends&&{ends:s.ends.slice(a,b)}),points:!!channel.points||channel.polarType==='rr',values:Float64Array.from(s.values.subarray(a,b),v=>v*m)});
    continue;
   }
   const from=s.step?first:Math.max(0,Math.ceil((start-s.start)/step)-1),to=s.step?last+1:Math.min(s.values.length,Math.floor((end-s.start)/step)+2);
@@ -67,7 +70,7 @@ export function signalWindow(channel,start,end,pixels){
 export function sampleAt(channel,time){
  const found=(s,i)=>Number.isFinite(s.values[i])?{time:s.times[i],value:s.values[i]*factor(channel.unit),...(s.quality?.[i]===0&&{excluded:true})}:null;
  // Ogni file Polar è un segmento: tra quelli entro la tolleranza vale il campione più vicino.
- let best=null,away=NEAR[channel.polarType]??0;
+ let best=null,away=channel.near??NEAR[channel.polarType]??0;
  for(const s of channel.segments){
   if(s.times){
    let i=lower(s.times,time);

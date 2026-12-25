@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const {writeManifest, writeLogger, sha256, csv} = require('./synthetic/sensor.js');
+const {zip} = require('./synthetic/zip.js');
+
+const ROOT = path.resolve(__dirname, '..');
+
+// Il validatore del produttore, da riga di comando, su una cartella o uno ZIP.
+function validate(t, files, asZip = false) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sensor-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  let target = dir;
+  if (asZip) { target = path.join(dir, 'registrazione.zip'); fs.writeFileSync(target, zip(files)); }
+  else for (const f of files) fs.writeFileSync(path.join(dir, f.path), f.data);
+  const run = spawnSync('python3', [path.join(ROOT, 'tools/validate_sensor.py'), target], {encoding: 'utf8'});
+  return {code: run.status, out: run.stdout};
+}
+const edit = change => writeManifest({change: m => { change(m); return m; }});
+// Sostituisce la serie e ricalcola l'impronta, così l'unico difetto è quello voluto.
+function withSeries(lines, rows) {
+  const data = csv(lines), files = writeManifest({change: m => { m.channels[0].files[0] = {path: 'masseter.csv', sha256: sha256(data), rows}; return m; }});
+  files[1].data = data;
+  return files;
+}
+
+test('il validatore accetta una registrazione valida, in cartella e in ZIP', t => {
+  for (const asZip of [false, true]) assert.deepEqual(validate(t, writeManifest(), asZip), {code: 0, out: 'valido\n'});
+});
+
+test('il validatore dice cosa non va, una riga per problema', t => {
+  const cases = [
+    [edit(m => { m.version = 2; }), /versione non supportata/],
+    [edit(m => { m.format = 'altro'; }), /non è un manifest/],
+    [edit(m => { delete m.time_zone; }), /time_zone/],
+    [edit(m => { m.channels[0].files[0].sha256 = '0'.repeat(64); }), /impronta/],
+    [edit(m => { m.channels[0].files[0].rows = 7; }), /attese 7 righe, trovate 6/],
+    [edit(m => { m.channels[0].files[0].path = '../x.csv'; }), /percorso/],
+    [edit(m => { m.channels[0].files[0].path = 'assente.csv'; }), /file mancante/],
+    [edit(m => { m.channels[0].kind = 'regular'; }), /non ancora supportato/],
+    [withSeries(['timestamp_unix_ns,value', '1766000000000.5,1'], 1), /riga 2: .*intero/],
+    [withSeries(['timestamp_unix_ns,value', '2,1', '1,1'], 2), /riga 3: .*torna indietro/],
+    [withSeries(['timestamp_unix_ns,value', '1,1,7'], 1), /riga 2: .*colonne/],
+    [withSeries(['timestamp_unix_ns,value', '1,abc'], 1), /riga 2: .*numero/],
+    [withSeries(['time,value', '1,1'], 1), /colonne/],
+  ];
+  for (const [files, pattern] of cases) {
+    const {code, out} = validate(t, files);
+    assert.equal(code, 1, String(pattern));
+    assert.match(out, pattern);
+  }
+});
+
+const read = (files, options) => import('../engine/sensor.js').then(m => m.readSensor(files.map(f => new File([f.data], f.path)), options));
+// 2026-12-10 21:00 UTC sono le 22:00 sull'orologio a Roma.
+const WALL = Date.UTC(2026, 11, 10, 22);
+const offsets = times => Array.from(times, t => t - times[0]);
+
+test('il manifest dà punti, scala e eventi sull\'orologio PAP', async () => {
+  const got = await read(writeManifest(), {});
+  assert.deepEqual([got.kind, got.zone, got.start - WALL, got.needsStart, got.anchor.kind], ['manifest', 'Europe/Rome', 0, false, 'absolute']);
+  const [emg] = got.channels;
+  assert.deepEqual([emg.name, emg.unit, emg.rate, emg.range], ['EMG massetere', 'mV', 100, [0, 3100]]);
+  assert.deepEqual([offsets(emg.times), Array.from(emg.values), emg.breaks], [[0, 10, 20, 30, 40, 50], [1380, 1381, 1382, 1383, 1384, 1385], []]);
+  assert.deepEqual(got.events.map(e => [e.type, e.time - WALL, e.value]), [['marcatore', 20, '1']]);
+});
+
+test('il manifest segnala gli stessi difetti del validatore', async () => {
+  const broken = async (files, pattern) => {
+    const [channel] = (await read(files, {})).channels;
+    assert.match(channel.error ?? channel.problems.map(p => `riga ${p.line}: ${p.message}`).join('\n'), pattern);
+  };
+  await broken(edit(m => { m.channels[0].files[0].sha256 = '0'.repeat(64); }), /impronta/);
+  await broken(edit(m => { m.channels[0].files[0].rows = 7; }), /attese 7 righe, trovate 6/);
+  await broken(edit(m => { m.channels[0].files[0].path = '../x.csv'; }), /percorso/);
+  await broken(edit(m => { m.channels[0].files[0].path = 'assente.csv'; }), /file mancante/);
+  await broken(edit(m => { m.channels[0].kind = 'regular'; }), /non ancora supportato/);
+  await broken(withSeries(['timestamp_unix_ns,value', '1766000000000.5,1', '1766000000001000000,1'], 2), /riga 2: .*intero/);
+  await broken(withSeries(['timestamp_unix_ns,value', '1766000000002000000,1', '1766000000001000000,1'], 2), /riga 3: .*torna indietro/);
+  await broken(withSeries(['timestamp_unix_ns,value', '1766000000001000000,1,7', '1766000000002000000,1'], 2), /riga 2: .*colonne/);
+  await broken(withSeries(['time,value', '1,1'], 1), /colonne/);
+  await assert.rejects(read(edit(m => { m.version = 2; }), {}), /versione non supportata/);
+  await assert.rejects(read(edit(m => { delete m.time_zone; }), {}), /time_zone/);
+});
+
+test('nanosecondi oltre 2^53 restano in ordine e un canale rotto non ferma gli altri', async () => {
+  const got = await read(withSeries(['timestamp_unix_ns,value', '1766000000000000001,1', '1766000000000000002,2'], 2), {});
+  assert.deepEqual([got.channels[0].problemCount, got.channels[0].values.length], [0, 2]);
+  const data = csv(['timestamp_unix_ns,value', '1766000000000000000,']);
+  const two = await read([...writeManifest({change: m => { m.channels.push({id: 'b', name: 'Vuoto', unit: 'g', kind: 'series',
+    files: [{path: 'b.csv', sha256: sha256(data), rows: 1}]}); return m; }}), {path: 'b.csv', data}], {});
+  assert.deepEqual(two.channels.map(c => !!c.error), [false, true]);
+});
+
+test('il logger retrodata dall\'ora_mac, tollera 2 ms e taglia su persi e salti di campione', async () => {
+  // ora_mac al campione 3 e scritta dopo i primi: i primi tre si retrodatano.
+  const jitter = await read(writeLogger({time: i => 6000 + i * 10 + (i > 4 ? 2 : 0)}), {zone: 'Europe/Rome'});
+  assert.deepEqual([jitter.kind, jitter.start - WALL, jitter.anchor.kind, jitter.channels[0].breaks], ['logger', 0, 'event', []]);
+  assert.deepEqual([jitter.channels[0].name, jitter.channels[0].unit, jitter.channels[0].rate], ['EMG massetere - logger sintetico', 'mV', 100]);
+  const lost = await read(writeLogger({events: [{after: 1, text: '# evento,persi,5,2'}, {after: 0, text: '# evento,marcatore,6,1'}]}), {});
+  // La riga persi è scritta prima del campione 5: il taglio cade lì.
+  assert.deepEqual([lost.channels[0].breaks, lost.events.map(e => [e.type, e.time - lost.start])], [[5], [['marcatore', 60]]]);
+  assert.match(lost.warnings.join(), /persi.*campione 5/);
+  const jump = await read(writeLogger({index: i => i > 4 ? i + 10 : i}), {});
+  assert.deepEqual(jump.channels[0].breaks, [5]);
+  const slow = await read(writeLogger({time: i => 6000 + i * 10 + (i > 4 ? 6 : 0)}), {});
+  assert.deepEqual(slow.channels[0].breaks, [5]);
+});
+
+test('logger: ora_mac assente dal campione, mancante, ripetuta', async () => {
+  // Persi 1000 campioni (10 s) da quello di ora_mac: il successivo è di 10 s dopo, l'inizio non si sposta.
+  const jump = i => i >= 3 ? i + 1000 : i;
+  const lossy = {index: jump, time: i => 6000 + jump(i) * 10};
+  const gap = await read(writeLogger(lossy), {});
+  assert.deepEqual([gap.anchor.kind, gap.start - WALL, offsets(gap.channels[0].times)[3]], ['event', 0, 10030]);
+  assert.match(gap.warnings.join(), /campione 3.*corretta di 10 s/);
+  // Anche la seconda ora_mac può cadere su un campione perso: nessuno scarto inventato.
+  const second = await read(writeLogger({...lossy, events: [{after: 7, text: `# evento,ora_mac,500,${Date.UTC(2026, 11, 10, 21) + 5000}`}]}), {});
+  assert.equal(second.anchor.deviationMs, 0);
+  // Senza frequenza non si può contare: vale il successivo, con l'avviso.
+  const unknown = await read(writeLogger(lossy), {rate: null});
+  assert.equal(unknown.start - WALL, -10000);
+  assert.match(unknown.warnings.join(), /campione 3.*anticipato/);
+  const none = await read(writeLogger({anchor: null}), {});
+  assert.deepEqual([none.needsStart, none.anchor.kind, none.start], [true, 'manual', 0]);
+  const byHand = await read(writeLogger({anchor: null}), {start: WALL + 1000});
+  assert.deepEqual([byHand.needsStart, byHand.start - WALL, offsets(byHand.channels[0].times)[7]], [false, 1000, 70]);
+  const after = await read(writeLogger({anchor: null, samples: 6, events: [{after: 5, text: `# evento,ora_mac,7,${Date.UTC(2026, 11, 10, 21)}`}]}), {});
+  assert.equal(after.needsStart, true);
+  const twice = await read(writeLogger({events: [{after: 7, text: `# evento,ora_mac,7,${Date.UTC(2026, 11, 10, 21) + 70 + 25}`}]}), {});
+  assert.equal(twice.anchor.deviationMs, 25);
+});
+
+test('logger: più canali, valore assente, colonna illeggibile, riga troncata e limiti dichiarati', async () => {
+  const two = await read(writeLogger({columns: ['mV', 'rotta', 'b'], value: i => [i === 2 ? '' : 1380 + i, 'x', i]}), {});
+  assert.deepEqual(two.channels.map(c => [c.name, !!c.error]), [['mV', false], ['rotta', true], ['b', false]]);
+  assert.ok(Number.isNaN(two.channels[0].values[2]));
+  assert.deepEqual([two.channels[0].summary.count, two.channels[0].summary.absent], [7, 1]);
+  const cut = writeLogger();
+  cut[0].data = Buffer.from(cut[0].data.toString() + '8,6080,13');
+  const truncated = await read(cut, {});
+  assert.equal(truncated.channels[0].values.length, 8);
+  assert.match(truncated.channels[0].problems[0].message, /troncata/);
+  const limited = await read(writeLogger({header: ['# minimo_valido,mV,1381', '# massimo_valido,mV,1386']}), {});
+  const [c] = limited.channels;
+  assert.deepEqual(Array.from(c.quality), [0, 0, 1, 1, 1, 1, 0, 0]);
+  assert.deepEqual(c.summary, {count: 4, excluded: 4, absent: 0, min: 1382, max: 1385, mean: 1383.5});
+  const free = (await read(writeLogger(), {})).channels[0];
+  assert.deepEqual([free.summary.excluded, free.summary.min, free.range], [0, 1380, null]);
+});
+
+test('l\'ora ripetuta sull\'orologio PAP rifiuta la registrazione', async () => {
+  // 25 ottobre 2026: alle 01:00 UTC l'ora di Roma torna da 03:00 a 02:00.
+  await assert.rejects(read(writeLogger({start: Date.UTC(2026, 9, 25, 0, 59, 59, 960), anchor: 0}), {zone: 'Europe/Rome'}), /ripetuta|torna indietro/);
+});
+
+test('il CSV semplice si mappa a mano: colonna, unità, frequenza e inizio', async () => {
+  const files = [{path: 'spo2.csv', data: csv(['secondi,spo2,quality', '0,97,1', '1,96,0', '2.5,95,1'])}];
+  const found = await read(files, {});
+  assert.deepEqual([found.kind, found.columns, found.time, found.needsStart], ['plain', ['secondi', 'spo2', 'quality'], {column: 'secondi', unit: 'rel-s'}, true]);
+  assert.deepEqual(found.channels.map(c => [c.column, c.name, c.unit]), [['spo2', 'spo2', '']]);
+  const got = await read(files, {start: WALL, rate: 1, channels: [{column: 'spo2', name: 'SpO2', unit: '%'}]});
+  assert.deepEqual([got.channels[0].name, got.channels[0].unit, got.channels[0].rate, Array.from(got.channels[0].quality)], ['SpO2', '%', 1, [1, 0, 1]]);
+  // Con 1 Hz dichiarato 1,5 s non tagliano, oltre sì.
+  assert.deepEqual([offsets(got.channels[0].times), got.channels[0].breaks], [[0, 1000, 2500], []]);
+  const unix = await read([{path: 'a.csv', data: csv(['t,v', `${WALL},1`])}], {});
+  assert.equal(unix.time.unit, 'ms');
+  await assert.rejects(read([{path: 'a.csv', data: csv(['t;v', '1;2'])}], {}), /virgola/);
+});
+
+test('l\'indice conserva tempi, valori, qualità e tagli identici', async () => {
+  const {packIndex, unpackIndex} = await import('../engine/sensor.js');
+  const got = await read(writeLogger({columns: ['mV', 'b'], value: i => [1380 + i, i === 2 ? '' : i / 3], events: [{after: 0, text: '# evento,persi,4,1'}]}), {});
+  const bytes = packIndex(got.channels), back = unpackIndex(bytes);
+  for (const [i, c] of got.channels.entries()) for (const key of ['times', 'values', 'quality', 'breaks']) assert.deepEqual(Array.from(back[i][key]), Array.from(c[key]), key);
+  assert.equal(back[0].times, back[1].times);
+  // Un solo blocco in memoria, con i valori interi a due byte.
+  assert.deepEqual([back[0].values.constructor.name, back[1].values.constructor.name], ['Int16Array', 'Float64Array']);
+  assert.equal(new Set(back.flatMap(c => [c.times.buffer, c.values.buffer, c.quality.buffer])).size, 1);
+});
+
+test('oltre 128 MB la registrazione si rifiuta', async () => {
+  const {readSensor} = await import('../engine/sensor.js');
+  await assert.rejects(readSensor([{name: 'grande.csv', size: 129 * 1048576}], {}), /128 MB/);
+});
+
+test('revisione: gli originali sono i file citati dal manifest, qualunque estensione', async () => {
+  const files = writeManifest({change: m => { m.channels[0].files[0].path = 'masseter.txt'; return m; }});
+  files[1].path = 'masseter.txt';
+  const got = await read([...files, {path: 'estraneo.csv', data: csv(['a,b'])}], {});
+  assert.deepEqual(got.files.map(f => f.name), ['events.csv', 'manifest.json', 'masseter.txt']);
+});
+
+test('revisione: un evento troncato o senza campione non si usa e si segnala', async () => {
+  for (const line of ['# evento,ora_mac,5,17662680', '# evento,marcatore,19', '# evento,ora_mac,,1766268000000']) {
+    const files = writeLogger({anchor: null});
+    files[0].data = Buffer.from(files[0].data.toString() + line + (line.includes(',,') ? '\n' : ''));
+    const got = await read(files, {});
+    assert.deepEqual([got.needsStart, got.events], [true, []], line);
+    assert.match(got.warnings.join(), /evento/, line);
+  }
+});
+
+test('revisione: un byte non UTF-8 perde solo la sua riga', async () => {
+  const files = writeLogger();
+  const data = files[0].data, at = data.indexOf('4,6040');
+  files[0].data = Buffer.concat([data.subarray(0, at), Buffer.from([0xff]), data.subarray(at)]);
+  const got = await read(files, {});
+  assert.deepEqual([got.channels[0].values.length, got.channels[0].problemCount], [7, 1]);
+});
+
+test('revisione: qualità, tempi fuori scala, limiti e frequenza errati si segnalano', async () => {
+  const spaced = await read([{path: 'a.csv', data: csv(['t,v,quality', `${WALL},1, 0`, `${WALL + 1},2,7`])}], {});
+  assert.deepEqual([Array.from(spaced.channels[0].quality), spaced.channels[0].problemCount], [[0, 0], 1]);
+  const huge = await read(withSeries(['timestamp_unix_ns,value', '1766000000000000000,1', '99999999999999999999999999,2'], 2), {});
+  assert.deepEqual([huge.channels[0].values.length, huge.channels[0].problemCount], [1, 1]);
+  for (const change of [c => { c.rate_hz = -1; }, c => { c.valid_range = [3100, 0]; }]) {
+    const [channel] = (await read(edit(m => change(m.channels[0])), {})).channels;
+    assert.match(channel.error, /rate_hz|valid_range/);
+  }
+  await assert.rejects(read(edit(m => { m.channels[0].name = 5; }), {}), /name/);
+  const data = Buffer.alloc(0);
+  const empty = await read(edit(m => { m.events = {path: 'events.csv', sha256: sha256(data), rows: 0}; }).map(f => f.path === 'events.csv' ? {path: f.path, data} : f), {});
+  assert.deepEqual([empty.channels[0].error, empty.warnings.length], [undefined, 1]);
+});
+
+test('revisione: avviso per CSV troncato; taglio nel cambio d\'ora', async () => {
+  const cut = await read([{path: 'a.csv', data: Buffer.from(`t,v\n${WALL},1380\n${WALL + 10},13`)}], {});
+  assert.match(cut.warnings.join(), /troncat/);
+  // 29 marzo 2026: alle 01:00 UTC l'ora di Roma salta dalle 2 alle 3.
+  const spring = await read(writeLogger({start: Date.UTC(2026, 2, 29, 0, 59, 59, 960), anchor: 0}), {});
+  assert.deepEqual(spring.channels[0].breaks, [4]);
+  await read(writeLogger({header: ['# minimo_valido,__proto__,5']}), {});
+  assert.equal({}.minimo_valido, undefined);
+});
+
+test('revisione: il validatore rifiuta ciò che l\'app rifiuta', t => {
+  for (const [files, pattern] of [
+    [edit(m => { m.time_zone = 'Europe/Roma'; }), /time_zone/],
+    [edit(m => { m.channels[0].name = 5; }), /name/],
+    [withSeries(['timestamp_unix_ns,value', '99999999999999999999999999,1'], 1), /intervallo/],
+    [withSeries(['timestamp_unix_ns,value', '1,"1,5"'], 1), /colonne/],
+  ]) assert.match(validate(t, files).out, pattern);
+});
+
+test('revisione: rate_hz e valid_range null valgono come assenti', async () => {
+  const [channel] = (await read(edit(m => { m.channels[0].rate_hz = null; m.channels[0].valid_range = null; }), {})).channels;
+  assert.deepEqual([channel.error, channel.rate, channel.range], [undefined, null, null]);
+});

@@ -24,3 +24,25 @@ async function* objects(blob,required=[]){
  if(!header)throw Error('Empty Polar CSV');
 }
 export {records,objects};
+// Righe fisiche a gruppi, per i CSV dei sensori: una riga guasta si segnala senza fermare le altre.
+// partial: l'ultima riga non finisce con un a capo. Un byte non UTF-8 diventa U+FFFD.
+export async function* lines(blob){
+ const reader=blob.stream().getReader(),decoder=new TextDecoder();
+ let rest='',number=0;
+ try{
+  while(true){
+   const {value,done}=await reader.read();
+   // Un gruppo del lettore può essere il file intero: si decodifica a fette.
+   for(let at=0;at<(value?.length??0)||done;at+=65536){
+    const text=rest+decoder.decode(value?.subarray(at,at+65536),{stream:!done});
+    // Un CR in fondo alla fetta può essere metà di CRLF.
+    const held=!done&&text.endsWith('\r')?1:0,parts=text.slice(0,text.length-held).split(/\r\n|\r|\n/);
+    rest=parts.pop()+'\r'.repeat(held);
+    if(parts.length)yield parts.map(line=>({number:++number,text:line}));
+    if(done)break;
+   }
+   if(done)break;
+  }
+  if(rest)yield [{number:++number,text:rest,partial:true}];
+ }finally{reader.releaseLock();}
+}

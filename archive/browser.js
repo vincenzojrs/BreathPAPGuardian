@@ -5,7 +5,7 @@ import {createArchive,fail} from './archive.js';
 const result=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
 const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('Salvataggio annullato'));});
 export async function openArchive(name='sleep-guardian'){
- const opening=indexedDB.open(name,6);let old=false;
+ const opening=indexedDB.open(name,7);let old=false;
  opening.onupgradeneeded=({oldVersion})=>{
   // Gli archivi di prova della versione 1 non si convertono e non si toccano.
   if(oldVersion===1){old=true;opening.transaction.abort();return;}
@@ -21,8 +21,11 @@ export async function openArchive(name='sleep-guardian'){
   // Versione 5: notti escluse.
   if(oldVersion<5)opening.result.createObjectStore('excluded',{keyPath:'key'});
   // Versione 6: note e loro allegati.
-  opening.result.createObjectStore('annotations',{keyPath:'id'}).createIndex('night','night');
-  opening.result.createObjectStore('media',{keyPath:'sha256'});
+  if(oldVersion<6){
+   opening.result.createObjectStore('annotations',{keyPath:'id'}).createIndex('night','night');
+   opening.result.createObjectStore('media',{keyPath:'sha256'});
+  }
+  // Versione 7: nessuno spazio nuovo, ma tra le registrazioni ci sono quelle dei sensori.
  };
  const db=await result(opening).catch(e=>{
   if(old)throw fail('ARCHIVE_OLD','L\'archivio di questo browser è di una versione di prova precedente: non viene toccato. Per ricominciare cancella i dati del sito e reimporta la scheda SD.');

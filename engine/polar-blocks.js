@@ -7,8 +7,8 @@ export const ROWS=16384;
 // Oltre ai bordi serve un campione per la linea e per il cursore.
 const MARGIN=100;
 
-const hex=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
-const through=(bytes,transform)=>new Response(new Blob([bytes]).stream().pipeThrough(transform)).arrayBuffer();
+export const hex=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+export const through=(bytes,transform)=>new Response(new Blob([bytes]).stream().pipeThrough(transform)).arrayBuffer();
 const parse=async(blob,zone,signal)=>(await channels({blobs:{'000_ecg.csv':blob},zone},['ecg'],signal)).ecg;
 
 // -> {ecg:{header, blocks:[{at, length, sha256, first, last}]}, stored, edges}. at e length sono nel file compresso.

@@ -36,11 +36,17 @@ export function checkSession(session, deviceZone){
 
 const SPECS={ecg:['ecg_uv','Polar ECG','µV'],hr:['hr_bpm','Polar heart rate','bpm'],rr:['rr_ms','Polar R–R','ms'],hrv:['rmssd_candidate_ms','Polar RMSSD (candidate)','ms']};
 const NOT_MONOTONIC='Polar timeline is not monotonic on the PAP clock; split the recording at the clock change.';
-function wallClock(zone){
- const offsets=new Map();return ns=>{
-  const integer=parseNs(ns),ms=Number(integer/1000000n)+Number(integer%1000000n)/1e6,key=Math.floor(ms/60000);
+// Da un istante UTC in ms all'orologio del fuso. Lo scarto si calcola una volta al minuto.
+export function zoneClock(zone){
+ const offsets=new Map();return ms=>{
+  const key=Math.floor(ms/60000);
   if(!offsets.has(key))offsets.set(key,localWallMilliseconds((BigInt(key)*60000000000n).toString(),zone)-key*60000);
   return ms+offsets.get(key);
+ };
+}
+function wallClock(zone){
+ const clock=zoneClock(zone);return ns=>{
+  const integer=parseNs(ns);return clock(Number(integer/1000000n)+Number(integer%1000000n)/1e6);
  };
 }
 // first e last sono gli istanti del primo e dell'ultimo campione del frammento: {ns, wall}.

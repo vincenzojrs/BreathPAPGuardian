@@ -141,3 +141,17 @@ test('tra due file Polar vicini il cursore prende il campione più vicino, non i
   assert.deepEqual(sampleAt(channel, 60000), {time: 60000, value: 90});
   assert.deepEqual(sampleAt(channel, 59400), {time: 59000, value: 60});
 });
+
+test('sensori: i campioni esclusi non allargano la scala, e il cursore li dice esclusi', () => {
+  const times = Float64Array.from([0, 10, 20], t => T + t);
+  const sensor = (quality, rate = 100) => ({unit: 'mV', sensor: true, points: !rate, near: 15,
+    segments: [{start: T, dt: 0.01, times, values: Float64Array.of(3300, 1380, 1390), quality: Uint8Array.from(quality)}]});
+  const got = signalWindow(sensor([0, 1, 1]), T, T + 20, 800);
+  assert.deepEqual([got.lo, got.hi, got.segments[0].values.length, got.segments[0].points], [1380, 1390, 3, false]);
+  assert.deepEqual([signalWindow(sensor([0, 1, 1]), T, T + 20, 1).lo, signalWindow(sensor([0, 1, 1]), T, T + 20, 1).hi], [1380, 1390]);
+  // Tutti esclusi: si vedono comunque.
+  assert.equal(signalWindow(sensor([0, 0, 0]), T, T + 20, 800).hi, 3300);
+  assert.equal(signalWindow(sensor([1, 1, 1], 0), T, T + 20, 800).segments[0].points, true);
+  assert.deepEqual(sampleAt(sensor([0, 1, 1]), T + 1), {time: T, value: 3300, excluded: true});
+  assert.equal(sampleAt(sensor([0, 1, 1]), T + 36), null);
+});

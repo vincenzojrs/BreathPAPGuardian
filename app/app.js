@@ -5,6 +5,7 @@ import {createTrend,catalogMetrics} from './trend.js';
 import {createNight,row} from './night.js';
 import {createGlasgow} from './glasgow.js';
 import {createPolarImport} from './polar.js';
+import {createSensorImport} from './sensors.js';
 import {number,duration,unitName} from './format.js';
 
 const $=id=>document.getElementById(id);
@@ -64,11 +65,12 @@ async function main(){
  $('where').textContent=archive.where;
  await show(archive);
  // Una scrittura per volta: i calcoli in sottofondo si fermano e ripartono dopo.
- const writable=value=>{$('folder').disabled=$('night-exclude').disabled=$('excluded').disabled=!value;polar.disabled(!value);};
+ const writable=value=>{$('folder').disabled=$('night-exclude').disabled=$('excluded').disabled=!value;polar.disabled(!value);sensors.disabled(!value);};
  const busy=()=>{writable(false);excluded([]);trend.stop();glasgow.stop();};
  const free=()=>writable(true);
  const failed=text=>{status(text);trend.resume();glasgow.resume();free();};
- const polar=createPolarImport({run,status,busy,failed,async done(text){await show(archive);status(text);free();}});
+ const importing={run,status,busy,failed,async done(text){await show(archive);status(text);free();}};
+ const polar=createPolarImport(importing),sensors=createSensorImport(importing);
  const write=async(run,done)=>{
   busy();
   try{await run();await show(archive);status(done);}
@@ -78,7 +80,7 @@ async function main(){
  };
  // Il comando usato sparisce: il fuoco va sul primo "Ripristina", o sulla scelta della cartella.
  const refocus=()=>($('excluded').querySelector('button')??$('folder')).focus();
- onHide=id=>write(()=>archive.hidePolar(id),'Registrazione Polar nascosta. Per ricollegarla importala di nuovo.');
+ onHide=id=>write(()=>archive.hidePolar(id),'Registrazione nascosta. Per ricollegarla importala di nuovo.');
  onExclude=async key=>{if(await write(()=>archive.excludeNight(key),`Notte del ${key} esclusa.`))refocus();};
  onRestore=async key=>{if(await write(()=>archive.restoreNight(key),`Notte del ${key} ripristinata.`))refocus();};
  free();

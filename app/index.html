@@ -19,6 +19,34 @@
     <label>Registrazione Polar (ZIP o file) <input id="polar-files" type="file" multiple accept=".zip,.csv,.json" disabled></label>
     <label>oppure la cartella <input id="polar-folder" type="file" webkitdirectory multiple disabled></label>
   </div>
+  <div class="filters">
+    <label>Dati di un sensore (CSV, ZIP o file) <input id="sensor-files" type="file" multiple accept=".zip,.csv,.json" disabled></label>
+    <label>oppure la cartella <input id="sensor-folder" type="file" webkitdirectory multiple disabled></label>
+  </div>
+  <fieldset id="sensor-preview" hidden>
+    <legend>Collegare i dati di un sensore</legend>
+    <p id="sensor-times"></p>
+    <ul id="sensor-warnings" class="warning"></ul>
+    <div class="filters">
+      <label id="sensor-zone-field">Fuso dell'orologio del ventilatore <input id="sensor-zone"></label>
+      <label id="sensor-start-field">Inizio sull'orologio del ventilatore <input id="sensor-start" type="datetime-local" step="1"></label>
+      <label id="sensor-rate-field">Campioni al secondo (vuoto: solo punti) <input id="sensor-rate" type="number" min="0" step="any"></label>
+      <label id="sensor-time-field">Colonna del tempo <select id="sensor-time"></select></label>
+      <label id="sensor-unit-field">Il tempo è <select id="sensor-time-unit">
+        <option value="ns">Unix in nanosecondi</option><option value="ms">Unix in millisecondi</option><option value="s">Unix in secondi</option>
+        <option value="rel-ms">millisecondi dall'inizio</option><option value="rel-s">secondi dall'inizio</option>
+      </select></label>
+    </div>
+    <table id="sensor-channels">
+      <thead><tr><th>Canale</th><th>Nome</th><th>Unità</th><th>Contenuto</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="filters">
+      <label>Notte <select id="sensor-night"></select></label>
+      <button id="sensor-confirm" type="button">Collega</button>
+      <button id="sensor-cancel" type="button">Annulla</button>
+    </div>
+  </fieldset>
   <fieldset id="polar-preview" hidden>
     <legend>Collegare la registrazione Polar</legend>
     <p id="polar-times"></p>
@@ -103,6 +131,11 @@
       <summary>Fascia Polar</summary>
       <ul id="polar-list"></ul>
       <p>Le medie valgono per l'intera registrazione: la FC senza i campioni senza contatto, l'RMSSD dalle sole finestre utilizzabili. Gli intervalli NN non sono verificati.</p>
+    </details>
+    <details id="night-sensors" open hidden>
+      <summary>Sensori</summary>
+      <ul id="sensor-list"></ul>
+      <p>Le medie valgono per l'intera registrazione, senza i campioni che raggiungono i limiti dichiarati.</p>
     </details>
     <details id="night-settings">
       <summary>Impostazioni dell'apparecchio</summary>

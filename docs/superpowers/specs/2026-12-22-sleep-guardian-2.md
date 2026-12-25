@@ -68,7 +68,7 @@ Sono interfacce interne ai dispositivi autorizzati. Sul server remoto circolano 
 
 ## Scambio con i sensori
 
-Accettare ancora PolarPAP v1 in cartella o ZIP. Per i produttori controllati dall'utente, proporre un formato aperto con manifest JSON versionato, esempi sintetici e validatore Python. Prima del rilascio del formato congelare lo schema con un ADR e test di conformità.
+Accettare ancora PolarPAP v1 in cartella o ZIP. Per i produttori controllati dall'utente, proporre un formato aperto con manifest JSON versionato, esempi sintetici e validatore Python. Lo schema è congelato nell'[ADR 0004](../../architecture/decisions/0004-formato-di-scambio-dei-sensori.md), con test di conformità.
 
 | Tipo | Rappresentazione |
 |---|---|

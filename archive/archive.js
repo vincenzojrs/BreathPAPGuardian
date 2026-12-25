@@ -9,6 +9,7 @@ import {nightKeys,onlyDay,buildNight,summarizeNight,eventCounts} from '../engine
 import {signalWindow,sampleAt} from '../engine/window.js';
 import {createCache} from './cache.js';
 import {createPolar,labelsOf,PREFIX} from './polar.js';
+import {createSensors,sensorLabels,SENSOR} from './sensors.js';
 import {analyzeChannel,VERSION as GLASGOW} from '../engine/glasgow.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
 import {interpret,identify,readerOf,isPhilips,encrypted} from './reader.js';
@@ -36,9 +37,9 @@ export function createArchive(backend){
   const rows=await backend.catalog(filter),out=new Set(await backend.excluded());
   return rows.filter(n=>!out.has(n.key));
  };
- // Le sorgenti del ventilatore: quelle Polar non contano per notti, apparecchio e Glasgow.
- const papSources=async()=>(await backend.sources()).filter(v=>!v.path.startsWith(PREFIX));
- const cache=createCache(CACHE),polar=createPolar({...backend,catalog},cache);
+ // Le sorgenti del ventilatore: quelle di Polar e sensori non contano per notti, apparecchio e Glasgow.
+ const papSources=async()=>(await backend.sources()).filter(v=>!v.path.startsWith(PREFIX)&&!v.path.startsWith(SENSOR));
+ const cache=createCache(CACHE),polar=createPolar({...backend,catalog},cache),sensors=createSensors({...backend,catalog});
  async function listNights(filter){
   return (await catalog(filter)).map(({key,usage,intervals,channels})=>({key,usage,intervals,channels:Object.keys(channels)}));
  }
@@ -295,7 +296,7 @@ export function createArchive(backend){
   if(now!==revision){
    const versions=await papSources();
    signal?.throwIfAborted();
-   cache.clear();polar.forget();files=latest(versions.filter(v=>!isSummary(v.name)));summaries=versions.filter(v=>isSummary(v.name));revision=now;
+   cache.clear();polar.forget();sensors.forget();files=latest(versions.filter(v=>!isSummary(v.name)));summaries=versions.filter(v=>isSummary(v.name));revision=now;
   }
   signal?.throwIfAborted();
  }
@@ -303,9 +304,9 @@ export function createArchive(backend){
   await renew(signal);
   // Un originale non letto si ritenta a ogni apertura.
   if(cache.get(key)?.summary.missing.length)cache.delete(key);
-  const {summary}=await openNight(key,signal),band=await polar.night(key);
+  const {summary}=await openNight(key,signal),band=await polar.night(key),external=await sensors.night(key);
   // La revisione dice se ciò che la pagina ha letto prima vale ancora.
-  return {...summary,channels:[...summary.channels,...labelsOf(band)],polar:band,revision};
+  return {...summary,channels:[...summary.channels,...labelsOf(band),...sensorLabels(external)],polar:band,sensors:external,revision};
  }
  // Impostazioni dell'apparecchio: dal giorno dello STR, o dalle sessioni Philips. null se non ci sono.
  async function getSettings(key,signal){
@@ -322,6 +323,7 @@ export function createArchive(backend){
  }
  async function channelOf(key,label,start,end,signal){
   if(label.startsWith('polar:'))return polar.channel(key,label,start,end,signal);
+  if(label.startsWith('sensor:'))return sensors.channel(key,label,signal);
   const {channels}=await openNight(key,signal);
   return channels[label]??{segments:[]};
  }
@@ -333,8 +335,8 @@ export function createArchive(backend){
   return Promise.all(labels.map(async label=>{
    try{return sampleAt(await channelOf(key,label,time,time),time);}
    catch(e){
-    // Un originale della fascia che non si legge non spegne il cursore degli altri segnali: il suo grafico dice perché.
-    if(!label.startsWith('polar:')||e.code==='SERVER_GONE')throw e;
+    // Un originale di fascia o sensore che non si legge non spegne il cursore degli altri segnali: il suo grafico dice perché.
+    if(!/^(polar|sensor):/.test(label)||e.code==='SERVER_GONE')throw e;
     return null;
    }
   }));
@@ -343,7 +345,9 @@ export function createArchive(backend){
  // Una scrittura per volta, come l'import della scheda.
  const writing=run=>navigator.locks.request(backend.lock,run);
  const importPolar=(files,options,{onProgress}={})=>writing(()=>polar.add(files,options,onProgress));
+ // Vale anche per i sensori.
  const hidePolar=id=>writing(()=>polar.hide(id));
+ const importSensor=(files,options,{onProgress}={})=>writing(()=>sensors.add(files,options,onProgress));
  const getExcluded=async()=>(await backend.excluded()).sort();
  const excludeNight=key=>writing(async()=>{
   const {revision}=await backend.state();
@@ -395,5 +399,5 @@ export function createArchive(backend){
   return new Blob([bytes],{type});
  }
 
- return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,previewSensor:sensors.preview,importSensor,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }
