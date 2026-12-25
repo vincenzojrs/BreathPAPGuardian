@@ -8,6 +8,7 @@ import {episodes as count,displayUnit} from '../engine/stats.js';
 import {nightKeys,onlyDay,buildNight,summarizeNight,eventCounts} from '../engine/catalog.js';
 import {signalWindow,sampleAt} from '../engine/window.js';
 import {createCache} from './cache.js';
+import {createPolar,PREFIX} from './polar.js';
 import {analyzeChannel,VERSION as GLASGOW} from '../engine/glasgow.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
 import {interpret,identify,readerOf,isPhilips,encrypted} from './reader.js';
@@ -24,6 +25,9 @@ function logicalPath(path){
 }
 
 export function createArchive(backend){
+ // Le sorgenti del ventilatore: quelle Polar non contano per notti, apparecchio e Glasgow.
+ const papSources=async()=>(await backend.sources()).filter(v=>!v.path.startsWith(PREFIX));
+ const cache=createCache(CACHE),polar=createPolar(backend,cache);
  async function listNights(filter){
   return (await backend.catalog(filter)).map(({key,usage,intervals,channels})=>({key,usage,intervals,channels:Object.keys(channels)}));
  }
@@ -170,7 +174,7 @@ export function createArchive(backend){
  function importSources(files,{onProgress}={}){
   return navigator.locks.request(backend.lock,async()=>{
    const state=await backend.state(),{picked,serials,philips,errors,ignored}=await read(files),[serial]=serials;
-   const stored=await backend.sources(),other=picked.size&&stored.some(v=>isPhilips(v.name)!==philips);
+   const stored=await papSources(),other=picked.size&&stored.some(v=>isPhilips(v.name)!==philips);
    if(other||serial&&state.serial&&serial!==state.serial)throw fail('OTHER_DEVICE','La cartella è di un altro apparecchio: un archivio ne contiene uno solo.');
    // I percorsi Philips sono già gli stessi da qualunque cartella.
    const found=await newFiles(philips?picked:asStored(picked,stored),stored,onProgress);
@@ -208,7 +212,7 @@ export function createArchive(backend){
  // Episodi sopra soglia, dagli originali: nel catalogo non ci sono. onNight riceve {key, values} oppure {key, error}.
  async function episodes(keys,requests,onNight){
   // Flusso, ossimetria ed eventi non servono e il flusso pesa molto. Per gli altri file vale l'ultima versione.
-  const useful=(await backend.sources()).filter(v=>!isSummary(v.name)&&!/_(BRP|SAD|EVE|CSL)\.EDF$/.test(v.path));
+  const useful=(await papSources()).filter(v=>!isSummary(v.name)&&!/_(BRP|SAD|EVE|CSL)\.EDF$/.test(v.path));
   const files=latest(useful);
   for(const key of keys){
    const {own,missing:[lost]}=await originals(key,files),{channels={}}=buildNight(key,own)??{};
@@ -224,7 +228,7 @@ export function createArchive(backend){
   const {revision}=await backend.state(),done=new Set((await getGlasgow()).map(r=>r.key));
   const nights=(await backend.catalog()).filter(n=>n.channels['Flow.40ms']&&!done.has(n.key)).reverse();
   if(!nights.length)return;
-  const files=latest((await backend.sources()).filter(v=>!isSummary(v.name)&&!NO_FLOW.test(v.path)));
+  const files=latest((await papSources()).filter(v=>!isSummary(v.name)&&!NO_FLOW.test(v.path)));
   for(const {key,channels} of nights){
    const {own,missing:[lost]}=await originals(key,files),channel=buildNight(key,own)?.channels['Flow.40ms'];
    let samples=0;
@@ -238,7 +242,7 @@ export function createArchive(backend){
  }
 
  // Notti aperte, con i campioni. Valgono per la revisione dell'archivio in cui sono state lette.
- const cache=createCache(CACHE);let revision=null,files=[],summaries=[];
+ let revision=null,files=[],summaries=[];
  async function openNight(key,signal){
   const found=cache.get(key);if(found)return found;
   const from=revision,[entry]=await backend.catalog({from:key,to:key});
@@ -273,7 +277,7 @@ export function createArchive(backend){
  async function renew(signal){
   const now=(await backend.state()).revision;
   if(now!==revision){
-   const versions=await backend.sources();
+   const versions=await papSources();
    signal?.throwIfAborted();
    cache.clear();files=latest(versions.filter(v=>!isSummary(v.name)));summaries=versions.filter(v=>isSummary(v.name));revision=now;
   }
@@ -309,5 +313,10 @@ export function createArchive(backend){
   return labels.map(label=>channels[label]?sampleAt(channels[label],time):null);
  }
 
- return {listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ // Una scrittura per volta, come l'import della scheda.
+ const writing=run=>navigator.locks.request(backend.lock,run);
+ const importPolar=(files,options,{onProgress}={})=>writing(()=>polar.add(files,options,onProgress));
+ const hidePolar=id=>writing(()=>polar.hide(id));
+
+ return {previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }

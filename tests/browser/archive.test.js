@@ -9,6 +9,8 @@ const {DatabaseSync} = require('node:sqlite');
 const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
+const {writePolar} = require('../synthetic/polar.js');
+const {zip} = require('../synthetic/zip.js');
 const {writeEVE} = require('../synthetic/edf.js');
 const {brp, expected} = require('../synthetic/flow.js');
 const {chunk, summary} = require('../synthetic/philips.js');
@@ -910,4 +912,80 @@ only('browser', 'un archivio di versione 3 si converte tenendo catalogo e Glasgo
   });
   const again = await open(env);
   assert.deepEqual(keys(await nights(again)), ['2026-12-20']);
+});
+
+// La fascia Polar: nove minuti dalle 22 sull'orologio PAP, dentro la notte campione.
+const T0 = Date.UTC(2026, 11, 20, 22);
+const band = (start = T0 - 3600000, fragments = 9) => writePolar({night: 0, start, fragments, fragmentSeconds: 60, timeZone: 'Europe/Rome'});
+const replaced = (files, name, body) => files.map(f => f.path === name ? {path: name, data: Buffer.from(body)} : f);
+const polar = (page, method, files, options) => page.evaluate(([method, list, options]) => window.archive[method](window.toFiles(list).map(f => f.file), options)
+  .then(result => ({result}), ({code, message}) => ({code, message})), [method, encode(files), options]);
+const preview = (page, files, zone = 'Europe/Rome') => polar(page, 'previewPolar', files, zone);
+const attach = (page, files, night = '2026-12-20') => polar(page, 'importPolar', files, {zone: 'Europe/Rome', night});
+const recordings = (page, key) => page.evaluate(key => window.archive.getPolar(key), key);
+const revisionOf = page => page.evaluate(() => window.archive.getRevision());
+
+both('una registrazione Polar si collega alla notte che sovrappone, da cartella come da ZIP', async (env, page) => {
+  await importFiles(page, sample());
+  const stored = (await env.dump(page)).sources.length;
+  const {result: seen} = await preview(page, band());
+  assert.deepEqual(seen, {zone: 'Europe/Rome', start: T0, end: T0 + 540000, shift: {applied: false, offsetNs: '0', originalStartNs: String(BigInt(T0 - 3600000) * 1000000n)},
+    night: '2026-12-20', nights: [{key: '2026-12-20', overlapSeconds: 540}]});
+  assert.equal(await revisionOf(page), 1);
+  assert.equal((await env.dump(page)).sources.length, stored);
+
+  const {result: row, message} = await attach(page, band());
+  assert.equal(message, undefined);
+  assert.deepEqual(row.summary, {meanHR: 60, meanRMSSD: 32, hrCount: 540, hrvCount: 9, overlapSeconds: 540});
+  assert.deepEqual(await recordings(page, '2026-12-20'), [row]);
+  assert.deepEqual(await recordings(page, '2026-12-19'), []);
+  const sources = (await env.dump(page)).sources;
+  // session.json e sei CSV per ciascuno dei nove frammenti.
+  assert.equal(sources.length, stored + 55);
+  assert.ok(sources.every(s => s.actual === s.sha256));
+
+  // Di nuovo, dallo ZIP: stessa riga, nessun originale in più.
+  const zipped = [{path: 'sessione.zip', data: zip(band())}];
+  assert.deepEqual((await attach(page, zipped)).result, row);
+  assert.equal((await env.dump(page)).sources.length, stored + 55);
+});
+
+both('le medie Polar escludono la FC senza contatto e le finestre HRV non usabili', async (env, page) => {
+  await importFiles(page, sample());
+  const ns = s => String(BigInt(T0 - 3600000 + s * 1000) * 1000000n);
+  let files = replaced(band(), '000_hr.csv', `timestamp_unix_ns,hr_bpm,sensor_contact\n${ns(0)},200,false\n${ns(1)},90,true\n`);
+  files = replaced(files, '000_hrv.csv', `window_start_unix_ns,window_end_unix_ns,rmssd_candidate_ms,usable_heuristic\n${ns(0)},${ns(60)},500,false\n`);
+  const {result: row} = await attach(page, files);
+  assert.equal(row.summary.hrCount, 481);
+  assert.ok(Math.abs(row.summary.meanHR - (90 + 480 * 60) / 481) < 1e-9);
+  assert.equal(row.summary.hrvCount, 8);
+  assert.equal(row.summary.meanRMSSD, 32);
+});
+
+both('una registrazione che non si salva non lascia niente; nascosta torna reimportandola', async (env, page) => {
+  await importFiles(page, sample());
+  const stored = (await env.dump(page)).sources.length;
+  assert.equal((await preview(page, band(Date.UTC(2026, 6, 1)))).code, 'NO_OVERLAP');
+  assert.equal((await attach(page, band(), '2026-12-19')).code, 'NO_OVERLAP');
+  assert.match((await attach(page, replaced(band(), '008_rr.csv', 'timestamp_unix_ns,rr_ms\n1,x\n'))).message, /Invalid/);
+  assert.equal((await env.dump(page)).sources.length, stored);
+  assert.equal(await revisionOf(page), 1);
+
+  const {result: row} = await attach(page, band());
+  await page.evaluate(id => window.archive.hidePolar(id), row.id);
+  assert.deepEqual(await recordings(page), []);
+  assert.equal(await revisionOf(page), 3);
+  assert.deepEqual((await attach(page, band())).result, row);
+  assert.deepEqual(await recordings(page), [row]);
+  assert.equal((await env.dump(page)).sources.length, stored + 55);
+});
+
+both('dopo una registrazione Polar la stessa SD si reimporta, anche Philips', async (env, page) => {
+  await importFiles(page, philipsCard());
+  const [{key}] = await nights(page);
+  const {message} = await attach(page, band(Date.UTC(2024, 0, 1, 21)), key);
+  assert.equal(message, undefined);
+  const again = await importFiles(page, philipsCard());
+  assert.equal(again.code, undefined, again.message);
+  assert.equal(again.result.saved, 0);
 });

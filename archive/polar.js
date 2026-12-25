@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Registrazioni Polar: anteprima, import e collegamento a una notte, lettura dei segnali.
+// Gli originali stanno tra le sorgenti, sotto POLAR/; la riga della registrazione ha riepiloghi e indice dell'ECG.
+import {prepare,channels} from '../engine/polar.js';
+import {packECG,selectBlocks,readECG} from '../engine/polar-blocks.js';
+import {fail} from './archive.js';
+
+export const PREFIX='POLAR/';
+export const KINDS={ecg:'µV',hr:'bpm',rr:'ms',hrv:'ms'};
+const hex=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+const kindOf=name=>name.match(/_(\w+)\.csv$/)?.[1];
+
+export function createPolar(backend,cache){
+ const rows=async key=>(await backend.polar()).filter(r=>!r.hidden&&(!key||r.night===key)).sort((a,b)=>a.start-b.start);
+
+ // Legge l'intestazione della registrazione e trova le notti che sovrappone. Non scrive nulla.
+ async function inspect(files,zone){
+  const record=await prepare(files,zone),{start,end,shift}=record.info;
+  const nights=(await backend.catalog()).map(({key,intervals})=>({key,overlapSeconds:intervals.reduce((sum,[a,b])=>sum+Math.max(0,Math.min(b,end)-Math.max(a,start)),0)/1000}))
+   .filter(n=>n.overlapSeconds>0);
+  if(!nights.length)throw fail('NO_OVERLAP','Nessuna notte dell\'archivio si sovrappone alla registrazione: non è stata salvata.');
+  const night=nights.reduce((best,n)=>n.overlapSeconds>best.overlapSeconds?n:best).key;
+  return {record,found:{zone:record.info.zone,start,end,shift,night,nights}};
+ }
+ const preview=async(files,zone)=>(await inspect(files,zone)).found;
+
+ const mean=(channel,count)=>{
+  let sum=0,n=0;
+  for(const s of channel?.segments??[])for(let i=0;i<s.values.length;i++)if(s.quality[i]&&Number.isFinite(s.values[i])){sum+=s.values[i];n++;}
+  return {[count.mean]:n?sum/n:null,[count.count]:n};
+ };
+
+ async function add(files,{zone,night},onProgress){
+  const state=await backend.state(),{record,found}=await inspect(files,zone),chosen=found.nights.find(n=>n.key===night);
+  if(!chosen)throw fail('NO_OVERLAP',`La registrazione non si sovrappone alla notte ${night}.`);
+  const {session,info,blobs}=record,read=kinds=>channels({blobs:kinds,zone:info.zone},Object.keys(KINDS).filter(k=>Object.keys(kinds).some(n=>kindOf(n)===k)));
+  const id=await hex(new TextEncoder().encode(JSON.stringify([session.device_id||session.device_name||'',info.shift.originalStartNs])));
+  const previous=(await backend.polar()).find(r=>r.id===id),names=['session.json',...Object.keys(blobs).sort()];
+
+  // Tutto si legge prima di scrivere: un errore non lascia niente.
+  const others=Object.fromEntries(Object.entries(blobs).filter(([name])=>kindOf(name)!=='ecg')),summaries=await read(others);
+  const ecg=[],edges={},stored=[];
+  for(const [done,name] of names.entries()){
+   await onProgress?.({done,total:names.length});
+   const blob=name==='session.json'?record.source:blobs[name],bytes=await blob.arrayBuffer(),sha256=await hex(bytes);
+   const old=previous?.files.find(f=>f.name===name&&f.sha256===sha256);
+   let data=bytes;
+   if(kindOf(name)==='ecg'){
+    const packed=await packECG(blob,info.zone);
+    edges[name]=packed.edges;data=await packed.stored.arrayBuffer();
+    // Il file è già salvato: restano le sue posizioni, cambiano solo gli orari se cambia il fuso.
+    const index=old&&previous.ecg.find(e=>e.name===name);
+    ecg.push({name,header:packed.ecg.header,blocks:index?index.blocks.map((b,i)=>({...b,first:packed.ecg.blocks[i].first,last:packed.ecg.blocks[i].last})):packed.ecg.blocks});
+   }
+   stored.push(old?{file:old}:{file:{name,sha256,size:bytes.byteLength},data});
+  }
+  // Ordine tra i file ECG: bastano la prima e l'ultima riga di ognuno.
+  await read(edges);
+
+  const fresh=stored.filter(s=>s.data);
+  const row={id,night,hidden:false,zone:info.zone,start:info.start,end:info.end,shift:info.shift,session,
+   summary:{...mean(summaries.hr,{mean:'meanHR',count:'hrCount'}),...mean(summaries.hrv,{mean:'meanRMSSD',count:'hrvCount'}),overlapSeconds:chosen.overlapSeconds},
+   files:stored.map(s=>s.file),ecg};
+  if(!fresh.length){await backend.savePolar(state.revision,row);return row;}
+
+  const operation=await backend.begin(fresh.reduce((sum,s)=>sum+s.data.byteLength,0),state.revision);
+  try{
+   const sources=[],imported=Date.now();
+   for(const [i,{file,data}] of fresh.entries()){
+    const source={operation,path:`${PREFIX}${id}/${file.name}`,name:file.name,size:data.byteLength,sha256:await hex(data),reader:'polar-1',imported:imported+i,revision:state.revision+1,keys:[]};
+    await backend.save(operation,source,data);
+    file.operation=operation;sources.push({path:source.path,keys:[]});
+   }
+   await backend.commit(operation,{expected:state.revision,device:state.device,serial:state.serial,imported,sources,polar:row},[]);
+   return row;
+  }catch(e){
+   await backend.discard(operation).catch(()=>{});
+   throw e?.name==='QuotaExceededError'?fail('NO_SPACE','Spazio insufficiente nel browser.'):e;
+  }
+ }
+
+ async function hide(id){
+  const {revision}=await backend.state(),row=(await backend.polar()).find(r=>r.id===id);
+  if(row)await backend.savePolar(revision,{...row,hidden:true});
+ }
+
+ return {rows,preview,add,hide};
+}
