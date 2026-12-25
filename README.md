@@ -19,7 +19,7 @@ Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sinteti
 
 Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
 
-`engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti e il calcolo Glasgow.
+`engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti, il calcolo Glasgow, le statistiche e le medie mobili.
 
 Nella repository entrano solo dati sintetici. L'esplorazione dei dati non è una diagnosi.
 

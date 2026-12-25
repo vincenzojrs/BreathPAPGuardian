@@ -8,7 +8,7 @@ const {sampleNight, dstSession, summaryFile} = require('../tests/synthetic/sampl
 const {CASES} = require('../tests/synthetic/edge-cases.js');
 const {envelope} = require('../tests/synthetic/dreamstation2.js');
 const {wave, varied} = require('../tests/synthetic/waves.js');
-const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js')};
+const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js'), ...require('../engine/stats.js')};
 const enginePhilips = require('../engine/philips.js');
 const engineDS2 = require('../engine/dreamstation2.js');
 const enginePolar = require('../engine/polar.js');
@@ -32,7 +32,7 @@ function same(what, actual, expected) {
 async function main() {
   const dir = extractV1(['web']);
   try {
-    const {readEDF, buildNights, stats, removeNightFromParsed} = require(path.join(dir, 'web/core.js'));
+    const {readEDF, buildNights, stats, episodes, removeNightFromParsed} = require(path.join(dir, 'web/core.js'));
     const read = options => buildNights(sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => {
       const name = path.basename(f.path), {buffer, byteOffset, byteLength} = new Uint8Array(f.data);
       return {name, path: f.path, imported: 1, parsed: readEDF(buffer.slice(byteOffset, byteOffset + byteLength), name)};
@@ -59,6 +59,13 @@ async function main() {
       assert.equal(night.events.filter(e => /apnea/i.test(e.text) && !/hypopnea/i.test(e.text)).length, 4);
       assert.equal(night.events.filter(e => /hypopnea/i.test(e.text)).length, 6);
     }
+    // Statistiche ed episodi di ogni canale: ciascuno calcola sulle proprie notti.
+    const measures = (lib, nights) => nights.map(({key, channels}) => ({key, channels: Object.fromEntries(Object.entries(channels).map(([label, ch]) =>
+      [label, {all: lib.stats(ch), withoutZeros: lib.stats(ch, true), above0: lib.episodes(ch), above: lib.episodes(ch, 0.2)}]))}));
+    const sameNights = (what, actual, expected) => {
+      same(what, actual, expected);
+      same(what + ', statistiche', measures(engine, actual.nights), measures({stats, episodes}, expected.nights));
+    };
     // Il motore nuovo deve dare le stesse notti della v1, campione per campione.
     const buildWith = (reader, files) => reader.buildNights(files.map(([name, data, imported]) => {
       const {buffer} = new Uint8Array(data).slice();
@@ -66,7 +73,7 @@ async function main() {
     }));
     const sampleFiles = options => sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => [f.path, f.data, 1]);
     for (const [what, files] of Object.entries({...CASES, completa: sampleFiles(), 'senza BRP': sampleFiles({missing: 'brp'})}))
-      same('ResMed, ' + what, buildWith(engine, files), buildWith({readEDF, buildNights}, files));
+      sameNights('ResMed, ' + what, buildWith(engine, files), buildWith({readEDF, buildNights}, files));
     // Sessione mai chiusa dal ventilatore: solo intestazione, stesso rifiuto.
     // Due forme: con le intestazioni dei segnali e con la sola intestazione principale.
     for (const length of [256 * 6, 256]) {
@@ -104,6 +111,19 @@ async function main() {
     assert.equal(Glasgow.analyzeChannel(slow).status, 'unavailable');
     same('Glasgow, flusso a 5 Hz', engine.analyzeChannel(slow), Glasgow.analyzeChannel(slow));
     console.log('Glasgow, notte di 8 ore: ' + sameGlasgow(flowOf(varied(28800)), 'notte di 8 ore'));
+    // Segnale vario con buchi: percentili su valori non ripetuti.
+    const rough = [{key: 'vario', channels: {Flow: broken}}];
+    same('statistiche, segnale vario', measures(engine, rough), measures({stats, episodes}, rough));
+    // Medie mobili su cinque anni con date e valori mancanti, sequenza fissa.
+    let seed = 1;
+    const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+    const trend = [];
+    for (let day = 0; trend.length < 1825; day++) {
+      if (random() < 0.1) continue;
+      trend.push({key: new Date(Date.UTC(2021, 0, 1 + day)).toISOString().slice(0, 10), value: random() < 0.1 ? null : random() * 9});
+    }
+    for (const days of [1, 3, 7, 14, 30])
+      same(`media mobile di ${days} giorni`, engine.movingMean(trend, 'value', days), Glasgow.movingMean(trend, 'value', days));
     // Cancellare la notte di mezzo di uno STR di tre giorni lascia i due record derivati.
     const str = summaryFile(Date.UTC(2026, 11, 18, 12), [200, 240, 180]);
     const removed = removeNightFromParsed(readEDF(new Uint8Array(str).slice().buffer, 'STR.edf'), '2026-12-19');
@@ -169,7 +189,7 @@ async function main() {
     };
     const buildPhilips = (reader, nightsFn, list) => nightsFn(list.map(([bytes, ext]) => ({imported: 0, parsed: reader.parse(bytes, '0000002A.' + ext)})));
     for (const [what, list] of Object.entries(philipsCases))
-      same('Philips, ' + what, buildPhilips(enginePhilips, engine.buildNights, list), buildPhilips(Philips, buildNights, list));
+      sameNights('Philips, ' + what, buildPhilips(enginePhilips, engine.buildNights, list), buildPhilips(Philips, buildNights, list));
     const stepCases = [
       {start: noonMs - 30000, duration: 120, vendor: 'Philips', events: [],
         signals: [{label: 'PRS1.TotalLeak', unit: 'L/min', step: true, start: noonMs - 30000, dt: 120, values: Float64Array.of(20)}]},
@@ -177,7 +197,7 @@ async function main() {
         signals: [{label: 'PRS1.TotalLeak', unit: 'L/min', step: true, start: noonMs - 90000, dt: 60, values: Float64Array.of(10, 20)}]},
     ];
     for (const parsed of stepCases)
-      same(`Philips, step di ${parsed.signals[0].dt} s`, engine.buildNights([{imported: 0, parsed}]), buildNights([{imported: 0, parsed}]));
+      sameNights(`Philips, step di ${parsed.signals[0].dt} s`, engine.buildNights([{imported: 0, parsed}]), buildNights([{imported: 0, parsed}]));
     const ds2Props = props.replace('500X150', '520X150C');
     const ds2Inputs = [
       ['PROP.BIN', envelope(ds2Props, 1)],
@@ -194,7 +214,7 @@ async function main() {
       }
       return nightsFn(records);
     };
-    same('DreamStation 2', await buildDS2(engineDS2, enginePhilips, engine.buildNights), await buildDS2(DS2, Philips, buildNights));
+    sameNights('DreamStation 2', await buildDS2(engineDS2, enginePhilips, engine.buildNights), await buildDS2(DS2, Philips, buildNights));
     if (!process.exitCode) console.log('v1: risultati attesi confermati');
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
