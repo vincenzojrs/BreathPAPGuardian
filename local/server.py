@@ -221,6 +221,8 @@ class Store:
 class Handler(BaseHTTPRequestHandler):
     timeout = 60
     store = None
+    # Connessioni riusate: un import lungo fa migliaia di richieste.
+    protocol_version = 'HTTP/1.1'
 
     def log_message(self, *args):
         pass
@@ -296,6 +298,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length') or 0)
             limit = SOURCE_LIMIT if self.command == 'PUT' else JSON_LIMIT
             if not 0 <= length <= limit:
+                self.close_connection = True
                 return self.json({'code': 'TOO_LARGE', 'message': 'Richiesta troppo grande.'}, 413)
             self.remaining = length
             try:
@@ -307,7 +310,11 @@ class Handler(BaseHTTPRequestHandler):
                 full = getattr(error, 'errno', None) in (errno.ENOSPC, errno.EDQUOT) or 'disk is full' in str(error)
                 self.fail(no_space() if full else Refused(500, 'SERVER', f'Errore del server: {error}'))
         except (ValueError, KeyError, TypeError) as error:
+            self.close_connection = True
             self.fail(Refused(400, 'BAD_REQUEST', str(error)))
+        # Byte non letti verrebbero scambiati per la richiesta successiva.
+        if self.remaining or self.headers.get('Transfer-Encoding'):
+            self.close_connection = True
 
     def fail(self, error):
         # Chi invia legge la risposta solo dopo aver finito di spedire.

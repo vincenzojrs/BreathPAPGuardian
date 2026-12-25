@@ -10,10 +10,10 @@ const path = require('node:path');
 const {DatabaseSync} = require('node:sqlite');
 const {startServer, tempDir} = require('./server-helpers.js');
 
-function call(server, method, url, {body, headers = {}} = {}) {
+function call(server, method, url, {body, headers = {}, agent} = {}) {
   const data = body === undefined || Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
   return new Promise((resolve, reject) => {
-    const request = http.request({host: '127.0.0.1', port: server.port, method, path: url, headers: {
+    const request = http.request({host: '127.0.0.1', port: server.port, method, path: url, agent, headers: {
       host: `localhost:${server.port}`, 'x-sleep-guardian': '1',
       ...(data && {'content-length': data.length}), ...headers,
     }}, response => {
@@ -23,7 +23,7 @@ function call(server, method, url, {body, headers = {}} = {}) {
         const raw = Buffer.concat(chunks);
         let json;
         try { json = JSON.parse(raw); } catch {}
-        resolve({status: response.statusCode, headers: response.headers, raw, json});
+        resolve({status: response.statusCode, headers: response.headers, raw, json, reused: request.reusedSocket});
       });
     });
     request.on('error', reject);
@@ -206,3 +206,16 @@ test('con FileVault spento non parte, salvo l\'opzione per le prove', async () =
   fake('FileVault is On.');
   await withServer(async () => {}, {args: [], env});
 });
+
+test('le richieste riusano la connessione, anche dopo un rifiuto', () => withServer(async server => {
+  // Un import lungo fa migliaia di richieste: una connessione nuova per ciascuna esaurisce le porte del Mac.
+  const agent = new http.Agent({keepAlive: true, maxSockets: 1});
+  const send = (method, url, options) => call(server, method, url, {agent, ...options});
+  try {
+    await send('GET', '/api/status');
+    const refused = await send('POST', '/api/import', {body: {expected: 0, size: 1}, headers: {origin: 'http://evil.example'}});
+    assert.deepEqual([refused.status, refused.reused], [403, true]);
+    const next = await send('GET', '/api/status');
+    assert.deepEqual([next.status, next.reused], [200, true]);
+  } finally { agent.destroy(); }
+}));
