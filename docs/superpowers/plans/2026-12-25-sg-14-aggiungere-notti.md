@@ -110,7 +110,6 @@ Dalla radice, con Node 22.24.0:
 
 Se la versione attuale di un file non tocca più una notte che resta senza altri dati, la notte conserva il riepilogo di prima: toglierla è il lavoro di SG-20.
 
-
 Eliminare notti (SG-20), note (SG-21), import Philips e Polar dalla pagina, rimozione delle versioni vecchie, ricalcolo al cambio di versione del lettore.
 
 ## Rischi e ritorno

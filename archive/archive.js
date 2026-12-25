@@ -59,12 +59,14 @@ export function createArchive(backend){
  }
  // Scegliendo solo la cartella di una notte il percorso perde DATALOG: vale il file salvato con lo stesso nome.
  function asStored(picked,stored){
-  const base=path=>path.split('/').at(-1),saved=new Map(stored.map(v=>[base(v.path),v.path])),paths=new Set(saved.values());
-  return new Map([...picked].map(([path,file])=>{
+  const base=path=>path.split('/').at(-1),paths=new Set(stored.map(v=>v.path)),saved=new Map([...paths].map(p=>[base(p),p])),result=new Map();
+  for(const [path,file] of picked){
    const other=saved.get(base(path));
-   const same=other&&!paths.has(path)&&!picked.has(other)&&(other===base(path)||path===base(path));
-   return [same?other:path,file];
-  }));
+   // Un percorso salvato si assegna una volta sola: due file della cartella non diventano uno.
+   const same=other&&!paths.has(path)&&!picked.has(other)&&!result.has(other)&&(other===base(path)||path===base(path));
+   result.set(same?other:path,file);
+  }
+  return result;
  }
  // Di una versione in più si salva solo ciò che ha un'impronta nuova ed è leggibile.
  async function newFiles(picked,stored,onProgress){

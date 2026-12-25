@@ -153,6 +153,21 @@ both('un file aggiornato scelto dalla cartella della notte sostituisce quello di
   }
 });
 
+const at = (folder, f) => ({...f, path: folder + '/' + f.path.split('/').at(-1)});
+
+both('due file con lo stesso nome non si fondono in uno', async (env, page) => {
+  await importFiles(page, [{...pld(20), path: pld(20).path.split('/').at(-1)}]);
+  const {result} = await importFiles(page, [pld(20, 120), at('DATALOG/20261220 copia', pld(20, 180))]);
+  assert.deepEqual([result.saved, result.present, result.errors], [2, 0, []]);
+});
+
+both('con due copie già salvate, l\'aggiornamento va su quella con lo stesso percorso', async (env, page) => {
+  await importFiles(page, [pld(20)]);
+  await importFiles(page, [pld(20), at('copia', pld(20))]);
+  await importFiles(page, [pld(20, 7200)]);
+  assert.equal((await catalog(env, page))[0].usage, 2);
+});
+
 both('un contenuto uguale a quello di un altro file non lo fa saltare', async (env, page) => {
   const events = writeEVE({start: START, events: [{onset: 10, duration: 12, text: 'Obstructive apnea'}]});
   const at = kind => ({path: `DATALOG/20261220/20261220_220000_${kind}.edf`, data: events});
