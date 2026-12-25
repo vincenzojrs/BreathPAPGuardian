@@ -55,5 +55,4 @@ async function main(){
  };
 }
 
-$('folder').disabled=true;
 main().then(()=>{$('folder').disabled=false;},e=>status(e.message));

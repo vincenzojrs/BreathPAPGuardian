@@ -47,7 +47,7 @@ test('import dalla cartella, poi riapertura dal solo catalogo', async () => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(ORIGIN + '/app/');
-    await page.locator('#folder').setInputFiles(card);
+    await page.locator('#folder:enabled').setInputFiles(card);
     await page.locator('#nights tbody tr').first().waitFor();
     const first = await rows(page);
     assert.deepEqual(first.map(r => r[0]), ['2026-12-20', '2026-12-19']);
@@ -59,7 +59,7 @@ test('import dalla cartella, poi riapertura dal solo catalogo', async () => {
     assert.match(await page.locator('#errors').textContent(), /<IMG SRC=X>\.EDF/);
     assert.equal(await page.locator('#errors img').count(), 0);
 
-    await page.locator('#folder').setInputFiles(card);
+    await page.locator('#folder:enabled').setInputFiles(card);
     await page.waitForFunction(() => /contiene già/.test(document.getElementById('status').textContent));
     assert.deepEqual(await rows(page), first);
     await page.close();
