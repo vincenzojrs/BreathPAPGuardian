@@ -29,6 +29,8 @@ export function openPortable({dataDir,docker}){
   save:(operation,{path,name,sha256,reader,imported},bytes)=>api('PUT',source(operation,{path,name,sha256,reader,imported}),bytes),
   load:async(operation,path,signal)=>(await api('GET',source(operation,{path}),undefined,signal)).arrayBuffer(),
   commit:(operation,meta,nights)=>api('POST',`/api/import/${operation}/commit`,JSON.stringify({...meta,nights})),
-  discard:operation=>api('DELETE',`/api/import/${operation}`)
+  discard:operation=>api('DELETE',`/api/import/${operation}`),
+  glasgow:()=>json('GET','/api/glasgow'),
+  saveGlasgow:(expected,result)=>api('POST','/api/glasgow',JSON.stringify({expected,result}))
  });
 }

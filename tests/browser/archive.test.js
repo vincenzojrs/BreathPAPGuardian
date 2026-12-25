@@ -10,6 +10,7 @@ const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEVE} = require('../synthetic/edf.js');
+const {brp, expected} = require('../synthetic/flow.js');
 const {chunk, summary} = require('../synthetic/philips.js');
 const {philipsCard, events, flow, later, laterSummary, DEVICE} = require('../synthetic/philips-card.js');
 
@@ -274,7 +275,7 @@ only('browser', 'senza spazio non si salva nulla', async (env, page) => {
 only('browser', 'un archivio di una versione più recente non si apre e non si tocca', async (env, page) => {
   await page.evaluate(() => new Promise(resolve => {
     window.archive.close();
-    const request = indexedDB.open('sleep-guardian', 3);
+    const request = indexedDB.open('sleep-guardian', 4);
     request.onsuccess = () => { request.result.close(); resolve(); };
   }));
   const error = await page.evaluate(async () => (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code));
@@ -464,7 +465,7 @@ both('la notte campione si apre con tratti, eventi e segnali attesi', async (env
   assert.deepEqual(await page.evaluate(t => window.archive.getSamples('2026-12-20', ['Flow.40ms', 'Press.2s'], t), moment(4000)), [null, null]);
 
   assert.deepEqual(await openNight(page, '2026-12-19'),
-    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, vendor: 'ResMed', events: null, partialEvents: false, estimated: false, unsummarized: [], channels: [], missing: [], gaps: [], stats: {}});
+    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, vendor: 'ResMed', events: null, partialEvents: false, estimated: false, unsummarized: [], channels: [], missing: [], gaps: [], stats: {}, revision: 1});
   assert.match(await openNight(page, '2020-01-01').catch(e => e.message), /non è nell'archivio/);
 });
 
@@ -747,4 +748,147 @@ only('portatile', 'Philips: un riepilogo perso dopo l\'import si nomina e l\'uso
   await page.reload();
   const again = await open(env);
   assert.deepEqual(await again.evaluate(() => window.archive.getNight('2024-01-02').then(n => [n.missing.length, n.estimated, n.unsummarized])), [1, true, []]);
+});
+
+const analyze = page => page.evaluate(async () => {
+  const seen = [];
+  await window.archive.analyzeGlasgow(night => seen.push(night));
+  return seen;
+});
+const glasgow = page => page.evaluate(() => window.archive.getGlasgow().then(rows => rows.sort((a, b) => a.key < b.key ? -1 : 1)));
+const keys = list => list.map(n => n.key);
+
+// Conta le letture di originali fatte dalla pagina.
+async function reads(env, page) {
+  if (env.name === 'portatile') {
+    let count = 0;
+    page.on('request', request => { if (request.method() === 'GET' && request.url().includes('/source?')) count++; });
+    return async () => count;
+  }
+  await page.evaluate(() => {
+    window.reads = 0;
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (...args) { if (this.name === 'sources') window.reads++; return get.apply(this, args); };
+  });
+  return () => page.evaluate(() => window.reads);
+}
+
+both('Glasgow si calcola dalla notte più recente, si salva e alla riapertura non rilegge nulla', async (env, page) => {
+  await importFiles(page, [str([240]), brp(20), brp(21, 1), pld(22)]);
+  assert.deepEqual(await glasgow(page), []);
+  const seen = await analyze(page);
+  assert.deepEqual(keys(seen), ['2026-12-21', '2026-12-20']);
+  assert.deepStrictEqual(seen.map(n => n.result), [expected(brp(21, 1)), expected(brp(20))]);
+  assert.equal(seen[0].result.status, 'ok');
+  await page.close();
+  const again = await open(env), count = await reads(env, again);
+  assert.deepStrictEqual(await glasgow(again), [expected(brp(20)), expected(brp(21, 1))]);
+  assert.deepEqual(await analyze(again), []);
+  assert.equal(await count(), 0);
+});
+
+both('un flusso nuovo ricalcola solo la sua notte, gli altri file nessuna', async (env, page) => {
+  await importFiles(page, [str([240, 180, 100]), brp(20), brp(21), brp(22)]);
+  await analyze(page);
+  await importFiles(page, [str([240, 180, 130]), pld(21), brp(20), brp(21), brp(22)]);
+  assert.deepEqual(keys(await glasgow(page)), ['2026-12-20', '2026-12-21', '2026-12-22']);
+  assert.deepEqual(await analyze(page), []);
+  // Un secondo tratto di flusso nella stessa notte.
+  await importFiles(page, [brp(21, 1, 1)]);
+  assert.deepEqual(keys(await glasgow(page)), ['2026-12-20', '2026-12-22']);
+  assert.deepEqual(keys(await analyze(page)), ['2026-12-21']);
+  assert.deepStrictEqual((await glasgow(page))[1], expected(brp(21), brp(21, 1, 1)));
+  // Lo stesso file con un contenuto diverso.
+  await importFiles(page, [brp(20, 2)]);
+  assert.deepEqual(keys(await glasgow(page)), ['2026-12-21', '2026-12-22']);
+});
+
+// Cambia la versione scritta nel risultato di una notte, come dopo un aggiornamento dell'algoritmo.
+async function age(env, page, key) {
+  if (env.name === 'portatile') {
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'));
+    db.prepare("UPDATE glasgow SET payload = json_set(payload, '$.version', 'glasgow-9-v0') WHERE key = ?").run(key);
+    return db.close();
+  }
+  await page.evaluate(key => new Promise((resolve, reject) => {
+    const request = indexedDB.open('sleep-guardian');
+    request.onsuccess = () => {
+      const tx = request.result.transaction('glasgow', 'readwrite'), store = tx.objectStore('glasgow');
+      store.get(key).onsuccess = e => store.put({...e.target.result, version: 'glasgow-9-v0'});
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }), key);
+}
+
+both('un algoritmo diverso ricalcola solo i risultati di un\'altra versione', async (env, page) => {
+  await importFiles(page, [brp(20), brp(21)]);
+  await analyze(page);
+  await age(env, page, '2026-12-20');
+  assert.deepEqual(keys(await glasgow(page)), ['2026-12-21']);
+  assert.deepEqual(keys(await analyze(page)), ['2026-12-20']);
+  assert.deepEqual(keys(await glasgow(page)), ['2026-12-20', '2026-12-21']);
+});
+
+both('un calcolo interrotto riprende dalle notti che mancano', async (env, page) => {
+  await importFiles(page, [brp(20), brp(21), brp(22)]);
+  await page.evaluate(() => window.archive.analyzeGlasgow(() => { throw Error('chiusa'); }).catch(() => {}));
+  assert.deepEqual(keys(await glasgow(page)), ['2026-12-22']);
+  assert.deepEqual(keys(await analyze(page)), ['2026-12-21', '2026-12-20']);
+});
+
+both('un import concluso durante il calcolo non lascia un risultato sul flusso di prima', async (env, page) => {
+  await importFiles(page, [brp(20), brp(21)]);
+  const outcome = await page.evaluate(async files => {
+    let first = true;
+    return window.archive.analyzeGlasgow(async () => {
+      if (!first) return;
+      first = false;
+      await window.archive.importSources(window.toFiles(files));
+    }).then(() => 'finito', e => e.code);
+  }, encode([brp(20, 1)]));
+  assert.equal(outcome, 'CONFLICT');
+  assert.deepEqual(keys(await glasgow(page)), ['2026-12-21']);
+  await analyze(page);
+  assert.deepStrictEqual((await glasgow(page))[0], expected(brp(20, 1)));
+});
+
+both('un originale del flusso perso non dà un totale parziale, e si ritenta', async (env, page) => {
+  await importFiles(page, [brp(20), brp(20, 1, 1), brp(21)]);
+  await lose(env, page, brp(20, 1, 1).path.toUpperCase());
+  const seen = await analyze(page);
+  assert.deepEqual(seen.map(n => [n.key, !!n.error, !!n.result]), [['2026-12-21', false, true], ['2026-12-20', true, false]]);
+  assert.deepEqual(keys(await glasgow(page)), ['2026-12-21']);
+  assert.deepEqual(keys(await analyze(page)), ['2026-12-20']);
+});
+
+// Un archivio del browser com'era alla versione 2, con una notte nel catalogo.
+const version2 = page => page.evaluate(async () => {
+  window.archive.close();
+  await new Promise(resolve => { indexedDB.deleteDatabase('sleep-guardian').onsuccess = resolve; });
+  await new Promise(resolve => {
+    const request = indexedDB.open('sleep-guardian', 2);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('meta', {keyPath: 'id'});
+      request.result.createObjectStore('sources', {keyPath: ['operation', 'path']});
+      request.result.createObjectStore('catalog', {keyPath: 'key'}).put({key: '2026-12-20', usage: 3, intervals: [], channels: {}});
+    };
+    request.onsuccess = () => { request.result.close(); resolve(); };
+  });
+});
+
+only('browser', 'un archivio di versione 2 si converte senza toccare il catalogo, o resta com\'era', async (env, page) => {
+  await version2(page);
+  // Interrotta: l'archivio resta alla versione 2.
+  const broken = await page.evaluate(async () => {
+    const create = IDBDatabase.prototype.createObjectStore;
+    IDBDatabase.prototype.createObjectStore = function () { throw Error('interrotta'); };
+    const failed = await (await import('/archive/browser.js')).openArchive().then(() => false, () => true);
+    IDBDatabase.prototype.createObjectStore = create;
+    return [failed, (await indexedDB.databases()).find(d => d.name === 'sleep-guardian').version];
+  });
+  assert.deepEqual(broken, [true, 2]);
+  const again = await open(env);
+  assert.deepEqual(keys(await nights(again)), ['2026-12-20']);
+  assert.deepEqual(await glasgow(again), []);
 });

@@ -73,6 +73,8 @@ for (const name of Object.keys(BACKENDS)) test(`${name}: import dalla cartella, 
     const grown = await rows(page);
     assert.deepEqual(grown.slice(1), first);
     assert.equal(grown[0][0], '2026-12-21');
+    // Glasgow finisce di calcolarsi: alla riapertura è già salvato.
+    await page.waitForFunction(() => document.getElementById('glasgow-status').textContent === '');
     await page.close();
 
     // Alla riapertura il server portatile è stato riavviato: i dati vengono dal disco.
@@ -88,13 +90,13 @@ for (const name of Object.keys(BACKENDS)) test(`${name}: import dalla cartella, 
     const reads = await page.evaluate(() => window.reads);
     assert.equal(reads.blobs, 0);
     assert.equal(reads.workers, 0);
-    // Oltre ai file dell'app, solo lo stato e il catalogo: nessun originale.
+    // Oltre ai file dell'app, solo stato, catalogo e risultati salvati: nessun originale.
     assert.deepEqual([...new Set(requests.filter(r => r.includes('/api/')))].sort(),
-      name === 'browser' ? ['GET /api/status'] : ['GET /api/catalog', 'GET /api/status']);
+      name === 'browser' ? ['GET /api/status'] : ['GET /api/catalog', 'GET /api/glasgow', 'GET /api/status']);
     assert.ok(requests.every(r => r.startsWith('GET ')));
     if (name === 'browser') {
       assert.ok(reads.stores.includes('catalog'));
-      assert.deepEqual(reads.stores.filter(s => s !== 'catalog' && s !== 'meta'), []);
+      assert.deepEqual(reads.stores.filter(s => !['catalog', 'meta', 'glasgow'].includes(s)), []);
       assert.match(await page.locator('#where').textContent(), /in questo browser/);
     } else {
       assert.deepEqual(reads.stores, []);

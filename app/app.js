@@ -3,6 +3,7 @@
 import {openArchive} from '../archive/open.js';
 import {createTrend,catalogMetrics} from './trend.js';
 import {createNight,row} from './night.js';
+import {createGlasgow} from './glasgow.js';
 import {number,duration,unitName} from './format.js';
 
 const $=id=>document.getElementById(id);
@@ -10,8 +11,9 @@ const status=text=>$('status').textContent=text;
 const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressione media'],['mean:Leak.2s','Perdite medie'],['mean:FlowLim.2s','Limitazione di flusso media']];
 const PHILIPS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:PRS1.Pressure','Pressione media'],['mean:PRS1.TotalLeak','Perdite totali medie']];
 
-const night=createNight({onClose(){$('home').hidden=false;$('open-night').focus();}});
-const trend=createTrend({onOpen(key){$('home').hidden=true;night.open(key);}});
+const glasgow=createGlasgow({onChange(){trend.update();night.glasgow();}});
+const night=createNight({glasgow:glasgow.get,onClose(){$('home').hidden=false;$('open-night').focus();}});
+const trend=createTrend({glasgow:glasgow.get,onOpen(key){$('home').hidden=true;night.open(key);}});
 
 async function show(archive){
  const nights=await archive.listNights(),columns=nights.some(n=>n.channels.some(c=>c.startsWith('PRS1.')))?PHILIPS:COLUMNS;
@@ -22,8 +24,10 @@ async function show(archive){
   ...columns.map(([metric])=>number(rows[i][metric]))]));
  $('nights').tBodies[0].replaceChildren(...data.reverse());
  $('nights').hidden=!nights.length;
+ await glasgow.load(archive,nights);
  night.load(nights.map(n=>n.key));
  await trend.load(archive,nights,read);
+ glasgow.resume();
 }
 
 const excluded=errors=>$('errors').replaceChildren(...errors.map(({path,message})=>{const li=document.createElement('li');li.textContent=`${path}: ${message}`;return li;}));
@@ -47,7 +51,7 @@ async function main(){
  $('folder').onchange=async()=>{
   const files=[...$('folder').files].map(file=>({path:file.webkitRelativePath||file.name,file}));
   if(!files.length)return;
-  $('folder').disabled=true;excluded([]);trend.stop();
+  $('folder').disabled=true;excluded([]);trend.stop();glasgow.stop();
   try{
    status('Import in corso: tieni aperta la pagina.');
    const persisted=await archive.persist();
@@ -56,7 +60,7 @@ async function main(){
    await show(archive);
    status(`Importate ${result.added} notti nuove e aggiornate ${result.updated}, da ${result.saved} file (${result.replaced} sostituiti). Già presenti ${result.present} file. Ignorati ${result.ignored} file estranei, ${result.empty} senza registrazioni, ${result.errors.length} esclusi.`
     +(persisted?'':' Il browser non garantisce di conservare i dati.'));
-  }catch(e){excluded(e.errors??[]);status(e.message);trend.resume();}
+  }catch(e){excluded(e.errors??[]);status(e.message);trend.resume();glasgow.resume();}
   finally{$('folder').value='';$('folder').disabled=false;}
  };
 }

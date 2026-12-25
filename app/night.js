@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Vista di una notte: richieste al worker, zoom, cursore, eventi, scelta e ordine dei segnali.
 import {createPlot} from './plot.js';
-import {number,duration,clock,eventName,unitName,NAMES} from './format.js';
+import {number,duration,clock,eventName,unitName,glasgowText,NAMES} from './format.js';
 import {settingRows,rawRows} from './settings.js';
+import {COMPONENTS} from '../engine/glasgow.js';
 
 const $=id=>document.getElementById(id);
 const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','FlowLim.2s','PRS1.Flow','PRS1.Pressure','PRS1.TotalLeak'],SHORTEST=200;
@@ -40,7 +41,7 @@ function createClient(){
  });
 }
 
-export function createNight({onClose}){
+export function createNight({onClose,glasgow}){
  const ask=createClient(),{shown,order}=saved(),cards=new Map();
  let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,dragged=null,width=0;
 
@@ -59,7 +60,7 @@ export function createNight({onClose}){
   night=view=cursor=answered=null;history=[];
   for(const {plot} of cards.values())plot.clear();
   $('night-body').hidden=true;$('night-summary').textContent='';$('night-problems').replaceChildren();
-  $('night-stats').hidden=true;clearSettings('');
+  $('night-stats').hidden=true;$('night-glasgow').hidden=true;clearSettings('');
  }
  async function open(wanted,focus=true){
   wipe();key=wanted;
@@ -71,6 +72,7 @@ export function createNight({onClose}){
   catch(e){if(!signal.aborted)$('night-status').textContent=e.message;return;}
   describe();
   stats();
+  figures();
   if(night.channels.length){
    $('night-body').hidden=false;
    choices();events();arrange();go(night.origin,night.end-night.origin,false).then(()=>settings(signal));
@@ -96,6 +98,24 @@ export function createNight({onClose}){
   const list=Object.entries(night.stats),values=c=>$('stats-zeros').checked&&c.withoutZeros!==undefined?c.withoutZeros:c.all;
   $('night-stats').hidden=!list.length;
   $('stats').tBodies[0].replaceChildren(...list.map(([name,c])=>row('td',[nameOf(name),unitName(c.unit),...['min','med','p95','p995','mean'].map(k=>number(values(c)?.[k]))])));
+ }
+ // Totale e componenti salvati. Si riscrivono quando arrivano.
+ function figures(){
+  const found=glasgow(key,night.revision),ok=found?.status==='ok';
+  const note=()=>{
+   if(found?.outdated)return 'L\'archivio è cambiato in un\'altra scheda: ricarica la pagina per vedere Glasgow.';
+   if(night.vendor==='Philips')return 'Glasgow non disponibile: richiede il flusso ResMed a 25 Hz, quello Philips è a 5 Hz.';
+   if(found===null)return 'Glasgow non disponibile: '+glasgowText('High-resolution flow unavailable. Import BRP EDF data.');
+   if(!found)return 'Glasgow in calcolo.';
+   if(found.error)return 'Glasgow non calcolato. '+found.error;
+   const warnings=found.warnings.map(glasgowText).join(' ');
+   if(!ok)return `Glasgow non disponibile: ${glasgowText(found.reason)} ${warnings}`.trim();
+   return `Glasgow ${number(found.overall)} su 9 · ${found.inspirations} inspirazioni · analizzate ${duration(found.seconds/3600)} di ${duration(night.usage)} di uso. ${warnings}`.trim();
+  };
+  $('night-glasgow').hidden=false;
+  $('glasgow-note').textContent=note();
+  $('glasgow-parts').hidden=!ok;
+  $('glasgow').tBodies[0].replaceChildren(...ok?COMPONENTS.map(([name,label])=>row('td',[label,number(found.components[name])])):[]);
  }
  function clearSettings(note){
   $('settings-note').textContent=note;$('raw-settings').hidden=true;
@@ -239,6 +259,7 @@ export function createNight({onClose}){
 
  return {
   open,
+  glasgow(){if(night)figures();},
   // Notti nell'archivio dopo un avvio o un import. Quella aperta si rilegge.
   async load(list){
    keys=list;

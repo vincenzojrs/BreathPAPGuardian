@@ -18,11 +18,11 @@ export const catalogMetrics=nights=>['usage','apnea','hypopnea',...channelsOf(ni
 
 function saved(){
  try{const {metrics}=JSON.parse(localStorage.getItem(STORE));if(Array.isArray(metrics))return new Set(metrics);}catch{}
- return new Set(['usage']);
+ return new Set(['usage','glasgow']);
 }
 
-// onOpen(key): si apre la notte scelta nel grafico.
-export function createTrend({onOpen}){
+// onOpen(key): si apre la notte scelta nel grafico. glasgow(key): il risultato di una notte, come in glasgow.js.
+export function createTrend({onOpen,glasgow}){
  const chosen=saved(),counted=new Map();
  let archive,nights=[],rows=[],units={},definitions=[],active=[],hovered=null,selected=null,job=null,timer=0,failure='',turn=0,withoutZeros=false;
  const chart=createChart({host:$('chart'),onHover:key=>{hovered=key;readout();},onSelect:key=>{selected=key;$('open-night').disabled=key===null;readout();}});
@@ -33,7 +33,7 @@ export function createTrend({onOpen}){
 
  function define(){
   const channels=channelsOf(nights);
-  definitions=[{metric:'usage',label:'Uso',unit:'h'},{metric:'apnea',label:'Apnee',unit:'eventi'},{metric:'hypopnea',label:'Ipopnee',unit:'eventi'},
+  definitions=[{metric:'usage',label:'Uso',unit:'h'},...channels.includes('Flow.40ms')?[{metric:'glasgow',label:'Glasgow',unit:'su 9'}]:[],{metric:'apnea',label:'Apnee',unit:'eventi'},{metric:'hypopnea',label:'Ipopnee',unit:'eventi'},
    ...EPISODES.filter(d=>channels.includes(d.channel)),
    ...channels.map(c=>({metric:'mean:'+c,label:`${NAMES[c]??c} - media`,unit:units['mean:'+c]==='index'?'(indice)':unitName(units['mean:'+c])}))];
   $('metrics').replaceChildren(...definitions.map((d,i)=>{
@@ -53,6 +53,7 @@ export function createTrend({onOpen}){
  }
  // undefined: ancora da calcolare. null: non disponibile.
  function value(d,row,night){
+  if(d.metric==='glasgow'){const found=glasgow(row.key);return found&&(found.status==='ok'?found.overall:null);}
   if(!d.channel)return row[d.metric];
   if(!night.channels.includes(d.channel))return null;
   const found=counted.get(id(row.key,d.channel,threshold(d)));
@@ -150,6 +151,8 @@ export function createTrend({onOpen}){
    if($('exclude-zeros').checked&&!await reread())return;
    render();
   },
-  stop,resume:refresh
+  stop,resume:refresh,
+  // Sono arrivati risultati Glasgow: si ridisegna solo se si vedono.
+  update(){if(chosen.has('glasgow'))render();}
  };
 }

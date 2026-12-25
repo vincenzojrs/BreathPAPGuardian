@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-SCHEMA = 2
+SCHEMA = 3
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css'}
 FILES = {'/' + f.relative_to(ROOT).as_posix(): f
@@ -95,6 +95,8 @@ class Store:
                        'revision INTEGER NOT NULL, keys TEXT, PRIMARY KEY (operation, path))')
             db.execute('CREATE TABLE IF NOT EXISTS catalog (key TEXT PRIMARY KEY, payload TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS pending (operation TEXT PRIMARY KEY, expected INTEGER NOT NULL)')
+            # Versione 3: risultati Glasgow. Un archivio 2 riceve solo la tabella vuota, nella stessa transazione.
+            db.execute('CREATE TABLE IF NOT EXISTS glasgow (key TEXT PRIMARY KEY, payload TEXT NOT NULL)')
             db.execute(f'PRAGMA user_version = {SCHEMA}')
         self.remove_temporary()
 
@@ -154,6 +156,20 @@ class Store:
             rows = db.execute('SELECT payload FROM catalog WHERE key >= ? AND key <= ? ORDER BY key', (start, end))
             return '[' + ','.join(row[0] for row in rows) + ']'
 
+    def glasgow(self):
+        with self.transaction() as db:
+            rows = db.execute('SELECT payload FROM glasgow ORDER BY key')
+            return '[' + ','.join(row[0] for row in rows) + ']'
+
+    def save_glasgow(self, expected, result):
+        payload = json.dumps(result, allow_nan=False, separators=(',', ':'))
+        with self.transaction() as db:
+            if expected != self.revision(db):
+                raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
+            if not db.execute('SELECT 1 FROM catalog WHERE key = ?', (result['key'],)).fetchone():
+                raise ValueError('Notte non presente nel catalogo.')
+            db.execute('INSERT OR REPLACE INTO glasgow VALUES (?, ?)', (result['key'], payload))
+
     def begin(self, expected, size):
         with self.transaction() as db:
             current = self.revision(db)
@@ -206,9 +222,9 @@ class Store:
             return (self.sources / row[0]).read_bytes()
 
     def commit(self, operation, request):
-        nights, sources = request['nights'], request['sources']
+        nights, sources, stale = request['nights'], request['sources'], request.get('stale', [])
         day = re.compile(r'\d{4}-\d{2}-\d{2}')
-        keys = [night['key'] for night in nights] + [key for source in sources for key in source['keys']]
+        keys = [night['key'] for night in nights] + [key for source in sources for key in source['keys']] + stale
         if not sources or not all(day.fullmatch(key) for key in keys):
             raise ValueError('Conclusione incompleta.')
         with self.transaction() as db:
@@ -230,6 +246,8 @@ class Store:
             # Un originale salvato ma non elencato resterebbe senza i suoi giorni.
             if db.execute('SELECT 1 FROM sources WHERE operation = ? AND keys IS NULL', (operation,)).fetchone():
                 raise Refused(409, 'MISSING', 'Originali non elencati nella conclusione.')
+            # Flusso cambiato: il risultato di prima non vale più.
+            db.executemany('DELETE FROM glasgow WHERE key = ?', [(key,) for key in stale])
             for night in nights:
                 db.execute('INSERT OR REPLACE INTO catalog VALUES (?, ?)',
                            (night['key'], json.dumps(night, allow_nan=False, separators=(',', ':'))))
@@ -303,6 +321,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, self.store.catalog(query.get('from', ''), query.get('to', '9999')).encode())
         if command == 'GET' and path == '/api/sources':
             return self.json(self.store.saved())
+        if command == 'GET' and path == '/api/glasgow':
+            return self.reply(200, self.store.glasgow().encode())
+        if command == 'POST' and path == '/api/glasgow':
+            request = self.request_json()
+            self.store.save_glasgow(request['expected'], request['result'])
+            return self.json({})
         if command == 'POST' and path == '/api/import':
             request = self.request_json()
             return self.json(self.store.begin(request['expected'], request['size']))

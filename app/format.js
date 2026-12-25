@@ -8,6 +8,14 @@ export const NAMES={'Flow.40ms':'Flusso','Press.40ms':'Pressione ad alta risoluz
  'PRS1.Flow':'Flusso','PRS1.Pressure':'Pressione impostata','PRS1.EPAP':'EPAP impostata','PRS1.IPAP':'IPAP impostata','PRS1.MaskPressure':'Pressione in maschera','PRS1.TotalLeak':'Perdite totali, sfiato compreso','PRS1.SnoreCount':'Russamenti','PRS1.FlexPressure':'Pressione Flex media','PRS1.AveragePressure':'Pressione media'};
 const UNITS={index:'indice','count/interval':'per intervallo'};
 export const unitName=unit=>UNITS[unit]??unit;
+// Motivi e avvisi di Glasgow, scritti in inglese nel motore come nella v1.
+const GLASGOW={'High-resolution flow unavailable. Import BRP EDF data.':'manca il flusso ad alta risoluzione (file BRP).',
+ 'No analyzable 25 Hz flow with complete inspirations.':'nessun flusso a 25 Hz con inspirazioni complete.',
+ 'Skipped flow segment: expected 25 Hz.':'Escluso un tratto di flusso non a 25 Hz.',
+ 'No complete inspirations in a flow run; its duration is excluded.':'Un tratto senza inspirazioni complete non è contato.',
+ 'Flow run shorter than 51 samples excluded.':'Escluso un tratto di flusso più corto di 51 campioni.',
+ 'Less than five minutes analyzed; interpret short runs cautiously.':'Meno di cinque minuti analizzati: leggere con cautela.'};
+export const glasgowText=text=>GLASGOW[text]??text.replace('Unsupported flow unit:','unità del flusso non supportata:');
 const EVENTS={'Obstructive apnea':'Apnea ostruttiva','Central apnea':'Apnea centrale','Apnea':'Apnea','Hypopnea':'Ipopnea',
  'RERA':'RERA','Clear airway apnea':'Apnea a vie aperte','Flow limitation':'Limitazione di flusso','Vibratory snore':'Russamento vibratorio','Variable breathing':'Respiro variabile','Periodic breathing':'Respiro periodico','Large leak':'Perdita elevata','Pressure pulse':'Impulso di pressione'};
 export const eventName=text=>Object.hasOwn(EVENTS,text)?EVENTS[text]:text;

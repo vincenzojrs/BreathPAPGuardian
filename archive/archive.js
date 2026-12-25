@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Logica comune agli archivi: lettura dei trend dal solo catalogo e import degli originali.
-// Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard.
+// Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard, glasgow, saveGlasgow.
 // Un originale concluso non si cancella più: un file cambiato è una versione in più.
 import {isSummary} from '../engine/edf.js';
 import {buildNights,uncovered,unionIntervals} from '../engine/nights.js';
@@ -8,9 +8,11 @@ import {episodes as count,displayUnit} from '../engine/stats.js';
 import {nightKeys,onlyDay,buildNight,summarizeNight,eventCounts} from '../engine/catalog.js';
 import {signalWindow,sampleAt} from '../engine/window.js';
 import {createCache} from './cache.js';
+import {analyzeChannel,VERSION as GLASGOW} from '../engine/glasgow.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
 import {interpret,identify,readerOf,isPhilips,encrypted} from './reader.js';
 
+const NO_FLOW=/_(PLD|SAD|EVE|CSL)\.EDF$/;
 // Circa cinque notti da 8 ore. Una da 24 ore occupa 38 MB: ci sta sempre.
 const CACHE=64*1024*1024;
 
@@ -150,9 +152,11 @@ export function createArchive(backend){
    }
    if(!state.revision&&!nights.length)throw fail('NO_NIGHTS','Nessuna notte leggibile nella cartella scelta.');
 
+   // Cambia Glasgow solo un file che può contenere il flusso: PLD, SAD, EVE, CSL e STR non ne hanno.
+   const stale=[...new Set(fresh.filter(f=>!f.parsed&&!NO_FLOW.test(f.path)).flatMap(f=>[...f.keys,...f.previous?.keys??[]]))];
    const {device}=buildNights(fresh.filter(f=>f.tags).map(f=>({path:f.path,imported:0,tags:f.tags})));
    // L'unico passo che rende visibile ciò che è nuovo.
-   await backend.commit(operation,{expected:state.revision,device:device==='PAP'&&state.device||device,serial:serial||state.serial,imported,
+   await backend.commit(operation,{expected:state.revision,device:device==='PAP'&&state.device||device,serial:serial||state.serial,imported,stale,
     sources:added.map(({path,keys})=>({path,keys}))},nights);
    const updated=nights.filter(n=>before.has(n.key)).length;
    return {added:nights.length-updated,updated};
@@ -212,6 +216,27 @@ export function createArchive(backend){
   }
  }
 
+ // Risultati Glasgow salvati, solo quelli dell'algoritmo di oggi. Nessun originale letto.
+ const getGlasgow=async()=>(await backend.glasgow()).filter(r=>r.version===GLASGOW);
+ const getRevision=async()=>(await backend.state()).revision;
+ // Calcola e salva le notti con flusso senza risultato, dalla più recente. onNight riceve {key, result} oppure {key, error}.
+ async function analyzeGlasgow(onNight){
+  const {revision}=await backend.state(),done=new Set((await getGlasgow()).map(r=>r.key));
+  const nights=(await backend.catalog()).filter(n=>n.channels['Flow.40ms']&&!done.has(n.key)).reverse();
+  if(!nights.length)return;
+  const files=latest((await backend.sources()).filter(v=>!isSummary(v.name)&&!NO_FLOW.test(v.path)));
+  for(const {key,channels} of nights){
+   const {own,missing:[lost]}=await originals(key,files),channel=buildNight(key,own)?.channels['Flow.40ms'];
+   let samples=0;
+   for(const segment of channel?.segments??[])for(const v of segment.values)if(Number.isFinite(v))samples++;
+   // Un totale su una parte del flusso non si salva. Nel browser un file sparito si riconosce dai campioni in meno.
+   if(lost||samples<(channels['Flow.40ms'].all?.count??0)){await onNight({key,error:lost?.message??'Manca una parte del flusso.'});continue;}
+   const {sessions,...summary}=analyzeChannel(channel),result={key,...summary};
+   await backend.saveGlasgow(revision,result);
+   await onNight({key,result});
+  }
+ }
+
  // Notti aperte, con i campioni. Valgono per la revisione dell'archivio in cui sono state lette.
  const cache=createCache(CACHE);let revision=null,files=[],summaries=[];
  async function openNight(key,signal){
@@ -258,7 +283,8 @@ export function createArchive(backend){
   await renew(signal);
   // Un originale non letto si ritenta a ogni apertura.
   if(cache.get(key)?.summary.missing.length)cache.delete(key);
-  return (await openNight(key,signal)).summary;
+  // La revisione dice se ciò che la pagina ha letto prima vale ancora.
+  return {...(await openNight(key,signal)).summary,revision};
  }
  // Impostazioni dell'apparecchio: dal giorno dello STR, o dalle sessioni Philips. null se non ci sono.
  async function getSettings(key,signal){
@@ -283,5 +309,5 @@ export function createArchive(backend){
   return labels.map(label=>channels[label]?sampleAt(channels[label],time):null);
  }
 
- return {listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ return {listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }
