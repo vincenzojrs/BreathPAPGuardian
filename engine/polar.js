@@ -97,7 +97,9 @@ export async function prepare(files,deviceZone,choice){
  if(!byName.has('session.json'))throw Error('PolarPAP session.json not found. Select one complete session folder or ZIP.');
  const session=JSON.parse(await byName.get('session.json').text());
  let info=checkSession(session,deviceZone);
- const utc=ns=>Number(parseNs(ns)/1000000n),{zone,change}=applyChange(clockChange(utc(session.start_unix_ns),utc(session.end_unix_ns),info.zone),info.zone,choice);
+ const utc=ns=>Number(parseNs(ns)/1000000n),from=utc(session.start_unix_ns),to=utc(session.end_unix_ns),{zone,change}=applyChange(clockChange(from,to,info.zone),info.zone,choice);
+ // Seguendo il cambio d'autunno un'ora si ripete: lo dice subito, non solo alla lettura dei campioni.
+ if(change?.choice==='follow'&&from<change.at&&to>=change.at&&zoneClock(zone)(change.at-60000)>zoneClock(zone)(change.at)-60000)throw Error(NOT_MONOTONIC);
  info={...checkSession(session,zone),change};
  const blobs={};for(const [name,f] of byName){if(name==='session.json')continue;blobs[name]=f instanceof Blob?f:new Blob([await f.arrayBuffer()],{type:'text/csv'});}
  for(const kind of ['ecg','hr','rr','hrv'])if(!Object.keys(blobs).some(x=>x.endsWith('_'+kind+'.csv')))throw Error('Missing '+kind+' CSV in PolarPAP session.');
