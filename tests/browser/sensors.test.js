@@ -82,7 +82,7 @@ const EMG = 'sensor:mV:EMG massetere';
 both('un manifest passa dall\'anteprima al grafico, con nome e unità scelti, eventi e cursore', async (page, choose) => {
   await choose(writeManifest({start: UTC}));
   await ready(page);
-  assert.match(await text(page, 'sensor-times'), /Registrazione con manifest · orologio del ventilatore: dalle 22:00:00 alle 22:00:00 · nessuno scarto.* 1 eventi/);
+  assert.match(await text(page, 'sensor-times'), /Registrazione con manifest · orologio del ventilatore: dalle 22:00:00 alle 22:00:00 · nessuno scarto.* eventi: 1/);
   assert.equal(await page.locator('#sensor-night').inputValue(), NIGHT);
   assert.equal(await page.locator('#sensor-rate-field').isVisible(), false);
   await page.getByLabel('Nome del canale masseter').fill('Massetere <b>');

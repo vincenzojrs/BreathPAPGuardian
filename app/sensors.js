@@ -63,7 +63,7 @@ export function createSensorImport({run,status,busy,done,failed}){
    shiftText(shift),
    !needsStart&&manual?'ora inserita a mano':'',
    anchor.deviationMs?`le due ore del logger differiscono di ${number(anchor.deviationMs)} ms: vale la prima`:'',
-   events?`${events} eventi`:'',
+   events?`eventi: ${events}`:'',
    known?`già collegata alla notte del ${known.night}: si aggiorna`:''].filter(Boolean).join(' · ');
   $('sensor-warnings').replaceChildren(...warnings.map(item));
   show('sensor-zone',!manual);show('sensor-start',manual);show('sensor-rate',kind!=='manifest');show('sensor-time',kind==='plain');show('sensor-unit',kind==='plain');

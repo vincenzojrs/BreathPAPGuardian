@@ -31,6 +31,7 @@ summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 .plot .note-mark { position: absolute; top: 10px; height: 140px; box-sizing: content-box; pointer-events: none; border-left: 2px solid var(--note); background: color-mix(in srgb, var(--note) 15%, transparent); }
 #note-list { padding: 0; list-style: none; }
 #note-list > li { margin-top: calc(var(--space) * 2); }
+#sensor-channels th, #sensor-channels td { text-align: left; vertical-align: top; white-space: normal; }
 .note-text { white-space: pre-wrap; }
 #note-list img, #note-list video { display: block; max-width: min(100%, 30rem); }
 #note-dialog { width: min(32rem, 90vw); }

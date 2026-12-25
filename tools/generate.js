@@ -34,7 +34,7 @@ function generate(dir, nights, {seconds = 28800} = {}) {
   });
   const first = catalog[0].segments[0].start - 10 * 3600000;
   write('pap/STR.edf', summaryFile(first, catalog.map(() => seconds / 60)));
-  // Formato solo di prova: quello dei sensori esterni si decide in SG-22.
+  // Binario solo di prova, per i carichi: il formato dei sensori è nell'ADR 0004 e il binario arriva con SG-24.
   const {key, segments: [{start}]} = catalog.at(-1);
   const emg = Int16Array.from({length: seconds * 1000}, (_, i) => S.sample(nights - 1, 'emg', i));
   write(`emg/${key}.i16`, Buffer.from(emg.buffer));
