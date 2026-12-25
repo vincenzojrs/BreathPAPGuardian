@@ -5,10 +5,13 @@ const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
+const {createHash} = require('node:crypto');
 const path = require('node:path');
 const {chromium} = require('playwright');
 const {ORIGIN, newContext, encode, BACKENDS} = require('./helpers.js');
 const {therapyFile, stamp} = require('../synthetic/sample-night.js');
+const {brp, expected} = require('../synthetic/flow.js');
+const {philipsCard} = require('../synthetic/philips-card.js');
 
 const DAY = 86400000;
 let browser;
@@ -213,7 +216,7 @@ const pld = i => {
   const start = Date.UTC(2026, 11, 20, 22) - i * DAY;
   return {path: `DATALOG/${keyOf(i).replaceAll('-', '')}/${stamp(start)}_PLD.edf`, data: therapyFile('PLD', 0, start, 60)};
 };
-async function withNights(name, run) {
+async function withNights(name, run, files = Array.from({length: 90}, (_, i) => pld(i))) {
   const env = await BACKENDS[name](browser);
   try {
     await env.context.addInitScript(spy);
@@ -224,7 +227,7 @@ async function withNights(name, run) {
       const archive = await (await import(module)).openArchive();
       await archive.importSources(files.map(({path, data}) => ({path, file: new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], path.split('/').at(-1))})));
       archive.close();
-    }, [env.module, encode(Array.from({length: 90}, (_, i) => pld(i)))]);
+    }, [env.module, encode(files)]);
     await openApp(page, env.origin);
     await run(page, env);
     assert.deepEqual(errors, []);
@@ -492,4 +495,108 @@ test('un import non riuscito fa ripartire il calcolo fermato', async () => {
       assert.equal(await press(page, 'End'), `${keyOf(0)} · ${EPISODES}1 episodi`);
     });
   } finally { fs.rmSync(card, {recursive: true, force: true}); }
+});
+
+// Trattiene le risposte del calcolo Glasgow finché la prova non le lascia andare.
+const holdGlasgow = () => {
+  const Original = window.Worker;
+  window.held = [];
+  window.Worker = class extends Original {
+    constructor(url, options) { super(url, options); this.glasgow = String(url).includes('glasgow'); }
+    set onmessage(handler) {
+      this.addEventListener('message', e => { if (this.glasgow && window.hold) window.held.push(() => handler(e)); else handler(e); });
+    }
+  };
+};
+const analyzed = page => page.waitForFunction(() => document.getElementById('glasgow-status').textContent === '');
+const chosen = page => page.locator('#metrics input:checked').evaluateAll(list => list.map(i => i.value));
+const gi = file => expected(file).overall.toLocaleString('it-IT', {maximumFractionDigits: 2});
+const day = (page, key) => press(page, key).then(t => t.split(' · '));
+
+for (const name of Object.keys(BACKENDS)) test(`${name}: Glasgow è nel grafico dalla prima apertura e alla riapertura non rilegge il flusso`, async () => {
+  await withNights(name, async (page, env) => {
+    await analyzed(page);
+    await settle(page);
+    assert.deepEqual(await chosen(page), ['usage', 'glasgow']);
+    assert.equal((await day(page, 'Home'))[2], `Glasgow: ${gi(brp(20))} su 9`);
+    assert.equal((await day(page, 'ArrowRight'))[2], `Glasgow: ${gi(brp(21, 1))} su 9`);
+    // Una notte senza flusso non ha barra: mai zero.
+    assert.equal((await day(page, 'End'))[2], 'Glasgow: non disponibile');
+
+    let originals = 0;
+    page.on('request', request => { if (request.method() === 'GET' && request.url().includes('/source?')) originals++; });
+    await openApp(page, env.origin);
+    assert.equal((await day(page, 'Home'))[2], `Glasgow: ${gi(brp(20))} su 9`);
+    assert.equal(page.workers().length, 0);
+    assert.equal(originals, 0);
+  }, [brp(20), brp(21, 1), pld(-2)]);
+});
+
+test('finché Glasgow si calcola lo dice, poi compare senza disegnare a vista chiusa', async () => {
+  const card = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sd-'));
+  const write = f => { fs.mkdirSync(path.dirname(path.join(card, f.path)), {recursive: true}); fs.writeFileSync(path.join(card, f.path), f.data); };
+  try {
+    await withNights('portatile', async (page, env) => {
+      await analyzed(page);
+      await env.context.addInitScript(holdGlasgow);
+      await env.context.addInitScript(() => { window.hold = true; });
+      await openApp(page, env.origin);
+      // Un flusso nuovo per la notte più recente: il risultato di prima non vale più.
+      write(brp(20, 2));
+      await page.locator('#folder').setInputFiles(card);
+      await page.waitForFunction(() => window.held.length > 0);
+      await settle(page);
+      await page.locator('#trend > summary').click();
+      await settle(page);
+      const before_ = await draws(page);
+      assert.match(await page.locator('#glasgow-status').textContent(), /mancano 1 notti/);
+      await page.evaluate(() => window.held.splice(0).forEach(run => run()));
+      await analyzed(page);
+      await settle(page);
+      assert.equal(await draws(page), before_);
+      await page.locator('#trend > summary').click();
+      await settle(page);
+      assert.equal(await draws(page), before_ + 1);
+      assert.equal((await day(page, 'End'))[2], `Glasgow: ${gi(brp(20, 2))} su 9`);
+    }, [brp(19), brp(20)]);
+  } finally { fs.rmSync(card, {recursive: true, force: true}); }
+});
+
+test('90 risultati Glasgow arrivano a gruppi', async () => {
+  const nights = Array.from({length: 90}, (_, i) => brp(20 - i));
+  await withNights('browser', async page => {
+    const start = Date.now();
+    await analyzed(page);
+    await settle(page);
+    assert.ok(await draws(page) <= 3 + (Date.now() - start) / 250 + 5, 'disegni ' + (await draws(page)));
+    assert.equal((await day(page, 'Home'))[2], `Glasgow: ${gi(brp(-69))} su 9`);
+  }, nights);
+});
+
+test('con una scheda Philips la voce Glasgow non c\'è', async () => {
+  await withNights('browser', async page => {
+    assert.equal(await page.locator('#metrics input[value="glasgow"]').count(), 0);
+    assert.equal(await page.locator('#glasgow-status').textContent(), '');
+    assert.equal(page.workers().length, 0);
+  }, philipsCard());
+});
+
+test('un originale del flusso perso si dice nella pagina e nella notte', async () => {
+  const env = await BACKENDS.portatile(browser);
+  try {
+    const page = await env.context.newPage();
+    await page.goto(env.origin + env.blank);
+    await page.evaluate(async ([module, files]) => {
+      const archive = await (await import(module)).openArchive();
+      await archive.importSources(files.map(({path, data}) => ({path, file: new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], path.split('/').at(-1))})));
+    }, [env.module, encode([brp(20)])]);
+    fs.rmSync(path.join(env.server.dir, 'sources', createHash('sha256').update(brp(20).data).digest('hex')));
+    await openApp(page, env.origin);
+    await page.waitForFunction(() => /non calcolato/.test(document.getElementById('glasgow-status').textContent));
+    assert.equal(await page.locator('#glasgow-status').textContent(), 'Glasgow non calcolato per 1 notti, originale non letto: 2026-12-20.');
+    assert.equal((await day(page, 'End'))[2], 'Glasgow: non disponibile');
+    await page.locator('#open-night').click();
+    await page.waitForFunction(() => document.getElementById('night-summary').textContent);
+    assert.match(await page.locator('#glasgow-note').textContent(), /^Glasgow non calcolato\. /);
+  } finally { await env.close(); }
 });

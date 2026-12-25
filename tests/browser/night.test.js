@@ -11,6 +11,7 @@ const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEDF} = require('../synthetic/edf.js');
 const {philipsCard, flow, events: philipsEvents, later, laterSummary} = require('../synthetic/philips-card.js');
+const {brp, expected} = require('../synthetic/flow.js');
 
 const START = Date.UTC(2026, 11, 20, 22);
 let browser;
@@ -616,4 +617,61 @@ test('Philips: la sessione senza riepilogo è segnalata e i suoi eventi si raggi
     await page.waitForFunction(() => document.querySelectorAll('.signal').length > 1);
     assert.deepEqual(await signals(page), ['PRS1.Flow', 'PRS1.Pressure', 'PRS1.TotalLeak']);
   }, {files: philipsCard({more: [['0000002B', '002', philipsEvents(later)], ['00000001', '005', flow(60, {start: later.start - 90000, id: 1})]]})});
+});
+
+const itNumber = v => v.toLocaleString('it-IT', {maximumFractionDigits: 2});
+const glasgowDone = page => page.waitForFunction(() => document.getElementById('glasgow-status').textContent === '');
+
+both('la notte mostra il totale, le nove componenti e quanto è stato analizzato', async page => {
+  await glasgowDone(page);
+  await openNight(page, '2026-12-21');
+  const row = expected(brp(21, 1));
+  assert.match(await text(page, 'glasgow-note'), new RegExp(`^Glasgow ${itNumber(row.overall)} su 9 · ${row.inspirations} inspirazioni · analizzate 0 h 05 min di 0 h 05 min di uso\\.`));
+  assert.deepEqual(await rows(page, 'glasgow'), Object.values(row.components).map((v, i) => [
+    ['Skew', 'Spike', 'Flat Top', 'Top Heavy', 'Multi Peak', 'No Pause', 'Inspir Rate', 'Multi Breath', 'Variable Amp'][i], itNumber(v)]));
+  // Una notte di solo PLD non ha flusso.
+  await page.locator('#night-close').click();
+  await openNight(page, '2026-12-20');
+  assert.equal(await text(page, 'glasgow-note'), 'Glasgow non disponibile: manca il flusso ad alta risoluzione (file BRP).');
+  assert.deepEqual(await rows(page, 'glasgow'), []);
+}, {files: [brp(21, 1), {path: `DATALOG/20261220/${stamp(START)}_PLD.edf`, data: therapyFile('PLD', 0, START, 600)}]});
+
+// Trattiene le risposte del calcolo Glasgow finché la prova non le lascia andare.
+const holdGlasgow = () => {
+  const Original = window.Worker;
+  window.held = [];
+  window.hold = true;
+  window.Worker = class extends Original {
+    constructor(url, options) { super(url, options); this.glasgow = String(url).includes('glasgow'); }
+    set onmessage(handler) {
+      this.addEventListener('message', e => { if (this.glasgow && window.hold) window.held.push(() => handler(e)); else handler(e); });
+    }
+  };
+};
+
+test('i numeri di Glasgow compaiono nella notte aperta quando arrivano, mai quelli di un\'altra', async () => {
+  const env = await BACKENDS.browser(browser);
+  try {
+    await env.context.addInitScript(holdGlasgow);
+    const page = await env.context.newPage();
+    await page.goto(env.origin + env.blank);
+    await store(page, env.module, [brp(20), brp(21, 1)]);
+    await openApp(page, env);
+    await page.waitForFunction(() => window.held.length >= 3);
+    await openNight(page, '2026-12-21');
+    assert.equal(await text(page, 'glasgow-note'), 'Glasgow in calcolo.');
+    await page.evaluate(() => { window.hold = false; window.held.splice(0).forEach(run => run()); });
+    await glasgowDone(page);
+    assert.ok((await text(page, 'glasgow-note')).startsWith(`Glasgow ${itNumber(expected(brp(21, 1)).overall)} su 9`));
+    await page.locator('#night-previous').click();
+    await page.waitForFunction(() => document.getElementById('night-title').textContent.endsWith('2026-12-20') && document.getElementById('night-summary').textContent);
+    assert.ok((await text(page, 'glasgow-note')).startsWith(`Glasgow ${itNumber(expected(brp(20)).overall)} su 9`));
+  } finally { await env.close(); }
+});
+
+test('Philips: la notte dice perché non c\'è Glasgow', async () => {
+  await withNights('browser', async page => {
+    await openNight(page, '2024-01-01');
+    assert.equal(await text(page, 'glasgow-note'), 'Glasgow non disponibile: richiede il flusso ResMed a 25 Hz, quello Philips è a 5 Hz.');
+  }, {files: philipsCard()});
 });

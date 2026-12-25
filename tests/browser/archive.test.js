@@ -9,11 +9,8 @@ const {DatabaseSync} = require('node:sqlite');
 const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
-const {writeEVE, writeEDF} = require('../synthetic/edf.js');
-const {wave} = require('../synthetic/waves.js');
-const {readEDF} = require('../../engine/edf.js');
-const {buildNights} = require('../../engine/nights.js');
-const {analyzeChannel} = require('../../engine/glasgow.js');
+const {writeEVE} = require('../synthetic/edf.js');
+const {brp, expected} = require('../synthetic/flow.js');
 const {chunk, summary} = require('../synthetic/philips.js');
 const {philipsCard, events, flow, later, laterSummary, DEVICE} = require('../synthetic/philips-card.js');
 
@@ -753,18 +750,6 @@ only('portatile', 'Philips: un riepilogo perso dopo l\'import si nomina e l\'uso
   assert.deepEqual(await again.evaluate(() => window.archive.getNight('2024-01-02').then(n => [n.missing.length, n.estimated, n.unsummarized])), [1, true, []]);
 });
 
-// Flusso con respiri veri: 300 s di una delle onde dei test Glasgow. part distingue due file della stessa notte.
-const brp = (day, kind = 0, part = 0) => {
-  const start = START + (day - 20) * 86400000 + part * 3600000;
-  const data = writeEDF({start, recordSeconds: 60, signals: [{label: 'Flow.40ms', unit: 'L/s', samples: 1500, values: wave(300, kind)}]});
-  return {path: `DATALOG/202612${day}/${stamp(start)}_BRP.edf`, data};
-};
-// Atteso dal motore, già confrontato con la v1, sugli stessi byte.
-const expected = (day, ...files) => {
-  const night = buildNights(files.map((f, i) => ({path: f.path, imported: i, parsed: readEDF(Uint8Array.from(f.data).buffer, f.path.split('/').at(-1))}))).nights[0];
-  const {sessions, ...summary} = analyzeChannel(night.channels['Flow.40ms']);
-  return {key: `2026-12-${day}`, ...summary};
-};
 const analyze = page => page.evaluate(async () => {
   const seen = [];
   await window.archive.analyzeGlasgow(night => seen.push(night));
@@ -793,11 +778,11 @@ both('Glasgow si calcola dalla notte più recente, si salva e alla riapertura no
   assert.deepEqual(await glasgow(page), []);
   const seen = await analyze(page);
   assert.deepEqual(keys(seen), ['2026-12-21', '2026-12-20']);
-  assert.deepStrictEqual(seen.map(n => n.result), [expected(21, brp(21, 1)), expected(20, brp(20))]);
+  assert.deepStrictEqual(seen.map(n => n.result), [expected(brp(21, 1)), expected(brp(20))]);
   assert.equal(seen[0].result.status, 'ok');
   await page.close();
   const again = await open(env), count = await reads(env, again);
-  assert.deepStrictEqual(await glasgow(again), [expected(20, brp(20)), expected(21, brp(21, 1))]);
+  assert.deepStrictEqual(await glasgow(again), [expected(brp(20)), expected(brp(21, 1))]);
   assert.deepEqual(await analyze(again), []);
   assert.equal(await count(), 0);
 });
@@ -812,7 +797,7 @@ both('un flusso nuovo ricalcola solo la sua notte, gli altri file nessuna', asyn
   await importFiles(page, [brp(21, 1, 1)]);
   assert.deepEqual(keys(await glasgow(page)), ['2026-12-20', '2026-12-22']);
   assert.deepEqual(keys(await analyze(page)), ['2026-12-21']);
-  assert.deepStrictEqual((await glasgow(page))[1], expected(21, brp(21), brp(21, 1, 1)));
+  assert.deepStrictEqual((await glasgow(page))[1], expected(brp(21), brp(21, 1, 1)));
   // Lo stesso file con un contenuto diverso.
   await importFiles(page, [brp(20, 2)]);
   assert.deepEqual(keys(await glasgow(page)), ['2026-12-21', '2026-12-22']);
@@ -865,7 +850,7 @@ both('un import concluso durante il calcolo non lascia un risultato sul flusso d
   assert.equal(outcome, 'CONFLICT');
   assert.deepEqual(keys(await glasgow(page)), ['2026-12-21']);
   await analyze(page);
-  assert.deepStrictEqual((await glasgow(page))[0], expected(20, brp(20, 1)));
+  assert.deepStrictEqual((await glasgow(page))[0], expected(brp(20, 1)));
 });
 
 both('un originale del flusso perso non dà un totale parziale, e si ritenta', async (env, page) => {

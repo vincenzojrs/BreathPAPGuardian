@@ -40,6 +40,7 @@
     <button id="open-night" type="button" disabled>Apri la notte</button>
     <ul id="ranges"></ul>
     <p id="episodes" role="status"></p>
+    <p id="glasgow-status" role="status"></p>
   </details>
   <details open>
     <summary>Notti</summary>
@@ -66,6 +67,15 @@
         <thead><tr><th>Segnale</th><th>Unità</th><th>Minimo</th><th>Mediana</th><th>95%</th><th>99,5%</th><th>Media</th></tr></thead>
         <tbody></tbody>
       </table>
+    </details>
+    <details id="night-glasgow" open hidden>
+      <summary>Glasgow</summary>
+      <p id="glasgow-note" role="status"></p>
+      <table id="glasgow">
+        <thead><tr><th>Componente</th><th>Frazione dei respiri</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p>Indice sperimentale sulla forma del flusso: non è una diagnosi.</p>
     </details>
     <details id="night-settings">
       <summary>Impostazioni dell'apparecchio</summary>
