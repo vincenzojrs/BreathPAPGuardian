@@ -15,6 +15,20 @@
   <p id="status" role="status"></p>
   <ul id="errors"></ul>
   <div id="home">
+  <div class="filters">
+    <label>Registrazione Polar (ZIP o file) <input id="polar-files" type="file" multiple accept=".zip,.csv,.json" disabled></label>
+    <label>oppure la cartella <input id="polar-folder" type="file" webkitdirectory multiple disabled></label>
+  </div>
+  <fieldset id="polar-preview" hidden>
+    <legend>Collegare la registrazione Polar</legend>
+    <p id="polar-times"></p>
+    <div class="filters">
+      <label>Fuso dell'orologio del ventilatore <input id="polar-zone"></label>
+      <label>Notte <select id="polar-night"></select></label>
+      <button id="polar-confirm" type="button">Collega</button>
+      <button id="polar-cancel" type="button">Annulla</button>
+    </div>
+  </fieldset>
   <details id="trend" open hidden>
     <summary>Andamento</summary>
     <fieldset id="metrics"></fieldset>
@@ -79,6 +93,11 @@
         </table>
       </details>
       <p>Indice sperimentale sulla forma del flusso: non è una diagnosi.</p>
+    </details>
+    <details id="night-polar" open hidden>
+      <summary>Fascia Polar</summary>
+      <ul id="polar-list"></ul>
+      <p>Le medie valgono per l'intera registrazione: la FC senza i campioni senza contatto, l'RMSSD dalle sole finestre utilizzabili. Gli intervalli NN non sono verificati.</p>
     </details>
     <details id="night-settings">
       <summary>Impostazioni dell'apparecchio</summary>

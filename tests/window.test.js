@@ -97,3 +97,47 @@ test('il cursore dà il valore dell\'intervallo in cui si trova', () => {
   assert.deepEqual([at(0), at(59.9), at(60), at(119.9)], [{time: T, value: 8}, {time: T, value: 8}, {time: T + 60000, value: 10}, {time: T + 60000, value: 10}]);
   assert.deepEqual([at(120), at(599)], [null, null]);
 });
+
+// Polar: gli orari sono quelli dei campioni, non inizio più passo.
+const irregular = (polarType, times, values, more = {}) => ({unit: 'bpm', polarType, segments: [{start: times[0], dt: 1, times: Float64Array.from(times), values: Float64Array.from(values), quality: Uint8Array.from(values, () => 1), ...more}]});
+
+test('con orari irregolari la finestra usa gli orari veri, uno in più per lato', () => {
+  const channel = irregular('hr', [0, 900, 2500, 2600, 7000], [50, 51, 52, 53, 54]);
+  const found = signalWindow(channel, 2000, 3000, 100);
+  assert.deepEqual([found.lo, found.hi], [52, 53]);
+  assert.equal(found.segments.length, 1);
+  assert.deepEqual([...found.segments[0].times], [900, 2500, 2600, 7000]);
+  assert.deepEqual([...found.segments[0].values], [51, 52, 53, 54]);
+  assert.equal(found.segments[0].points, false);
+  assert.equal(signalWindow({...channel, polarType: 'rr'}, 2000, 3000, 100).segments[0].points, true);
+  // Più di due campioni per pixel: la colonna è quella dell'orario vero.
+  assert.deepEqual([...signalWindow(channel, 0, 8000, 2).extremes], [50, 53, 54, 54]);
+});
+
+test('il cursore Polar trova il campione più vicino entro la tolleranza, e dice se è escluso', () => {
+  const channel = irregular('hr', [0, 900, 2500], [50, 51, 52]);
+  channel.segments[0].quality[2] = 0;
+  assert.deepEqual(sampleAt(channel, 1000), {time: 900, value: 51});
+  assert.deepEqual(sampleAt(channel, 2400), {time: 2500, value: 52, excluded: true});
+  assert.equal(sampleAt(channel, 4501), null);
+  assert.equal(sampleAt({...channel, polarType: 'ecg'}, 921), null);
+  assert.deepEqual(sampleAt({...channel, polarType: 'ecg'}, 920), {time: 900, value: 51});
+});
+
+test('le finestre HRV durano fino alla loro fine, e senza valore non sono zero', () => {
+  const channel = irregular('hrv', [0, 300000, 600000], [32, NaN, 40], {ends: Float64Array.from([300000, 600000, 900000]), step: true});
+  const found = signalWindow(channel, 100000, 700000, 100);
+  assert.deepEqual([found.lo, found.hi], [32, 40]);
+  assert.deepEqual([...found.segments[0].times], [0, 300000, 600000]);
+  assert.deepEqual([...found.segments[0].ends], [300000, 600000, 900000]);
+  assert.deepEqual(sampleAt(channel, 299999), {time: 0, value: 32});
+  assert.equal(sampleAt(channel, 300000), null);
+  assert.equal(sampleAt(channel, 900000), null);
+});
+
+test('tra due file Polar vicini il cursore prende il campione più vicino, non il primo entro la tolleranza', () => {
+  const [a] = irregular('hr', [58000, 59000], [60, 60]).segments, [b] = irregular('hr', [60000, 61000], [90, 90]).segments;
+  const channel = {unit: 'bpm', polarType: 'hr', segments: [a, b]};
+  assert.deepEqual(sampleAt(channel, 60000), {time: 60000, value: 90});
+  assert.deepEqual(sampleAt(channel, 59400), {time: 59000, value: 60});
+});

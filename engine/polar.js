@@ -71,7 +71,7 @@ export async function prepare(files,deviceZone){
  const session=JSON.parse(await byName.get('session.json').text()),info=checkSession(session,deviceZone);
  const blobs={};for(const [name,f] of byName){if(name==='session.json')continue;blobs[name]=f instanceof Blob?f:new Blob([await f.arrayBuffer()],{type:'text/csv'});}
  for(const kind of ['ecg','hr','rr','hrv'])if(!Object.keys(blobs).some(x=>x.endsWith('_'+kind+'.csv')))throw Error('Missing '+kind+' CSV in PolarPAP session.');
- return {session,info,blobs};
+ return {session,info,blobs,source:byName.get('session.json') instanceof Blob?byName.get('session.json'):new Blob([await byName.get('session.json').arrayBuffer()])};
 }
 export async function channels(record,kinds=Object.keys(SPECS),signal){
  const out={};for(const kind of kinds){

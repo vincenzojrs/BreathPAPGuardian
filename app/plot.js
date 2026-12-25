@@ -24,7 +24,7 @@ export function createPlot({onZoom,onPan,onCursor}){
   ctx.textAlign='center';
   const hours=width()<400?2:4;
   for(let i=0;i<=hours;i++)ctx.fillText(clock(start+(end-start)*i/hours,end-start<10000),Math.min(w-34,LEFT+width()*i/hours),BASE+18);
-  if(lo===null){ctx.textAlign='left';ctx.fillText('Nessun dato in questo intervallo.',LEFT+8,(TOP+BASE)/2);}
+  if(lo===null){ctx.textAlign='left';ctx.fillText(window.note??'Nessun dato in questo intervallo.',LEFT+8,(TOP+BASE)/2);}
   const pad=lo===hi?1:(hi-lo)*.08,min=lo-pad,max=hi+pad,y=v=>BASE-(v-min)/(max-min)*(BASE-TOP);
   if(lo!==null){
    ctx.textAlign='right';
@@ -45,11 +45,15 @@ export function createPlot({onZoom,onPan,onCursor}){
     ctx.beginPath();
     for(const s of segments){
      let pen=false;
+     // Polar ha l'orario di ogni campione; le finestre HRV anche la fine, gli R-R sono punti.
+     const at=i=>s.times?s.times[i]:s.start+i*s.dt*1000;
+     if(s.ends){s.values.forEach((v,i)=>{ctx.moveTo(xOf(at(i)),y(v));ctx.lineTo(xOf(s.ends[i]),y(v));});continue;}
+     if(s.points){s.values.forEach((v,i)=>ctx.fillRect(xOf(at(i))-1,y(v)-1,2,2));continue;}
      // Un intervallo Philips è un tratto orizzontale lungo quanto dura.
      if(s.step){s.values.forEach((v,i)=>{ctx.moveTo(xOf(s.start+i*s.dt*1000),y(v));ctx.lineTo(xOf(s.start+(i+1)*s.dt*1000),y(v));});continue;}
      s.values.forEach((v,i)=>{
       if(Number.isNaN(v)){pen=false;return;}
-      const x=xOf(s.start+i*s.dt*1000);
+      const x=xOf(at(i));
       if(pen)ctx.lineTo(x,y(v));
       // Un campione isolato è un punto, non sparisce.
       else{ctx.fillRect(x-.75,y(v)-.75,1.5,1.5);ctx.moveTo(x,y(v));}

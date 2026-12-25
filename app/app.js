@@ -4,6 +4,7 @@ import {openArchive} from '../archive/open.js';
 import {createTrend,catalogMetrics} from './trend.js';
 import {createNight,row} from './night.js';
 import {createGlasgow} from './glasgow.js';
+import {createPolarImport} from './polar.js';
 import {number,duration,unitName} from './format.js';
 
 const $=id=>document.getElementById(id);
@@ -12,7 +13,8 @@ const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressi
 const PHILIPS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:PRS1.Pressure','Pressione media'],['mean:PRS1.TotalLeak','Perdite totali medie']];
 
 const glasgow=createGlasgow({onChange(){trend.update();night.glasgow();}});
-const night=createNight({glasgow:glasgow.get,onClose(){$('home').hidden=false;$('open-night').focus();}});
+let onHide;
+const night=createNight({glasgow:glasgow.get,onClose(){$('home').hidden=false;$('open-night').focus();},onHide:id=>onHide(id)});
 const trend=createTrend({glasgow:glasgow.get,onOpen(key){$('home').hidden=true;night.open(key);}});
 
 async function show(archive){
@@ -32,15 +34,16 @@ async function show(archive){
 
 const excluded=errors=>$('errors').replaceChildren(...errors.map(({path,message})=>{const li=document.createElement('li');li.textContent=`${path}: ${message}`;return li;}));
 
-function run(files){
- const worker=new Worker(new URL('import-worker.js',import.meta.url),{type:'module'});
+// Un lavoro in un worker: avanzamento e poi risultato o errore.
+function run(script,message,onProgress){
+ const worker=new Worker(new URL(script,import.meta.url),{type:'module'});
  return new Promise((resolve,reject)=>{
   worker.onerror=e=>reject(Error(e.message||'Import non avviato'));
   worker.onmessage=({data:{progress,result,error}})=>{
-   if(progress)status(`${progress.phase==='files'?'Lettura file':'Preparazione notte'} ${progress.done+1} di ${progress.total}`);
+   if(progress)onProgress(progress);
    else if(result)resolve(result);else reject(Object.assign(Error(error.message),error));
   };
-  worker.postMessage({files});
+  worker.postMessage(message);
  }).finally(()=>worker.terminate());
 }
 
@@ -48,20 +51,32 @@ async function main(){
  const archive=await openArchive();
  $('where').textContent=archive.where;
  await show(archive);
+ // Una scrittura per volta: i calcoli in sottofondo si fermano e ripartono dopo.
+ const busy=()=>{$('folder').disabled=true;polar.disabled(true);excluded([]);trend.stop();glasgow.stop();};
+ const free=()=>{$('folder').disabled=false;polar.disabled(false);};
+ const failed=text=>{status(text);trend.resume();glasgow.resume();free();};
+ const polar=createPolarImport({run,status,busy,failed,async done(text){await show(archive);status(text);free();}});
+ onHide=async id=>{
+  busy();
+  try{await archive.hidePolar(id);await show(archive);status('Registrazione Polar nascosta. Per ricollegarla importala di nuovo.');}
+  catch(e){failed(e.message);return;}
+  free();
+ };
+ polar.disabled(false);
  $('folder').onchange=async()=>{
   const files=[...$('folder').files].map(file=>({path:file.webkitRelativePath||file.name,file}));
   if(!files.length)return;
-  $('folder').disabled=true;excluded([]);trend.stop();glasgow.stop();
+  busy();
   try{
    status('Import in corso: tieni aperta la pagina.');
    const persisted=await archive.persist();
-   const result=await run(files);
+   const result=await run('import-worker.js',{files},progress=>status(`${progress.phase==='files'?'Lettura file':'Preparazione notte'} ${progress.done+1} di ${progress.total}`));
    excluded(result.errors);
    await show(archive);
    status(`Importate ${result.added} notti nuove e aggiornate ${result.updated}, da ${result.saved} file (${result.replaced} sostituiti). Già presenti ${result.present} file. Ignorati ${result.ignored} file estranei, ${result.empty} senza registrazioni, ${result.errors.length} esclusi.`
     +(persisted?'':' Il browser non garantisce di conservare i dati.'));
   }catch(e){excluded(e.errors??[]);status(e.message);trend.resume();glasgow.resume();}
-  finally{$('folder').value='';$('folder').disabled=false;}
+  finally{$('folder').value='';free();}
  };
 }
 

@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-SCHEMA = 3
+SCHEMA = 4
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css'}
 FILES = {'/' + f.relative_to(ROOT).as_posix(): f
@@ -97,6 +97,8 @@ class Store:
             db.execute('CREATE TABLE IF NOT EXISTS pending (operation TEXT PRIMARY KEY, expected INTEGER NOT NULL)')
             # Versione 3: risultati Glasgow. Un archivio 2 riceve solo la tabella vuota, nella stessa transazione.
             db.execute('CREATE TABLE IF NOT EXISTS glasgow (key TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+            # Versione 4: registrazioni Polar. Anche qui solo la tabella vuota.
+            db.execute('CREATE TABLE IF NOT EXISTS polar (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
             db.execute(f'PRAGMA user_version = {SCHEMA}')
         self.remove_temporary()
 
@@ -170,6 +172,29 @@ class Store:
                 raise ValueError('Notte non presente nel catalogo.')
             db.execute('INSERT OR REPLACE INTO glasgow VALUES (?, ?)', (result['key'], payload))
 
+    def polar(self):
+        with self.transaction() as db:
+            rows = db.execute('SELECT payload FROM polar ORDER BY id')
+            return '[' + ','.join(row[0] for row in rows) + ']'
+
+    def put_polar(self, db, row):
+        if not re.fullmatch(r'[0-9a-f]{64}', row['id']):
+            raise ValueError('Registrazione non valida.')
+        if not db.execute('SELECT 1 FROM catalog WHERE key = ?', (row['night'],)).fetchone():
+            raise ValueError('Notte non presente nel catalogo.')
+        db.execute('INSERT OR REPLACE INTO polar VALUES (?, ?)',
+                   (row['id'], json.dumps(row, allow_nan=False, separators=(',', ':'))))
+
+    def save_polar(self, expected, row):
+        # Solo una registrazione che c'è già: le nuove entrano con i loro originali.
+        with self.transaction() as db:
+            if expected != self.revision(db):
+                raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
+            if not db.execute('SELECT 1 FROM polar WHERE id = ?', (row['id'],)).fetchone():
+                raise ValueError('Registrazione non presente.')
+            self.put_polar(db, row)
+            db.execute('UPDATE meta SET revision = revision + 1')
+
     def begin(self, expected, size):
         with self.transaction() as db:
             current = self.revision(db)
@@ -213,13 +238,21 @@ class Store:
             except FileNotFoundError:
                 pass
 
-    def load(self, operation, path):
+    def load(self, operation, path, at=None, length=None):
         with self.transaction() as db:
             row = db.execute('SELECT sha256 FROM sources WHERE operation = ? AND path = ?', (operation, path)).fetchone()
             if not row:
                 self.require(db, operation)
                 raise Refused(404, 'MISSING', 'Originale non trovato.')
-            return (self.sources / row[0]).read_bytes()
+            file = self.sources / row[0]
+            if at is None and length is None:
+                return file.read_bytes()
+            at, length = int(at), int(length)
+            if at < 0 or length < 0 or at + length > file.stat().st_size:
+                raise ValueError('Tratto fuori dal file.')
+            with file.open('rb') as stream:
+                stream.seek(at)
+                return stream.read(length)
 
     def commit(self, operation, request):
         nights, sources, stale = request['nights'], request['sources'], request.get('stale', [])
@@ -251,6 +284,8 @@ class Store:
             for night in nights:
                 db.execute('INSERT OR REPLACE INTO catalog VALUES (?, ?)',
                            (night['key'], json.dumps(night, allow_nan=False, separators=(',', ':'))))
+            if 'polar' in request:
+                self.put_polar(db, request['polar'])
             db.execute('INSERT OR REPLACE INTO meta VALUES (1, ?, ?, ?, ?, ?)',
                        (expected + 1, operation, str(request['device']), str(request['serial']), int(request['imported'])))
             db.execute('DELETE FROM pending')
@@ -327,6 +362,12 @@ class Handler(BaseHTTPRequestHandler):
             request = self.request_json()
             self.store.save_glasgow(request['expected'], request['result'])
             return self.json({})
+        if command == 'GET' and path == '/api/polar':
+            return self.reply(200, self.store.polar().encode())
+        if command == 'POST' and path == '/api/polar':
+            request = self.request_json()
+            self.store.save_polar(request['expected'], request['row'])
+            return self.json({})
         if command == 'POST' and path == '/api/import':
             request = self.request_json()
             return self.json(self.store.begin(request['expected'], request['size']))
@@ -337,7 +378,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.store.save(operation, query, self.body())
                 return self.json({})
             if command == 'GET' and part == '/source':
-                return self.reply(200, self.store.load(operation, query['path']), 'application/octet-stream')
+                return self.reply(200, self.store.load(operation, query['path'], query.get('at'), query.get('length')),
+                                  'application/octet-stream')
             if command == 'POST' and part == '/commit':
                 self.store.commit(operation, self.request_json())
                 return self.json({})

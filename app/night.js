@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Vista di una notte: richieste al worker, zoom, cursore, eventi, scelta e ordine dei segnali.
 import {createPlot} from './plot.js';
-import {number,duration,clock,eventName,unitName,glasgowText,NAMES} from './format.js';
+import {number,duration,clock,eventName,unitName,glasgowText,shiftText,NAMES} from './format.js';
 import {settingRows,rawRows} from './settings.js';
 import {COMPONENTS} from '../engine/glasgow.js';
 
 const $=id=>document.getElementById(id);
-const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','FlowLim.2s','PRS1.Flow','PRS1.Pressure','PRS1.TotalLeak'],SHORTEST=200;
+const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','FlowLim.2s','PRS1.Flow','PRS1.Pressure','PRS1.TotalLeak','polar:ecg','polar:hr','polar:rr','polar:hrv'],SHORTEST=200;
+// Come nella v1: oltre dieci minuti l'ECG non si legge.
+const ECG_LIMIT=600000;
 // Sopra la pressione si disegna l'EPAP, come nella v1.
 const EPAP='EprPress.2s',PRESSURES={'Press.2s':'IPAP','Press.40ms':'Pressione'};
 const nameOf=label=>NAMES[label]??label;
@@ -41,7 +43,7 @@ function createClient(){
  });
 }
 
-export function createNight({onClose,glasgow}){
+export function createNight({onClose,glasgow,onHide}){
  const ask=createClient(),{shown,order}=saved(),cards=new Map();
  let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,dragged=null,width=0;
 
@@ -60,7 +62,7 @@ export function createNight({onClose,glasgow}){
   night=view=cursor=answered=null;history=[];
   for(const {plot} of cards.values())plot.clear();
   $('night-body').hidden=true;$('night-summary').textContent='';$('night-problems').replaceChildren();
-  $('night-stats').hidden=true;$('night-glasgow').hidden=true;clearSettings('');
+  $('night-stats').hidden=true;$('night-glasgow').hidden=true;$('night-polar').hidden=true;clearSettings('');
  }
  async function open(wanted,focus=true){
   wipe();key=wanted;
@@ -73,6 +75,7 @@ export function createNight({onClose,glasgow}){
   describe();
   stats();
   figures();
+  band();
   if(night.channels.length){
    $('night-body').hidden=false;
    choices();events();arrange();go(night.origin,night.end-night.origin,false).then(()=>settings(signal));
@@ -86,6 +89,14 @@ export function createNight({onClose,glasgow}){
    // Per Philips non si sa se il flusso di quelle ore ci fosse.
    ...gaps.map(([a,b])=>item(night.vendor==='Philips'?`Dati non disponibili dalle ${clock(a)} alle ${clock(b)}.`:`Dati mancanti dalle ${clock(a)} alle ${clock(b)}: all'import c'erano.`)),
    ...night.unsummarized.map(([a,b])=>item(`Registrazione senza riepilogo dalle ${clock(a)} alle ${clock(b)}: non conta nell'uso.`)));
+ }
+ function band(){
+  $('night-polar').hidden=!night.polar.length;
+  $('polar-list').replaceChildren(...night.polar.map(({id,start,end,zone,shift,summary})=>{
+   const li=item(`${clock(start)} - ${clock(end)} · fuso ${zone} · ${shiftText(shift)} · FC media ${number(summary.meanHR)} bpm · RMSSD media ${number(summary.meanRMSSD)} ms · in comune con il ventilatore circa ${duration(summary.overlapSeconds/3600)} `);
+   li.append(button('Nascondi',`Nascondi la registrazione delle ${clock(start)}`,()=>{if(confirm('Nascondere questa registrazione Polar? Gli originali restano nell\'archivio.'))onHide(id);}));
+   return li;
+  }));
  }
  function events(){
   $('events-note').textContent=!night.events?'Eventi non disponibili.':night.partialEvents?'Elenco incompleto: mancano gli eventi di una parte della notte.':night.events.length?'':'Nessun evento registrato.';
@@ -208,7 +219,14 @@ export function createNight({onClose,glasgow}){
   // I grafici sono larghi uguali. L'EPAP sovrapposta può non averne uno suo.
   const pixels=list.length?card(list[0]).plot.pixels:0;
   let windows;
-  try{windows=await Promise.all(asked.map(name=>ask(signal,'getSignalWindow',key,name,start,end,pixels)));}
+  const none=note=>({lo:null,hi:null,segments:[],note});
+  const read=name=>{
+   if(name==='polar:ecg'&&end-start>ECG_LIMIT)return none('Ingrandisci fino a 10 minuti per vedere l\'ECG.');
+   const found=ask(signal,'getSignalWindow',key,name,start,end,pixels);
+   // Un originale della fascia che non si legge non toglie gli altri grafici.
+   return name.startsWith('polar:')?found.catch(e=>{if(signal.aborted)throw e;return none('Dati Polar non letti. '+e.message);}):found;
+  };
+  try{windows=await Promise.all(asked.map(read));}
   catch(e){if(!signal.aborted)$('night-status').textContent=e.message;return;}
   // Anche se le risposte erano già arrivate tutte quando è stata annullata.
   if(signal.aborted)return;
@@ -224,14 +242,18 @@ export function createNight({onClose,glasgow}){
   if(asking||cursor===answered)return;
   const time=answered=cursor,{signal}=opening;
   asking=true;
-  const list=visible(),asked=needed(list);
+  const list=visible(),long=view.end-view.start>ECG_LIMIT,asked=needed(list).filter(name=>!(long&&name==='polar:ecg'));
   let samples=[];
   try{samples=await ask(signal,'getSamples',key,asked,time);}
   catch(e){if(!signal.aborted)$('night-status').textContent=e.message;}
   asking=false;
   if(!signal.aborted&&cursor!==null&&samples.length){
    const at=clock(time,view.end-view.start<60000);
-   const value=name=>{const found=samples[asked.indexOf(name)],unit=unitOf(name);return found?number(found.value)+(unit==='index'?'':' '+unitName(unit)):'nessun dato';};
+   const value=name=>{
+    const found=samples[asked.indexOf(name)],unit=unitOf(name);
+    if(!asked.includes(name))return 'ingrandisci per leggere';
+    return found?number(found.value)+(unit==='index'?'':' '+unitName(unit))+(found.excluded?' (escluso dal controllo di qualità)':''):'nessun dato';
+   };
    for(const name of list)card(name).plot.cursor(time,[at,...pressures(name)?[`${PRESSURES[name]} ${value(name)}`,`EPAP ${value(EPAP)}`]:[value(name)]].join(' · '));
   }
   follow();

@@ -5,7 +5,7 @@ import {createArchive,fail} from './archive.js';
 const result=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
 const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('Salvataggio annullato'));});
 export async function openArchive(name='sleep-guardian'){
- const opening=indexedDB.open(name,3);let old=false;
+ const opening=indexedDB.open(name,4);let old=false;
  opening.onupgradeneeded=({oldVersion})=>{
   // Gli archivi di prova della versione 1 non si convertono e non si toccano.
   if(oldVersion===1){old=true;opening.transaction.abort();return;}
@@ -15,7 +15,9 @@ export async function openArchive(name='sleep-guardian'){
    opening.result.createObjectStore('catalog',{keyPath:'key'});
   }
   // Versione 3: risultati Glasgow. Un archivio 2 riceve solo lo spazio vuoto, o resta com'era.
-  opening.result.createObjectStore('glasgow',{keyPath:'key'});
+  if(oldVersion<3)opening.result.createObjectStore('glasgow',{keyPath:'key'});
+  // Versione 4: registrazioni Polar.
+  opening.result.createObjectStore('polar',{keyPath:'id'});
  };
  const db=await result(opening).catch(e=>{
   if(old)throw fail('ARCHIVE_OLD','L\'archivio di questo browser è di una versione di prova precedente: non viene toccato. Per ricominciare cancella i dati del sito e reimporta la scheda SD.');
@@ -63,20 +65,21 @@ export async function openArchive(name='sleep-guardian'){
    return operation;
   },
   save:(operation,source,bytes)=>write('sources',s=>s.put({...source,blob:new Blob([bytes])})),
-  async load(operation,path){
+  async load(operation,path,signal,range){
    const source=await read('sources','get',[operation,path]);
    if(!source)throw fail('NO_SOURCE','L\'originale non è più nell\'archivio.');
-   return source.blob.arrayBuffer();
+   return (range?source.blob.slice(range.at,range.at+range.length):source.blob).arrayBuffer();
   },
   // Unica transazione che rende visibile ciò che è nuovo.
-  async commit(operation,{expected,device,serial,imported,stale},nights){
-   const tx=db.transaction(['meta','catalog','glasgow'],'readwrite'),finished=done(tx),meta=tx.objectStore('meta');
+  async commit(operation,{expected,device,serial,imported,stale=[],polar},nights){
+   const tx=db.transaction(['meta','catalog','glasgow','polar'],'readwrite'),finished=done(tx),meta=tx.objectStore('meta');
    try{
     const [open,archive]=await Promise.all([result(meta.get('pending')),result(meta.get('archive'))]);
     if(open?.operation!==operation||(archive?.revision??0)!==expected)throw fail('CONFLICT','L\'archivio è cambiato nel frattempo.');
     // Flusso cambiato: il risultato di prima non vale più.
     for(const key of stale)tx.objectStore('glasgow').delete(key);
     for(const night of nights)tx.objectStore('catalog').put(night);
+    if(polar)tx.objectStore('polar').put(polar);
     meta.put({id:'archive',revision:expected+1,operation,device,serial,imported});
     meta.delete('pending');
    }catch(e){finished.catch(()=>{});tx.abort();throw e;}
@@ -90,6 +93,16 @@ export async function openArchive(name='sleep-guardian'){
    const archive=await result(tx.objectStore('meta').get('archive'));
    if(archive?.revision!==expected){finished.catch(()=>{});tx.abort();throw fail('CONFLICT','L\'archivio è cambiato nel frattempo.');}
    tx.objectStore('glasgow').put(row);
+   await finished;
+  },
+  polar:()=>read('polar','getAll'),
+  // Cambia una registrazione che c'è già: è una modifica, la revisione avanza.
+  async savePolar(expected,row){
+   const tx=db.transaction(['meta','polar'],'readwrite'),finished=done(tx),meta=tx.objectStore('meta');
+   const archive=await result(meta.get('archive'));
+   if(archive?.revision!==expected){finished.catch(()=>{});tx.abort();throw fail('CONFLICT','L\'archivio è cambiato nel frattempo.');}
+   tx.objectStore('polar').put(row);
+   meta.put({...archive,revision:expected+1});
    await finished;
   }
  });

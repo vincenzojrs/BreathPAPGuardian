@@ -9,7 +9,7 @@ const {createHash} = require('node:crypto');
 const path = require('node:path');
 const {chromium} = require('playwright');
 const {ORIGIN, newContext, encode, BACKENDS} = require('./helpers.js');
-const {therapyFile, stamp} = require('../synthetic/sample-night.js');
+const {therapyFile, stamp, sampleNight} = require('../synthetic/sample-night.js');
 const {brp, expected} = require('../synthetic/flow.js');
 const {philipsCard} = require('../synthetic/philips-card.js');
 
@@ -598,5 +598,30 @@ test('un originale del flusso perso si dice nella pagina e nella notte', async (
     await page.locator('#open-night').click();
     await page.waitForFunction(() => document.getElementById('night-summary').textContent);
     assert.match(await page.locator('#glasgow-note').textContent(), /^Glasgow non calcolato\. /);
+  } finally { await env.close(); }
+});
+
+test('FC e RMSSD Polar sono nel trend senza leggere originali', async () => {
+  const env = await BACKENDS.portatile(browser);
+  try {
+    const page = await env.context.newPage();
+    await page.goto(env.origin + env.blank);
+    const files = encode(sampleNight().filter(f => f.path.endsWith('.edf')));
+    const band = encode(sampleNight().filter(f => f.path.startsWith('polar/')));
+    await page.evaluate(async ([module, files, band]) => {
+      const archive = await (await import(module)).openArchive();
+      const file = ({path, data}) => new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], path.split('/').at(-1));
+      await archive.importSources(files.map(f => ({path: f.path, file: file(f)})));
+      await archive.importPolar(band.map(file), {zone: 'Europe/Rome', night: '2026-12-20'});
+    }, [env.module, files, band]);
+    let originals = 0;
+    env.context.on('request', request => { // Glasgow rilegge il flusso: qui contano solo quelli della fascia.
+      if (/source\?path=POLAR/.test(request.url())) originals++; });
+    await openApp(page, env.origin);
+    await pick(page, 'polar:hr');
+    await pick(page, 'polar:rmssd');
+    assert.deepEqual((await press(page, 'End')).split(' · ').slice(-2), ['FC media (Polar): 60 bpm', 'RMSSD media (Polar): 32 ms']);
+    assert.deepEqual((await press(page, 'Home')).split(' · ').slice(-2), ['FC media (Polar): non disponibile', 'RMSSD media (Polar): non disponibile']);
+    assert.equal(originals, 0);
   } finally { await env.close(); }
 });

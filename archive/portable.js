@@ -27,10 +27,12 @@ export function openPortable({dataDir,docker}){
   begin:async(size,expected)=>(await json('POST','/api/import',{expected,size})).operation,
   // I giorni del file partono con la conclusione: in un indirizzo lo STR non ci starebbe.
   save:(operation,{path,name,sha256,reader,imported},bytes)=>api('PUT',source(operation,{path,name,sha256,reader,imported}),bytes),
-  load:async(operation,path,signal)=>(await api('GET',source(operation,{path}),undefined,signal)).arrayBuffer(),
+  load:async(operation,path,signal,range)=>(await api('GET',source(operation,{path,...range}),undefined,signal)).arrayBuffer(),
   commit:(operation,meta,nights)=>api('POST',`/api/import/${operation}/commit`,JSON.stringify({...meta,nights})),
   discard:operation=>api('DELETE',`/api/import/${operation}`),
   glasgow:()=>json('GET','/api/glasgow'),
-  saveGlasgow:(expected,result)=>api('POST','/api/glasgow',JSON.stringify({expected,result}))
+  saveGlasgow:(expected,result)=>api('POST','/api/glasgow',JSON.stringify({expected,result})),
+  polar:()=>json('GET','/api/polar'),
+  savePolar:(expected,row)=>api('POST','/api/polar',JSON.stringify({expected,row}))
  });
 }
