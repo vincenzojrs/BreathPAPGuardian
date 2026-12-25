@@ -249,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
     store = None
     # Connessioni riusate: un import lungo fa migliaia di richieste.
     protocol_version = 'HTTP/1.1'
+    # Intestazioni e corpo partono separati: senza questo ogni risposta può aspettare 40 ms.
+    disable_nagle_algorithm = True
 
     def log_message(self, *args):
         pass

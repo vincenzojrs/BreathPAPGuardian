@@ -14,10 +14,38 @@
   <input id="folder" type="file" webkitdirectory multiple disabled>
   <p id="status" role="status"></p>
   <ul id="errors"></ul>
-  <table id="nights" hidden>
-    <thead></thead>
-    <tbody></tbody>
-  </table>
+  <details id="trend" open hidden>
+    <summary>Andamento</summary>
+    <fieldset id="metrics"></fieldset>
+    <div class="filters">
+      <label>Dal <input id="from" type="date"></label>
+      <label>Al <input id="to" type="date"></label>
+      <label><input id="hide-short" type="checkbox"> Nascondi le notti sotto 4 ore</label>
+      <label>Media mobile
+        <select id="smoothing">
+          <option value="1">Nessuna</option>
+          <option value="3">3 giorni</option>
+          <option value="7">7 giorni</option>
+          <option value="14">14 giorni</option>
+        </select>
+      </label>
+      <label>Soglia di russamento <input id="snore-threshold" type="number" value="0" min="0" step="0.01"></label>
+      <label>Soglia di limitazione di flusso <input id="flow-threshold" type="number" value="0" min="0" step="0.01"></label>
+      <label><input id="exclude-zeros" type="checkbox"> Escludi gli zeri da frequenza respiratoria, volume e ventilazione</label>
+    </div>
+    <p id="empty"></p>
+    <div id="chart" tabindex="0" role="group" aria-label="Barre per notte. Frecce, Inizio e Fine per scegliere la notte."></div>
+    <p id="readout" aria-live="polite"></p>
+    <ul id="ranges"></ul>
+    <p id="episodes" role="status"></p>
+  </details>
+  <details open>
+    <summary>Notti</summary>
+    <table id="nights" hidden>
+      <thead></thead>
+      <tbody></tbody>
+    </table>
+  </details>
   <script type="module" src="app.js"></script>
 </body>
 </html>

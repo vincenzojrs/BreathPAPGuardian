@@ -4,6 +4,7 @@
 // Un originale concluso non si cancella più: un file cambiato è una versione in più.
 import {readEDF,readTags,isSummary,VERSION} from '../engine/edf.js';
 import {buildNights} from '../engine/nights.js';
+import {episodes as count} from '../engine/stats.js';
 import {nightKeys,onlyDay,buildNight,summarizeNight} from '../engine/catalog.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
 
@@ -160,5 +161,26 @@ export function createArchive(backend){
   });
  }
 
- return {listNights,getTrend,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ // Episodi sopra soglia, dagli originali: nel catalogo non ci sono. onNight riceve {key, values} oppure {key, error}.
+ async function episodes(keys,requests,onNight){
+  // Flusso, ossimetria ed eventi non servono e il flusso pesa molto. Per gli altri file vale l'ultima versione.
+  const useful=(await backend.sources()).filter(v=>!isSummary(v.name)&&!/_(BRP|SAD|EVE|CSL)\.EDF$/.test(v.path)).sort((a,b)=>a.revision-b.revision);
+  const latest=[...new Map(useful.map(v=>[v.path,v])).values()].sort((a,b)=>a.path<b.path?-1:1);
+  for(const key of keys){
+   let night;
+   try{
+    const own=[];
+    for(const v of latest)if(v.keys.includes(key))own.push({path:v.path,imported:own.length,parsed:readEDF(await backend.load(v.operation,v.path),v.name)});
+    const {channels={}}=buildNight(key,own)??{};
+    night={key,values:requests.map(({channel,threshold})=>count(channels[channel],threshold))};
+   }catch(e){
+    // Senza server non risponde nessuna notte: non è un problema di questa.
+    if(e.code==='SERVER_GONE')throw e;
+    night={key,error:e.message};
+   }
+   onNight(night);
+  }
+ }
+
+ return {listNights,getTrend,episodes,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }

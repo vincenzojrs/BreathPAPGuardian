@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const {DatabaseSync} = require('node:sqlite');
 const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
@@ -333,6 +334,54 @@ both('escludendo gli zeri cambia la media della frequenza respiratoria', async (
   const mean = excludeZeros => page.evaluate(excludeZeros => window.archive.getTrend({}, ['mean:RespRate.2s'], {excludeZeros}).then(t => t.rows[0]['mean:RespRate.2s']), excludeZeros);
   assert.equal(await mean(false), 0);
   assert.equal(await mean(true), null);
+});
+
+// Rovina gli originali già salvati il cui nome contiene la parte data.
+async function damage(env, page, part) {
+  if (env.name === 'portatile') {
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true});
+    for (const {path: name, sha256} of db.prepare('SELECT path, sha256 FROM sources').all())
+      if (name.includes(part)) fs.rmSync(path.join(env.server.dir, 'sources', sha256));
+    return db.close();
+  }
+  await page.evaluate(part => new Promise((resolve, reject) => {
+    const request = indexedDB.open('sleep-guardian');
+    request.onsuccess = () => {
+      const tx = request.result.transaction('sources', 'readwrite'), store = tx.objectStore('sources');
+      store.getAll().onsuccess = e => { for (const s of e.target.result) if (s.path.includes(part)) store.put({...s, blob: new Blob(['rotto'])}); };
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }), part);
+}
+const episodes = (page, keys, requests) => page.evaluate(async ([keys, requests]) => {
+  const result = [];
+  await window.archive.episodes(keys, requests, night => { result.push(night); });
+  return result;
+}, [keys, requests]);
+
+both('gli episodi si contano dagli originali, con la soglia scelta', async (env, page) => {
+  await importFiles(page, sample());
+  const got = await episodes(page, ['2026-12-20', '2026-12-19'], [{channel: 'Snore.2s', threshold: 0},
+    {channel: 'FlowLim.2s', threshold: 0.1}, {channel: 'FlowLim.2s', threshold: 0.3}, {channel: 'Assente', threshold: 0}]);
+  // Tre tratti di 60, 90 e 30 minuti: ogni 200 s un episodio di 20 s, cioè 18 + 27 + 9 episodi.
+  assert.deepEqual(got[0], {key: '2026-12-20', values: [{count: 0, minutes: 0}, {count: 54, minutes: 18}, {count: 0, minutes: 0}, null]});
+  assert.deepEqual(got[1], {key: '2026-12-19', values: [null, null, null, null]});
+  assert.equal(got.length, 2);
+});
+
+both('per gli episodi vale l\'ultima versione di un file, e un originale rovinato toglie solo la sua notte', async (env, page) => {
+  await importFiles(page, [pld(20, 600), pld(21, 600)]);
+  await importFiles(page, [pld(20, 1200)]);
+  const ask = [{channel: 'FlowLim.2s', threshold: 0.1}];
+  assert.deepEqual(await episodes(page, ['2026-12-20', '2026-12-21'], ask), [
+    {key: '2026-12-20', values: [{count: 6, minutes: 2}]}, {key: '2026-12-21', values: [{count: 3, minutes: 1}]}]);
+  await damage(env, page, '20261220_');
+  const [bad, good] = await episodes(page, ['2026-12-20', '2026-12-21'], ask);
+  assert.equal(bad.key, '2026-12-20');
+  assert.equal(bad.values, undefined);
+  assert.equal(typeof bad.error, 'string');
+  assert.deepEqual(good, {key: '2026-12-21', values: [{count: 3, minutes: 1}]});
 });
 
 only('portatile', 'il server chiuso a forza a metà import lascia l\'archivio vuoto e si rifà senza resti', async (env, page) => {
