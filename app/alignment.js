@@ -16,6 +16,8 @@ export function alignmentFields(prefix,look){
  const offset=$(prefix+'-offset'),clock=$(prefix+'-clock'),field=$(prefix+'-clock-field');
  // Finché non lo tocchi, lo scarto è quello proposto dall'archivio.
  let touched=false;
+ // Vale già mentre si scrive: un'anteprima in arrivo non deve cancellarlo.
+ offset.oninput=()=>{touched=true;};
  offset.onchange=()=>{touched=true;look();};
  clock.onchange=look;
  return {

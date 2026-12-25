@@ -290,3 +290,30 @@ both('al cambio d\'ora le due anteprime chiedono prima di collegare', async (pag
     assert.equal(await page.locator('#polar-offset').inputValue(), '0');
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }, autumn);
+
+both('uno scarto scritto mentre l\'anteprima legge resta, e due clic sulla conferma non tolgono lo zoom', async (page, choose) => {
+  await choose(writeManifest({start: UTC}));
+  await ready(page);
+  // Si scrive senza uscire dal campo; intanto arriva un'altra anteprima.
+  await page.evaluate(() => {
+    const input = document.getElementById('sensor-offset');
+    input.value = '30'; input.dispatchEvent(new Event('input'));
+    document.getElementById('sensor-zone').dispatchEvent(new Event('change'));
+  });
+  await ready(page);
+  await settle(page);
+  assert.equal(await page.locator('#sensor-offset').inputValue(), '30');
+  assert.match(await text(page, 'sensor-times'), /scarto a mano di 30 s/);
+  await confirm(page);
+  await openNight(page);
+  await page.locator('#span').selectOption('120');
+  await settle(page);
+  const range = await text(page, 'range');
+  await page.getByRole('button', {name: /^Correggi l'orario di Logger/}).click();
+  await type(page, 'align-offset', '10');
+  await shows(page, 'align-times', /22:00:10/);
+  await page.evaluate(() => { const button = document.getElementById('align-confirm'); button.click(); button.click(); });
+  await status(page, /Scarto salvato/);
+  await settle(page);
+  assert.equal(await text(page, 'range'), range);
+});

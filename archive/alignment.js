@@ -27,7 +27,9 @@ export function aligned(row){
 // Lo scarto da proporre all'import. base: ciò da cui dipendono i tempi iniziali; se è cambiato la correzione di prima
 // non vale più (dropped). start null: i tempi non si sanno ancora.
 export async function propose(backend,{previous,base,asked,change,start,end}){
- const open=!!change&&!change.choice||start===null,kept=open||previous?.base===base;
+ const open=!!change&&!change.choice||start===null;
+ // Le righe di prima del formato 8 non hanno base: vale l'inizio.
+ const kept=open||!!previous&&(previous.base===undefined?previous.start===start:previous.base===base);
  const offset=offsetOf(asked===undefined?(!open&&kept?previous?.offset??0:0):asked);
  const nights=start===null?[]:await overlaps(backend,start+offset,end+offset);
  return {offset,dropped:kept?0:previous?.offset??0,known:previous?{night:previous.night}:null,

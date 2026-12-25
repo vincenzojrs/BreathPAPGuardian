@@ -361,7 +361,12 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  $('night-next').onclick=()=>open(keys[keys.indexOf(key)+1]);
  $('align-offset').onchange=()=>{if(aligning)lookAlignment();};
  $('align-cancel').onclick=()=>closeAlignment()?.focus();
- $('align-confirm').onclick=()=>apply(aligning.id,{offset:milliseconds($('align-offset')),night:$('align-night').value});
+ $('align-confirm').onclick=async()=>{
+  // Un secondo clic salverebbe due volte.
+  $('align-confirm').disabled=true;
+  await apply(aligning.id,{offset:milliseconds($('align-offset')),night:$('align-night').value});
+  if(aligning)$('align-confirm').disabled=false;
+ };
  $('stats-zeros').onchange=stats;
  $('span').onchange=()=>go(view.start,$('span').value==='all'?Infinity:$('span').value*1000);
  $('earlier').onclick=()=>shift(-1);

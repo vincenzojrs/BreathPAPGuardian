@@ -167,7 +167,7 @@ async function manifestEvents(entries,spec){
 async function manifestRecord(entries,options){
  const manifest=await manifestOf(entries),zone=options.zone||manifest.time_zone;
  const chosen=options.channels?new Map(options.channels.map(c=>[c.column,c])):null,channels=[];
- for(const spec of manifest.channels)if(!chosen||chosen.has(spec.id))channels.push(await series(entries,spec,chosen?.get(spec.id)));
+ for(const spec of manifest.channels)channels.push(await series(entries,spec,chosen?.get(spec.id)));
  const {events,warnings}=await manifestEvents(entries,manifest.events),offsetNs=manifest.applied_shift_ns??'0';
  const cited=[...manifest.channels.flatMap(c=>Array.isArray(c.files)?c.files.map(f=>f?.path):[]),manifest.events?.path];
  return {kind:'manifest',cited,identity:['manifest',manifest.id],zone,channels,events,warnings,shift:{applied:BigInt(offsetNs)!==0n,offsetNs},
@@ -332,14 +332,16 @@ export async function readSensor(files,options={},signal){
  const record=kind==='manifest'?await manifestRecord(entries,options):await(kind==='logger'?loggerRecord:plainRecord)(file,options);
  signal?.throwIfAborted();
  toWall(record,options.clock);
+ // Orari e cambio d'ora vengono da tutti i canali: toglierne uno non li sposta.
+ const usable=record.channels.filter(c=>!c.error&&c.times.length);
+ const start=usable.length?Math.min(...usable.map(c=>c.times[0])):null,end=usable.length?Math.max(...usable.map(c=>c.times.at(-1))):null;
+ if(options.channels){const chosen=new Set(options.channels.map(c=>c.column));record.channels=record.channels.filter(c=>chosen.has(c.column));}
  // Due canali con lo stesso nome nella stessa unità si distinguono.
  const seen=new Map();
  for(const c of record.channels){
   const key=c.unit+':'+c.name,n=(seen.get(key)??0)+1;seen.set(key,n);
   if(n>1)c.name+=' '+n;
  }
- const usable=record.channels.filter(c=>!c.error&&c.times.length);
- const start=usable.length?Math.min(...usable.map(c=>c.times[0])):null,end=usable.length?Math.max(...usable.map(c=>c.times.at(-1))):null;
  // Gli originali del manifest sono i file che cita, qualunque nome abbiano.
  const names=kind==='manifest'?[...new Set(['manifest.json',...record.cited])].filter(n=>entries.has(n)).sort():[file.name];
  delete record.cited;

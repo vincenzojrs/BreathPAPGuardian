@@ -70,8 +70,8 @@ export function createSensors(backend){
 
  async function inspect(files,{offset,...options}){
   const record=await readSensor(files,options),{change,shift}=record,zone=change?.zone??record.zone;
-  const previous=(await backend.polar()).find(r=>r.id===record.id),manual=record.anchor.kind==='manual';
-  const base=JSON.stringify([zone,shift.offsetNs,change?.choice??null,manual?options.start??null:null,record.time??null]);
+  const previous=(await backend.polar()).find(r=>r.id===record.id);
+  const base=JSON.stringify([zone,shift.offsetNs,change?.choice??null,record.start,record.time??null]);
   const known=!record.needsStart&&record.start!==null;
   const found=await propose(backend,{previous,base,asked:offset,change,start:known?record.start:null,end:known?record.end:null});
   return {record,previous,base,found:{...found,zone}};

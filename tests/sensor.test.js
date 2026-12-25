@@ -291,3 +291,15 @@ test('il cambio d\'ora vale per la registrazione intera, non canale per canale',
   const two = Date.UTC(2026, 9, 25, 3);
   assert.deepEqual(got.channels.map(c => c.times[0] - two), [70, -30]);
 });
+
+test('revisione: togliere un canale non cambia il cambio d\'ora né gli orari', async () => {
+  const late = csv(['timestamp_unix_ns,value', `${BigInt(CHANGE + 1800000) * 1000000n},1`]);
+  const files = writeManifest({start: CHANGE - 1800000, change: m => {
+    m.channels.push({id: 'tardi', name: 'Tardi', unit: 'mV', kind: 'series', files: [{path: 'tardi.csv', sha256: sha256(late), rows: 1}]});
+    return m;
+  }});
+  const all = [...files, {path: 'tardi.csv', data: late}];
+  const [whole, one] = [await read(all, {clock: 'after'}), await read(all, {clock: 'after', channels: [{column: 'masseter', name: 'EMG', unit: 'mV'}]})];
+  assert.deepEqual([one.start, one.end, one.zone, one.change], [whole.start, whole.end, whole.zone, whole.change]);
+  assert.deepEqual([one.channels.length, one.channels[0].times[0]], [1, whole.channels[0].times[0]]);
+});

@@ -1617,3 +1617,34 @@ only('browser', 'un archivio di versione 7 si converte tenendo le registrazioni'
   const again = await open(env);
   assert.deepEqual((await recordings(again)).map(r => r.id), ['x']);
 });
+
+both('una registrazione di prima del formato 8 tiene la correzione reimportandola', async (env, page) => {
+  await importFiles(page, sample());
+  const ids = [(await attach(page, band())).result, (await sensor(page, emg())).result];
+  // Com'erano le righe della versione 7: senza base e senza scarto.
+  if (env.name === 'portatile') {
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'));
+    db.exec("UPDATE polar SET payload = json_remove(payload, '$.base', '$.offset')");
+    db.close();
+  } else await page.evaluate(() => new Promise(resolve => {
+    const request = indexedDB.open('sleep-guardian');
+    request.onsuccess = () => {
+      const tx = request.result.transaction('polar', 'readwrite'), store = tx.objectStore('polar');
+      store.getAll().onsuccess = e => { for (const {base, offset, ...row} of e.target.result) store.put(row); };
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+    };
+  }));
+  for (const {id} of ids) await run(page, 'alignRecording', id, {offset: 19000, night: '2026-12-20'});
+  for (const seen of [(await preview(page, band())).result, (await look(page, emg())).result])
+    assert.deepEqual([seen.offset, seen.dropped], [19000, 0]);
+  // Con un altro fuso i tempi iniziali cambiano anche per una riga vecchia.
+  assert.equal((await preview(page, band(), 'Europe/London')).result.dropped, 19000);
+});
+
+both('un sensore riesportato con un altro inizio azzera la correzione', async (env, page) => {
+  await importFiles(page, sample());
+  const {result: row} = await sensor(page, emg());
+  await run(page, 'alignRecording', row.id, {offset: 19000, night: '2026-12-20'});
+  const {result: seen} = await look(page, writeManifest({start: T0 - 3600000 + 19000}));
+  assert.deepEqual([seen.offset, seen.dropped, seen.start - T0], [0, 19000, 19000]);
+});
