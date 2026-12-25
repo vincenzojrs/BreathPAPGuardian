@@ -59,8 +59,9 @@ Modifications dated 2026-10-28–29: JavaScript implementation; explicit F0V6 sc
 strict bounds/checksum validation; local browser data model; interval coverage
 and mask-on use; compact signed waveform storage; unsupported records rejected
 rather than guessed. No OSCAR executable, Qt dependency, sample recordings or
-patient identifiers are bundled. `web/import-files.js` is a separate local ZIP
-reader using native `DecompressionStream` and does not bundle a ZIP library.
+patient identifiers are bundled. `engine/zip.js` (ported from `web/import-files.js`
+on `legacy/portable`) is a separate local ZIP reader using native
+`DecompressionStream` and does not bundle a ZIP library.
 
 ## DreamStation 2 encrypted envelope
 
