@@ -24,7 +24,7 @@ Un solo contratto JavaScript, con tre implementazioni. Le operazioni sono quelle
 
 - Lettori, notti, statistiche e Glasgow stanno in `engine/`, in JavaScript.
 - Ogni scrittura è atomica: avviene tutta o non avviene.
-- Ogni scrittura parte da una revisione attesa. Se l'archivio è andato avanti, il risultato è un conflitto esplicito. Vale anche per le operazioni di scrittura aggiunte in seguito.
+- Ogni scrittura parte da una revisione attesa. Se l'archivio è andato avanti, il risultato è un conflitto esplicito. Vale anche per le operazioni di scrittura aggiunte in seguito. Per le note la revisione attesa è quella della singola nota: non cambia quella dell'archivio, così annotare non interrompe import e calcoli (SG-21).
 - Solo un'operazione conclusa può sostituire l'archivio attivo.
 - Il server Python locale non interpreta i dati. Nella stessa transazione della scrittura verifica però la revisione attesa e che l'operazione sia conclusa, e altrimenti rifiuta.
 
