@@ -218,6 +218,7 @@ export function createArchive(backend){
 
  // Risultati Glasgow salvati, solo quelli dell'algoritmo di oggi. Nessun originale letto.
  const getGlasgow=async()=>(await backend.glasgow()).filter(r=>r.version===GLASGOW);
+ const getRevision=async()=>(await backend.state()).revision;
  // Calcola e salva le notti con flusso senza risultato, dalla più recente. onNight riceve {key, result} oppure {key, error}.
  async function analyzeGlasgow(onNight){
   const {revision}=await backend.state(),done=new Set((await getGlasgow()).map(r=>r.key));
@@ -282,7 +283,8 @@ export function createArchive(backend){
   await renew(signal);
   // Un originale non letto si ritenta a ogni apertura.
   if(cache.get(key)?.summary.missing.length)cache.delete(key);
-  return (await openNight(key,signal)).summary;
+  // La revisione dice se ciò che la pagina ha letto prima vale ancora.
+  return {...(await openNight(key,signal)).summary,revision};
  }
  // Impostazioni dell'apparecchio: dal giorno dello STR, o dalle sessioni Philips. null se non ci sono.
  async function getSettings(key,signal){
@@ -307,5 +309,5 @@ export function createArchive(backend){
   return labels.map(label=>channels[label]?sampleAt(channels[label],time):null);
  }
 
- return {listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ return {listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }

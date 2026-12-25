@@ -465,7 +465,7 @@ both('la notte campione si apre con tratti, eventi e segnali attesi', async (env
   assert.deepEqual(await page.evaluate(t => window.archive.getSamples('2026-12-20', ['Flow.40ms', 'Press.2s'], t), moment(4000)), [null, null]);
 
   assert.deepEqual(await openNight(page, '2026-12-19'),
-    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, vendor: 'ResMed', events: null, partialEvents: false, estimated: false, unsummarized: [], channels: [], missing: [], gaps: [], stats: {}});
+    {key: '2026-12-19', usage: 4, intervals: [], origin: null, end: null, vendor: 'ResMed', events: null, partialEvents: false, estimated: false, unsummarized: [], channels: [], missing: [], gaps: [], stats: {}, revision: 1});
   assert.match(await openNight(page, '2020-01-01').catch(e => e.message), /non è nell'archivio/);
 });
 

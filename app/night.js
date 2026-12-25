@@ -101,8 +101,9 @@ export function createNight({onClose,glasgow}){
  }
  // Totale e componenti salvati. Si riscrivono quando arrivano.
  function figures(){
-  const found=glasgow(key),ok=found?.status==='ok';
+  const found=glasgow(key,night.revision),ok=found?.status==='ok';
   const note=()=>{
+   if(found?.outdated)return 'L\'archivio è cambiato in un\'altra scheda: ricarica la pagina per vedere Glasgow.';
    if(night.vendor==='Philips')return 'Glasgow non disponibile: richiede il flusso ResMed a 25 Hz, quello Philips è a 5 Hz.';
    if(found===null)return 'Glasgow non disponibile: '+glasgowText('High-resolution flow unavailable. Import BRP EDF data.');
    if(!found)return 'Glasgow in calcolo.';

@@ -675,3 +675,32 @@ test('Philips: la notte dice perché non c\'è Glasgow', async () => {
     assert.equal(await text(page, 'glasgow-note'), 'Glasgow non disponibile: richiede il flusso ResMed a 25 Hz, quello Philips è a 5 Hz.');
   }, {files: philipsCard()});
 });
+
+both('dopo un import in un\'altra scheda non mostra il Glasgow di prima', async (page, env) => {
+  await glasgowDone(page);
+  const other = await env.context.newPage();
+  await other.goto(env.origin + env.blank);
+  await store(other, env.module, [brp(20, 2)]);
+  await openNight(page, '2026-12-20');
+  assert.equal(await text(page, 'glasgow-note'), 'L\'archivio è cambiato in un\'altra scheda: ricarica la pagina per vedere Glasgow.');
+  assert.deepEqual(await rows(page, 'glasgow'), []);
+  await openApp(page, env);
+  await glasgowDone(page);
+  await openNight(page, '2026-12-20');
+  assert.ok((await text(page, 'glasgow-note')).startsWith(`Glasgow ${itNumber(expected(brp(20, 2)).overall)} su 9`));
+}, {files: [brp(20), brp(21, 1)]});
+
+test('a calcolo in corso la media mobile di Glasgow è detta provvisoria', async () => {
+  const env = await BACKENDS.browser(browser);
+  try {
+    await env.context.addInitScript(holdGlasgow);
+    const page = await env.context.newPage();
+    await page.goto(env.origin + env.blank);
+    await store(page, env.module, [brp(20), brp(21, 1)]);
+    await openApp(page, env);
+    await page.waitForFunction(() => window.held.length >= 3);
+    assert.equal(await text(page, 'glasgow-status'), 'Calcolo di Glasgow: mancano 2 notti.');
+    await page.locator('#smoothing').selectOption('7');
+    assert.equal(await text(page, 'glasgow-status'), 'Calcolo di Glasgow: mancano 2 notti. Le medie mobili sono provvisorie.');
+  } finally { await env.close(); }
+});
