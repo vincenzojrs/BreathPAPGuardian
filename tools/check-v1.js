@@ -18,14 +18,15 @@ const {differences} = require('./compare.js');
 
 const close = (actual, expected, what, within = 1e-9) => assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} invece di ${expected}`);
 
-// Le differenze tra motore e v1 si raccolgono tutte e si stampano alla fine, al massimo 10 per caso.
-const failures = [];
+// Le differenze tra motore e v1 si stampano subito, al massimo 10 per caso: se un caso successivo si blocca, restano nel log.
 function same(what, actual, expected) {
   const found = differences(actual, expected);
   if (found.length > 10) found.splice(10, Infinity, `altre ${found.length - 10} differenze`);
   // Il comparatore serve a dare il nome; l'ultima parola resta a deepStrictEqual.
   if (!found.length) try { assert.deepStrictEqual(actual, expected); } catch (error) { found.push(error.message); }
-  failures.push(...found.map(line => `${what}: ${line}`));
+  if (!found.length) return;
+  console.error(found.map(line => `${what}: diverge dalla v1: ${line}`).join('\n'));
+  process.exitCode = 1;
 }
 
 async function main() {
@@ -194,12 +195,10 @@ async function main() {
       return nightsFn(records);
     };
     same('DreamStation 2', await buildDS2(engineDS2, enginePhilips, engine.buildNights), await buildDS2(DS2, Philips, buildNights));
-    if (!failures.length) console.log('v1: risultati attesi confermati');
+    if (!process.exitCode) console.log('v1: risultati attesi confermati');
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
-    // Anche se un controllo successivo interrompe lo script, le differenze già trovate si vedono.
-    if (failures.length) { console.error(['Il motore nuovo diverge dalla v1:', ...failures].join('\n')); process.exitCode = 1; }
   }
 }
 
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+main().catch(error => { console.error(error.stack); process.exitCode = 1; });

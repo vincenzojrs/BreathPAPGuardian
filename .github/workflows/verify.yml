@@ -17,6 +17,8 @@ jobs:
         with:
           node-version: '22.24.0'
       - run: node --test tests/*.test.js
+        timeout-minutes: 5
       - name: Confronto con la v1
         if: ${{ !cancelled() }}
         run: node tools/check-v1.js
+        timeout-minutes: 5
