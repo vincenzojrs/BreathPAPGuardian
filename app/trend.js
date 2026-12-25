@@ -24,7 +24,7 @@ function saved(){
 
 export function createTrend(){
  const chosen=saved(),counted=new Map();
- let archive,nights=[],rows=[],units={},definitions=[],active=[],hovered=null,selected=null,job=null,timer=0,failure='';
+ let archive,nights=[],rows=[],units={},definitions=[],active=[],hovered=null,selected=null,job=null,timer=0,failure='',turn=0;
  const chart=createChart({host:$('chart'),onHover:key=>{hovered=key;readout();},onSelect:key=>{selected=key;readout();}});
  const threshold=d=>Math.max(0,$(d.input).valueAsNumber||0);
  const id=(key,channel,limit)=>`${key}|${channel}|${limit}`;
@@ -39,10 +39,9 @@ export function createTrend(){
    const label=document.createElement('label'),input=document.createElement('input'),swatch=document.createElement('span');
    input.type='checkbox';input.value=d.metric;input.checked=chosen.has(d.metric);
    input.onchange=()=>{
-    failure='';
     chosen[input.checked?'add':'delete'](d.metric);
     try{localStorage.setItem(STORE,JSON.stringify({metrics:[...chosen]}));}catch{}
-    render();
+    refresh();
    };
    swatch.className='swatch';swatch.style.setProperty('--i',i);
    label.append(input,swatch,d.label);
@@ -93,7 +92,7 @@ export function createTrend(){
   const missing=kept.filter(({night})=>requests.some(r=>night.channels.includes(r.channel)&&!counted.has(id(night.key,r.channel,r.threshold)))).map(({night})=>night.key);
   const broken=kept.filter(({night})=>requests.some(r=>counted.get(id(night.key,r.channel,r.threshold))?.error)).map(({night})=>night.key);
   $('episodes').textContent=[failure||missing.length&&`Calcolo degli episodi: mancano ${missing.length} notti.${days>1?' Le medie mobili sono provvisorie.':''}`,
-   broken.length&&`Episodi non calcolati per un originale illeggibile: ${broken.join(', ')}.`].filter(Boolean).join(' ');
+   broken.length&&`Episodi non calcolati, originale non letto, per ${broken.length} notti: ${broken.slice(-5).reverse().join(', ')}${broken.length>5?' e altre':''}.`].filter(Boolean).join(' ');
   if(!missing.length||failure)return stop();
   const signature=JSON.stringify([requests,kept.map(({night})=>night.key)]);
   if(job?.signature===signature)return;
@@ -114,22 +113,41 @@ export function createTrend(){
  }
  function stop(){job?.worker.terminate();job=null;clearTimeout(timer);timer=0;}
 
- const reread=async()=>{({units,rows}=await archive.getTrend({},catalogMetrics(nights),{excludeZeros:$('exclude-zeros').checked}));};
- for(const name of ['from','to','hide-short','smoothing'])$(name).onchange=render;
- for(const name of ['snore-threshold','flow-threshold'])$(name).onchange=()=>{failure='';render();};
+ // A ogni scelta si ritenta ciò che non era riuscito.
+ function refresh(){
+  failure='';
+  for(const [k,v] of counted)if(v?.error)counted.delete(k);
+  render();
+ }
+ // Notti ed elenco dei valori vengono da due letture: si abbinano per data.
+ function take(list,trend){
+  const byKey=new Map(trend.rows.map(row=>[row.key,row]));
+  nights=list.filter(n=>byKey.has(n.key));rows=nights.map(n=>byKey.get(n.key));units=trend.units;
+ }
+ // false: nel frattempo c'è stata una lettura più recente.
+ async function reread(){
+  const mine=++turn,trend=await archive.getTrend({},catalogMetrics(nights),{excludeZeros:$('exclude-zeros').checked});
+  if(mine!==turn)return false;
+  take(nights,trend);
+  return true;
+ }
+ for(const name of ['from','to','hide-short','smoothing','snore-threshold','flow-threshold'])$(name).onchange=refresh;
  $('exclude-zeros').onchange=async()=>{
-  try{await reread();render();}catch(e){$('episodes').textContent=e.message;}
+  const mine=turn+1;
+  try{if(await reread())refresh();}
+  // Lettura fallita: la casella torna a dire ciò che si vede.
+  catch(e){if(mine===turn){$('exclude-zeros').checked=!$('exclude-zeros').checked;$('episodes').textContent=e.message;}}
  };
 
  return {
   // trend: le righe di getTrend con catalogMetrics, zeri compresi.
   async load(source,list,trend){
    stop();counted.clear();failure='';
-   archive=source;nights=list;({units,rows}=trend);
-   if($('exclude-zeros').checked)await reread();
+   turn++;archive=source;take(list,trend);
+   if($('exclude-zeros').checked&&!await reread())return;
    $('trend').hidden=!nights.length;
    define();render();
   },
-  stop,resume:render
+  stop,resume:refresh
  };
 }

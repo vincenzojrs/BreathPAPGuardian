@@ -53,12 +53,12 @@ Criteri di accettazione:
 archive.episodes(keys, requests, onNight)
 
 // app/chart.js: disegno, scorrimento e selezione. Non conosce archivio né filtri.
-createChart({host, onHover(key|null), onSelect(key)}) // -> {show({keys, series}), refresh({keys, series})}
-// series: [{label, color, values}], un valore o null per notte.
-// show riparte dalle notti recenti, refresh conserva la posizione.
+createChart({host, onHover(key|null), onSelect(key)}) // -> {show({keys, series})}
+// series: [{color, values, lo, hi}], un valore o null per notte.
+// Con notti diverse riparte dalle recenti, altrimenti conserva la posizione.
 
 // app/trend.js: metriche, filtri, preferenze, worker degli episodi.
-createTrend() // -> {load(archive, nights, trend), stop()}
+createTrend() // -> {load(archive, nights, trend), stop(), resume()}
 ```
 
 Preferenza in `localStorage`, chiave `sleep-guardian:trend`, valore `{metrics:[...]}`. Se è illeggibile o bloccata si parte dall'uso.
@@ -74,7 +74,7 @@ Preferenza in `localStorage`, chiave `sleep-guardian:trend`, valore `{metrics:[.
 | `tests/browser/archive.test.js` | `episodes` sui due archivi |
 | `README.md`, questo piano | Istruzioni |
 
-Nessuna dipendenza nuova, nessun formato persistente toccato, `verify.yml` e server invariati.
+Nessuna dipendenza nuova, nessun formato persistente toccato, `verify.yml` invariato. In `local/server.py` una riga: le risposte partono senza l'attesa di 40 ms, trovata misurando gli episodi.
 
 ## Review Focus
 

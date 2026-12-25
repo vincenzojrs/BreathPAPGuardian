@@ -49,14 +49,15 @@ export function createChart({host,onHover,onSelect}){
 
  function select(key){if(key===selected)return;selected=key;onSelect(key);request();}
  const at=e=>keys[Math.max(0,Math.min(keys.length-1,Math.floor((e.clientX-host.getBoundingClientRect().left+host.scrollLeft)/group)))];
- host.onscroll=()=>{if(host.scrollLeft===drawnLeft)return;right=(host.scrollLeft+host.clientWidth)/group;request();};
+ // Scorrendo o usando la tastiera la notte sotto il puntatore fermo non conta più.
+ host.onscroll=()=>{if(host.scrollLeft===drawnLeft)return;onHover(null);right=(host.scrollLeft+host.clientWidth)/group;request();};
  canvas.onpointermove=e=>onHover(at(e));
  canvas.onpointerleave=()=>onHover(null);
  canvas.onclick=e=>select(at(e));
  host.onkeydown=e=>{
   const now=selected===null?keys.length:keys.indexOf(selected),i={ArrowLeft:now-1,ArrowRight:now+1,Home:0,End:keys.length-1}[e.key];
-  if(i===undefined)return;
-  e.preventDefault();
+  if(i===undefined||e.altKey||e.ctrlKey||e.metaKey)return;
+  e.preventDefault();onHover(null);
   const next=Math.max(0,Math.min(keys.length-1,i));
   if(next*group<host.scrollLeft)host.scrollLeft=next*group;
   else if((next+1)*group>host.scrollLeft+width)host.scrollLeft=(next+1)*group-width;

@@ -335,8 +335,139 @@ test('una notte con originale illeggibile è nominata, le altre hanno il valore'
     await threshold(page, '0.1');
     await pick(page, 'usage', false);
     await pick(page, 'flowLim');
-    await page.waitForFunction(key => document.getElementById('episodes').textContent === `Episodi non calcolati per un originale illeggibile: ${key}.`, keyOf(0));
+    await page.waitForFunction(key => document.getElementById('episodes').textContent === `Episodi non calcolati, originale non letto, per 1 notti: ${key}.`, keyOf(0));
     assert.equal(await press(page, 'End'), `${keyOf(0)} · ${EPISODES}non disponibile`);
     assert.equal(await press(page, 'ArrowLeft'), `${keyOf(1)} · ${EPISODES}1 episodi`);
   });
+});
+
+// Il colore in un punto del grafico, in pixel CSS dal bordo della vista.
+const pixel = (page, x, y) => page.evaluate(([x, y]) => {
+  const canvas = document.querySelector('#chart canvas');
+  return [...canvas.getContext('2d').getImageData(Math.round(x * devicePixelRatio), Math.round(y * devicePixelRatio), 1, 1).data].join();
+}, [x, y]);
+
+for (const deviceScaleFactor of [1, 2]) test(`barre al posto giusto a densità ${deviceScaleFactor}×: metà altezza, assente e zero sono diversi`, async () => {
+  const pressure = mean => ({channels: {'Press.2s': channel(mean, 'cmH2O')}});
+  await withCatalog([night('2026-12-17', 1, pressure(10)), night('2026-12-18', 1, pressure(5)), night('2026-12-19', 1), night('2026-12-20', 1, pressure(0))], async page => {
+    await pick(page, 'usage', false);
+    await pick(page, 'mean:Press.2s');
+    await settle(page);
+    // Quattro notti affiancate riempiono la vista: una ogni quarto. L'area del grafico va da 16 a 262 px.
+    const width = await page.locator('#chart').evaluate(e => e.clientWidth), centre = i => width * (i + 0.5) / 4;
+    const column = async i => Promise.all([30, 130, 150, 255, 263].map(y => pixel(page, centre(i), y)));
+    const bar = await pixel(page, centre(0), 255), empty = await pixel(page, centre(2), 255);
+    assert.notEqual(bar, empty);
+    assert.deepEqual(await column(0), [bar, bar, bar, bar, empty]);
+    assert.deepEqual(await column(1), [empty, empty, bar, bar, empty]);
+    assert.deepEqual(await column(2), [empty, empty, empty, empty, empty]);
+    assert.deepEqual(await column(3), [empty, empty, empty, empty, bar]);
+    // La notte scelta ha lo sfondo evidenziato, le altre no.
+    await press(page, 'Home');
+    assert.notEqual(await pixel(page, 5, 5), empty);
+    assert.equal(await pixel(page, centre(1), 5), empty);
+  }, {deviceScaleFactor});
+});
+
+test('il testo segue le frecce e lo scorrimento anche a mouse fermo', async () => {
+  await withCatalog(YEARS, async page => {
+    const box = await page.locator('#chart canvas').boundingBox();
+    await page.mouse.click(box.x + box.width - 3, box.y + 100);
+    assert.ok((await readout(page)).startsWith(keyOf(0)));
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+    assert.ok((await readout(page)).startsWith(keyOf(3)));
+    // Alt con una freccia è del browser.
+    assert.equal(await page.locator('#chart').evaluate(e => e.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', altKey: true, cancelable: true}))), true);
+    await page.mouse.move(box.x + 100, box.y + 100);
+    assert.ok(!(await readout(page)).startsWith(keyOf(3)));
+    await page.evaluate(() => { document.getElementById('chart').scrollLeft -= 1000; });
+    await settle(page);
+    assert.ok((await readout(page)).startsWith(keyOf(3)));
+  });
+});
+
+test('escludi zeri: vale l\'ultima scelta, anche se le risposte arrivano in disordine', async () => {
+  await withNights('portatile', async page => {
+    const held = [];
+    await page.route('**/api/catalog*', route => { held.push(route); });
+    await pick(page, 'mean:RespRate.2s');
+    await page.locator('#exclude-zeros').check();
+    await page.locator('#exclude-zeros').uncheck();
+    while (held.length < 2) await page.waitForTimeout(10);
+    // Le due risposte si distinguono dalla media; la prima arriva per ultima.
+    const answer = async (route, mean) => {
+      const rows = await (await route.fetch()).json();
+      for (const n of rows) n.channels['RespRate.2s'].all.mean = n.channels['RespRate.2s'].withoutZeros.mean = mean;
+      // Un'altra scheda ha aggiunto una notte prima di tutte.
+      await route.fulfill({json: [{...rows[0], key: '2020-01-01', usage: 1}, ...rows]});
+    };
+    await answer(held[1], 10);
+    await page.waitForFunction(() => /a 10 bpm/.test(document.getElementById('ranges').textContent));
+    await answer(held[0], 12);
+    await page.waitForTimeout(200);
+    assert.match(await page.locator('#ranges').textContent(), /a 10 bpm/);
+    assert.ok((await press(page, 'Home')).startsWith(keyOf(89)));
+    // Se la lettura non riesce la casella torna com'era.
+    await page.locator('#exclude-zeros').evaluate(e => e.click());
+    while (held.length < 3) await page.waitForTimeout(10);
+    await held[2].abort();
+    await page.waitForFunction(() => /non risponde/.test(document.getElementById('episodes').textContent));
+    assert.equal(await page.locator('#exclude-zeros').isChecked(), false);
+  });
+});
+
+test('soglie separate per russamento e flusso, con i minuti', async () => {
+  await withNights('browser', async page => {
+    await page.locator('#snore-threshold').evaluate(input => { input.value = '0.5'; input.dispatchEvent(new Event('change')); });
+    await threshold(page, '0.1');
+    await pick(page, 'usage', false);
+    for (const metric of ['snore', 'snoreMinutes', 'flowLim', 'flowLimMinutes']) await pick(page, metric);
+    await counted(page);
+    const values = flow => `${keyOf(0)} · Episodi di russamento: 0 episodi · Russamento sopra soglia: 0 min · ${EPISODES}${flow[0]} episodi · Limitazione di flusso sopra soglia: ${flow[1]} min`;
+    // Un episodio di 20 s: un terzo di minuto. La soglia del russamento non lo tocca.
+    assert.equal(await press(page, 'End'), values(['1', '0,33']));
+    await threshold(page, '0.3');
+    await counted(page);
+    assert.equal(await readout(page), values(['0', '0']));
+  });
+});
+
+test('un errore del server si dice e i filtri fanno ripartire il calcolo', async () => {
+  await withNights('portatile', async (page, env) => {
+    let broken = route => route.abort();
+    await env.context.route('**/api/import/**', route => broken ? broken(route) : route.continue());
+    await threshold(page, '0.1');
+    await pick(page, 'usage', false);
+    const stopped = message => page.waitForFunction(text => document.getElementById('episodes').textContent === text, message);
+    await pick(page, 'flowLim');
+    await stopped('Il server di Sleep Guardian non risponde: controlla che sia avviato.');
+    broken = route => route.fulfill({status: 500, body: ''});
+    await page.locator('#hide-short').check();
+    await page.locator('#hide-short').uncheck();
+    await stopped(`Episodi non calcolati, originale non letto, per 90 notti: ${[0, 1, 2, 3, 4].map(keyOf).join(', ')} e altre.`);
+    broken = null;
+    await page.locator('#smoothing').selectOption('3');
+    await page.locator('#smoothing').selectOption('1');
+    await counted(page);
+    assert.equal(await press(page, 'End'), `${keyOf(0)} · ${EPISODES}1 episodi`);
+  });
+});
+
+test('un import non riuscito fa ripartire il calcolo fermato', async () => {
+  const card = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sd-'));
+  fs.writeFileSync(path.join(card, 'PROP.TXT'), 'philips');
+  try {
+    await withNights('portatile', async (page, env) => {
+      let hold = true;
+      await env.context.route('**/api/import/**', async route => { while (hold) await new Promise(r => setTimeout(r, 20)); await route.continue().catch(() => {}); });
+      await threshold(page, '0.1');
+      await pick(page, 'usage', false);
+      await pick(page, 'flowLim');
+      await page.locator('#folder').setInputFiles(card);
+      await page.waitForFunction(() => /Philips/.test(document.getElementById('status').textContent));
+      hold = false;
+      await counted(page);
+      assert.equal(await press(page, 'End'), `${keyOf(0)} · ${EPISODES}1 episodi`);
+    });
+  } finally { fs.rmSync(card, {recursive: true, force: true}); }
 });
