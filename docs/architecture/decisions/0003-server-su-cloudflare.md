@@ -1,6 +1,6 @@
 # 0003. Server su Cloudflare
 
-**Stato:** proposta
+**Stato:** approvata
 **Sostituisce:** nessuna
 
 Formato dei dati: [0001](0001-contratto-e-formato-di-archivio.md). Chiavi e minacce: [0002](0002-chiavi-e-modello-di-minaccia.md). Rischi e verifiche aperte: [registro dei rischi del server](../rischi-server.md).
