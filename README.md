@@ -10,6 +10,8 @@ La v1 portatile, fino al rilascio della 2.0: ramo [`legacy/portable`](https://gi
 
 Importa la scheda SD ResMed o Philips (DreamStation 1 e 2) e mostra le notti in un grafico che scorre e in una tabella; alla riapertura legge solo il catalogo. Gli episodi di russamento e di limitazione di flusso si contano dagli originali solo quando si scelgono, dalle notti più recenti, e non si salvano. Le metriche scelte si ricordano nel browser. La stessa cartella si può scegliere di nuovo quando si vuole: entrano solo i file nuovi o cambiati, le versioni precedenti si conservano e si ricalcolano solo le notti coinvolte. Se un import si interrompe, quello che c'era resta: basta rifarlo.
 
+Dalla notte, "Escludi la notte" la toglie da grafico, tabella, calcoli e fascia Polar, anche dopo aver riletto la scheda SD; le altre notti non cambiano. "Ripristina", nella pagina iniziale, la riporta com'è, con ciò che nel frattempo è stato importato. Escludere non cancella nulla: i dati restano nell'archivio e sul disco, e non si libera spazio.
+
 Scelta una barra, "Apri la notte" mostra le curve dei segnali, rilette dagli originali. Si trascina per ingrandire e, con Maiusc, per spostarsi; le frecce spostano, Esc torna alla notte intera e un clic su un evento porta ai due minuti attorno. Da lontano ogni pixel mostra minimo e massimo, da vicino i campioni; il valore sotto il cursore è sempre un campione originale. I segnali si scelgono con le caselle e si riordinano trascinandoli o con i pulsanti: la scelta resta nel browser. Se manca un originale la notte si apre lo stesso e dice cosa manca.
 
 Per le notti con il flusso ResMed a 25 Hz si calcola il Glasgow Index, un indice sperimentale sulla forma del flusso (non è una diagnosi). Parte da solo all'apertura e dopo ogni import, dalle notti più recenti: nel grafico c'è il totale (0-9), nella notte anche le nove componenti e le ore analizzate. Il riepilogo si salva nell'archivio: alla riapertura non si rilegge il flusso, e si ricalcola solo se cambiano il flusso di quella notte o l'algoritmo. Senza flusso, o con quello Philips a 5 Hz, è "non disponibile".
@@ -20,7 +22,7 @@ Sulla pressione è sovrapposta l'EPAP, con la stessa scala. Due riquadri mostran
 
 Per Philips si sceglie la cartella che contiene `PROP.TXT` o `PROP.BIN`, o una che la comprende; gli ZIP vanno prima estratti. Se gli eventi non coprono tutto l'uso, o se una sessione ha eventi ma non il riepilogo `.001`, il numero di apnee e ipopnee è "non disponibile". Un archivio contiene un solo apparecchio. DreamStation 2 è provata solo con dati sintetici.
 
-Gli archivi di prova dei formati 2 e 3 (prima di SG-19) si convertono da soli, senza toccare originali e catalogo; dopo non si aprono più con le versioni precedenti. Quelli ancora più vecchi non si convertono: l'app li segnala senza toccarli. Spostare la cartella dell'archivio (sul Mac), eliminare il volume (Docker) o cancellare i dati del sito (browser), poi reimportare.
+Gli archivi di prova dei formati 2, 3 e 4 (prima di SG-20) si convertono da soli, senza toccare originali e catalogo; dopo non si aprono più con le versioni precedenti. Quelli ancora più vecchi non si convertono: l'app li segnala senza toccarli. Spostare la cartella dell'archivio (sul Mac), eliminare il volume (Docker) o cancellare i dati del sito (browser), poi reimportare.
 
 I dati non sono cifrati: **usa dati sintetici** finché la 2.0 non è rilasciata.
 
