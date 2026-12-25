@@ -8,7 +8,7 @@ const {sampleNight, dstSession, summaryFile} = require('../tests/synthetic/sampl
 const {CASES} = require('../tests/synthetic/edge-cases.js');
 const {envelope} = require('../tests/synthetic/dreamstation2.js');
 const {wave, varied} = require('../tests/synthetic/waves.js');
-const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js'), ...require('../engine/stats.js'), ...require('../engine/catalog.js')};
+const engine = {...require('../engine/edf.js'), ...require('../engine/nights.js'), ...require('../engine/glasgow.js'), ...require('../engine/stats.js'), ...require('../engine/catalog.js'), ...require('../engine/window.js')};
 const enginePhilips = require('../engine/philips.js');
 const engineDS2 = require('../engine/dreamstation2.js');
 const enginePolar = require('../engine/polar.js');
@@ -32,7 +32,7 @@ function same(what, actual, expected) {
 async function main() {
   const dir = extractV1(['web']);
   try {
-    const {readEDF, buildNights, stats, episodes, removeNightFromParsed} = require(path.join(dir, 'web/core.js'));
+    const {readEDF, buildNights, stats, episodes, sample, removeNightFromParsed} = require(path.join(dir, 'web/core.js'));
     const read = options => buildNights(sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => {
       const name = path.basename(f.path), {buffer, byteOffset, byteLength} = new Uint8Array(f.data);
       return {name, path: f.path, imported: 1, parsed: readEDF(buffer.slice(byteOffset, byteOffset + byteLength), name)};
@@ -74,6 +74,11 @@ async function main() {
     const sampleFiles = options => sampleNight(options).filter(f => f.path.endsWith('.edf')).map(f => [f.path, f.data, 1]);
     for (const [what, files] of Object.entries({...CASES, completa: sampleFiles(), 'senza BRP': sampleFiles({missing: 'brp'})}))
       sameNights('ResMed, ' + what, buildWith(engine, files), buildWith({readEDF, buildNights}, files));
+    // Il valore sotto il cursore: stesso campione della v1, anche ai bordi e nei vuoti.
+    const [, full] = read({});
+    const moments = Array.from({length: 2000}, (_, i) => full.origin - 5000 + i * (full.end - full.origin + 10000) / 1999);
+    for (const [label, ch] of Object.entries(full.channels))
+      same('cursore, ' + label, moments.map(t => engine.sampleAt(ch, t)), moments.map(t => sample(ch, t)).map(found => found && {time: found.t, value: found.v}));
     // Riepiloghi del catalogo, notte per notte, contro le statistiche della v1 sulle notti intere.
     const zeros = /^(RespRate|TidVol|MinVent)/;
     for (const [what, files] of Object.entries({...CASES, completa: sampleFiles()})) {

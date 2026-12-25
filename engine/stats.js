@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Statistiche, episodi e medie mobili, portati da web/core.js e web/glasgow.js della v1.
 const DAY=86400000;
-function factor(unit){return unit==='L/s'?60:unit==='L'?1000:1;}
+export function factor(unit){return unit==='L/s'?60:unit==='L'?1000:1;}
 export function displayUnit(unit){return unit==='L/s'?'L/min':unit==='L'?'mL':unit||'index';}
 // min, mediana, percentili e media nell'unità mostrata. I tratti step (Philips) pesano per durata.
 export function stats(ch,excludeZeros=false){
