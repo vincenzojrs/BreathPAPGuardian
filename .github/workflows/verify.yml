@@ -30,3 +30,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test tests/browser/*.test.js
         timeout-minutes: 5
+      - name: Immagine Docker
+        if: ${{ !cancelled() }}
+        run: bash tools/check-docker.sh
+        timeout-minutes: 10

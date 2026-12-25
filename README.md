@@ -6,32 +6,41 @@ Riscrittura di BreathPAPGuardian, in corso: `main` contiene solo una prima pagin
 
 La v1 portatile, fino al rilascio della 2.0: ramo [`legacy/portable`](https://github.com/vincenzojrs/SleepGuardian/tree/legacy/portable), con le sue istruzioni nel README. La [release della v1](https://github.com/vincenzojrs/SleepGuardian/releases/tag/v1-portable) spiega le differenze con la versione browser.
 
+## Provare la 2.0
+
+Importa la scheda SD ResMed e mostra le notti; alla riapertura legge solo il catalogo. Per ora si importa una sola volta: l'aggiunta di notti arriverà dopo. I dati non sono cifrati: **usa dati sintetici** finché la 2.0 non è rilasciata.
+
+**Sul Mac.** Serve Python 3.9 o successivo, senza altre installazioni. Doppio clic su `Avvia-SleepGuardian.command`, oppure dalla radice:
+
+```sh
+python3 local/server.py
+```
+
+Poi apri `http://localhost:8766/app/`. L'archivio sta in `~/Library/Application Support/SleepGuardian`; con `--data-dir` si sceglie un'altra cartella. Il server non parte se FileVault è spento o se la cartella è in iCloud Drive, in `Library/CloudStorage` o in Dropbox. La sincronizzazione iCloud di Scrivania e Documenti non si riconosce dal percorso: non usare quelle cartelle. Per ricominciare, chiudi il server e sposta altrove la cartella dell'archivio.
+
+**Con Docker.** Apri Docker Desktop e fai doppio clic su `Avvia-con-Docker.command`. L'archivio sta nel volume `sleep-guardian-data`, distinto da quello del Mac: eliminando il volume si perde.
+
+Se macOS blocca il doppio clic, esegui da Terminale `bash Avvia-SleepGuardian.command` (o `bash Avvia-con-Docker.command`).
+
+**Senza server locale**, per lo sviluppo, l'archivio resta nel browser: `python3 -m http.server 8766 --bind 127.0.0.1` dalla radice.
+
 ## Sviluppo
 
-Serve Node 22. Test, dalla radice:
+Servono Node 22 e Python 3. Test, dalla radice:
 
 ```sh
 node --test tests/*.test.js
 node tools/check-v1.js
 npm ci && npx playwright install chromium
 node --test tests/browser/*.test.js
+bash tools/check-docker.sh
 ```
 
-Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sintetici e, se divergono, indica caso e grandezza. Gira anche in CI. Legge la v1 dal commit fissato in `tools/v1.js`, che deve essere nella cronologia locale. Gli ultimi due provano l'archivio e la pagina in Chromium.
-
-## Pagina di prova
-
-Importa la scheda SD ResMed nel browser e mostra le notti. Alla riapertura legge solo il catalogo. Per ora si importa una sola volta: l'aggiunta di notti arriverà dopo, e per ricominciare si cancellano i dati del sito dal browser. Si avvia dalla radice:
-
-```sh
-python3 -m http.server 8766 --bind 127.0.0.1
-```
-
-Poi apri `http://localhost:8766/app/`. I dati restano nel browser, non cifrati: usa dati sintetici finché la 2.0 non è rilasciata. È un avvio provvisorio, il server locale arriva con SG-13.
+Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sintetici e, se divergono, indica caso e grandezza. Gira anche in CI. Legge la v1 dal commit fissato in `tools/v1.js`, che deve essere nella cronologia locale. Il quarto prova i due archivi e la pagina in Chromium, l'ultimo l'immagine Docker (porta 8766 libera).
 
 Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
 
-`archive/` contiene l'archivio nel browser (IndexedDB), `app/` la pagina. `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili e i riepiloghi per notte.
+`archive/` contiene i due archivi (browser e portatile), `local/` il server, `app/` la pagina. `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2) e PolarPAP (cartella o ZIP), la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili e i riepiloghi per notte.
 
 Nella repository entrano solo dati sintetici. L'esplorazione dei dati non è una diagnosi.
 
