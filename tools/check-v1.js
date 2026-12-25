@@ -205,8 +205,15 @@ async function main() {
       mezzogiorno: [[summary({start: noon - 60, on: 0, use: 120}), '001'], [chunk(5, [], {start: noon - 1}), '005']],
     };
     const buildPhilips = (reader, nightsFn, list) => nightsFn(list.map(([bytes, ext]) => ({imported: 0, parsed: reader.parse(bytes, '0000002A.' + ext)})));
-    for (const [what, list] of Object.entries(philipsCases))
-      sameNights('Philips, ' + what, buildPhilips(enginePhilips, engine.buildNights, list), buildPhilips(Philips, buildNights, list));
+    for (const [what, list] of Object.entries(philipsCases)) {
+      const actual = buildPhilips(enginePhilips, engine.buildNights, list), expected = buildPhilips(Philips, buildNights, list);
+      sameNights('Philips, ' + what, actual, expected);
+      // Il valore sotto il cursore, anche ai bordi degli intervalli.
+      for (const [n, night] of expected.entries()) for (const [label, ch] of Object.entries(night.channels)) {
+        const {start: from} = ch.segments[0], times = Array.from({length: 600}, (_, i) => from - 5000 + i * 250);
+        same(`cursore Philips, ${what}, ${label}`, times.map(t => engine.sampleAt(actual[n].channels[label], t)), times.map(t => sample(ch, t)).map(found => found && {time: found.t, value: found.v}));
+      }
+    }
     const stepCases = [
       {start: noonMs - 30000, duration: 120, vendor: 'Philips', events: [],
         signals: [{label: 'PRS1.TotalLeak', unit: 'L/min', step: true, start: noonMs - 30000, dt: 120, values: Float64Array.of(20)}]},
