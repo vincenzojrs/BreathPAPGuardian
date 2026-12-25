@@ -13,8 +13,8 @@ const COLUMNS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:Press.2s','Pressi
 const PHILIPS=[['apnea','Apnee'],['hypopnea','Ipopnee'],['mean:PRS1.Pressure','Pressione media'],['mean:PRS1.TotalLeak','Perdite totali medie']];
 
 const glasgow=createGlasgow({onChange(){trend.update();night.glasgow();}});
-let onHide;
-const night=createNight({glasgow:glasgow.get,onClose(){$('home').hidden=false;$('open-night').focus();},onHide:id=>onHide(id)});
+let onHide,onExclude,onRestore;
+const night=createNight({glasgow:glasgow.get,onClose(){$('home').hidden=false;$('open-night').focus();},onHide:id=>onHide(id),onExclude:key=>onExclude(key)});
 const trend=createTrend({glasgow:glasgow.get,onOpen(key){$('home').hidden=true;night.open(key);}});
 
 async function show(archive){
@@ -26,10 +26,22 @@ async function show(archive){
   ...columns.map(([metric])=>number(rows[i][metric]))]));
  $('nights').tBodies[0].replaceChildren(...data.reverse());
  $('nights').hidden=!nights.length;
+ excludedList(await archive.getExcluded());
  await glasgow.load(archive,nights);
  night.load(nights.map(n=>n.key));
  await trend.load(archive,nights,read);
  glasgow.resume();
+}
+
+function excludedList(keys){
+ $('excluded').hidden=!keys.length;
+ $('excluded').querySelector('legend').textContent=`Notti escluse (${keys.length})`;
+ $('excluded').querySelector('ul').replaceChildren(...keys.map(key=>{
+  const li=document.createElement('li'),restore=document.createElement('button');
+  restore.type='button';restore.textContent='Ripristina';restore.ariaLabel=`Ripristina la notte del ${key}`;restore.onclick=()=>onRestore(key);
+  li.append(key+' ',restore);
+  return li;
+ }));
 }
 
 const excluded=errors=>$('errors').replaceChildren(...errors.map(({path,message})=>{const li=document.createElement('li');li.textContent=`${path}: ${message}`;return li;}));
@@ -52,16 +64,23 @@ async function main(){
  $('where').textContent=archive.where;
  await show(archive);
  // Una scrittura per volta: i calcoli in sottofondo si fermano e ripartono dopo.
- const busy=()=>{$('folder').disabled=true;polar.disabled(true);excluded([]);trend.stop();glasgow.stop();};
- const free=()=>{$('folder').disabled=false;polar.disabled(false);};
+ const writable=value=>{$('folder').disabled=$('night-exclude').disabled=$('excluded').disabled=!value;polar.disabled(!value);};
+ const busy=()=>{writable(false);excluded([]);trend.stop();glasgow.stop();};
+ const free=()=>writable(true);
  const failed=text=>{status(text);trend.resume();glasgow.resume();free();};
  const polar=createPolarImport({run,status,busy,failed,async done(text){await show(archive);status(text);free();}});
- onHide=async id=>{
+ const write=async(run,done)=>{
   busy();
-  try{await archive.hidePolar(id);await show(archive);status('Registrazione Polar nascosta. Per ricollegarla importala di nuovo.');}
-  catch(e){failed(e.message);return;}
+  try{await run();await show(archive);status(done);}
+  catch(e){failed(e.message);return false;}
   free();
+  return true;
  };
+ // Il comando usato sparisce: il fuoco va sul primo "Ripristina", o sulla scelta della cartella.
+ const refocus=()=>($('excluded').querySelector('button')??$('folder')).focus();
+ onHide=id=>write(()=>archive.hidePolar(id),'Registrazione Polar nascosta. Per ricollegarla importala di nuovo.');
+ onExclude=async key=>{if(await write(()=>archive.excludeNight(key),`Notte del ${key} esclusa.`))refocus();};
+ onRestore=async key=>{if(await write(()=>archive.restoreNight(key),`Notte del ${key} ripristinata.`))refocus();};
  polar.disabled(false);
  $('folder').onchange=async()=>{
   const files=[...$('folder').files].map(file=>({path:file.webkitRelativePath||file.name,file}));
@@ -74,6 +93,7 @@ async function main(){
    excluded(result.errors);
    await show(archive);
    status(`Importate ${result.added} notti nuove e aggiornate ${result.updated}, da ${result.saved} file (${result.replaced} sostituiti). Già presenti ${result.present} file. Ignorati ${result.ignored} file estranei, ${result.empty} senza registrazioni, ${result.errors.length} esclusi.`
+    +(result.excluded?` ${result.excluded} ${result.excluded===1?'resta esclusa':'restano escluse'}.`:'')
     +(persisted?'':' Il browser non garantisce di conservare i dati.'));
   }catch(e){excluded(e.errors??[]);status(e.message);trend.resume();glasgow.resume();}
   finally{$('folder').value='';free();}

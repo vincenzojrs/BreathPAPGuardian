@@ -43,7 +43,7 @@ function createClient(){
  });
 }
 
-export function createNight({onClose,glasgow,onHide}){
+export function createNight({onClose,glasgow,onHide,onExclude}){
  const ask=createClient(),{shown,order}=saved(),cards=new Map();
  let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,dragged=null,width=0;
 
@@ -261,6 +261,7 @@ export function createNight({onClose,glasgow,onHide}){
 
  function close(){wipe();key=null;$('night').hidden=true;onClose();}
  $('night-close').onclick=close;
+ $('night-exclude').onclick=()=>{if(confirm(`Escludere la notte del ${key}? Non comparirà più, nemmeno reimportando la scheda SD. I suoi dati restano nell'archivio e puoi ripristinarla dalla pagina iniziale.`))onExclude(key);};
  $('night-previous').onclick=()=>open(keys[keys.indexOf(key)-1]);
  $('night-next').onclick=()=>open(keys[keys.indexOf(key)+1]);
  $('stats-zeros').onchange=stats;
