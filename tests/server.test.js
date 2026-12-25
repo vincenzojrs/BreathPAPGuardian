@@ -171,7 +171,7 @@ test('spazio insufficiente all\'inizio, su un file o alla conclusione: NO_SPACE 
 });
 
 test('un archivio di un\'altra versione non parte e non viene toccato', async () => {
-  for (const [version, message] of [[3, /più recente/], [1, /versione di prova/]]) {
+  for (const [version, message] of [[4, /più recente/], [1, /versione di prova/]]) {
     const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
     const db = new DatabaseSync(file);
     db.exec('PRAGMA user_version=' + version);
@@ -304,3 +304,71 @@ test('l\'intestazione serve anche con un indirizzo in forma assoluta', () => wit
 test('un JSON troppo annidato riceve un rifiuto', () => withServer(async server => {
   assert.equal((await call(server, 'POST', '/api/import', {body: Buffer.from('['.repeat(200000))})).status, 400);
 }));
+
+const RESULT = {key: NIGHT.key, version: 'glasgow-9-v1', status: 'ok', overall: 1.5};
+const saved = async server => (await call(server, 'GET', '/api/glasgow')).json;
+const save = (server, expected, result = RESULT) => call(server, 'POST', '/api/glasgow', {body: {expected, result}});
+async function imported(server, extra, expected = 0) {
+  const {json: {operation}} = await begin(server, {expected, size: DATA.length});
+  await call(server, 'PUT', source(operation), {body: DATA});
+  return commit(server, operation, {expected, ...extra});
+}
+
+test('un risultato Glasgow si salva solo sulla revisione attesa e per una notte in catalogo', async () => {
+  const dir = tempDir();
+  await withServer(async server => {
+    await imported(server);
+    assert.deepEqual(await saved(server), []);
+    assert.equal((await save(server, 0)).json.code, 'CONFLICT');
+    for (const result of [{...RESULT, key: '2026-12-21'}, {...RESULT, key: '../x'}, {status: 'ok'}, 3])
+      assert.equal((await save(server, 1, result)).status, 400, JSON.stringify(result));
+    assert.deepEqual(await saved(server), []);
+    assert.equal((await save(server, 1)).status, 200);
+    assert.equal((await save(server, 1, {...RESULT, overall: 2})).status, 200);
+    // Il risultato è un dato derivato: la revisione non cambia.
+    assert.equal(await revision(server), 1);
+  }, {dir});
+  await withServer(async server => assert.deepEqual(await saved(server), [{...RESULT, overall: 2}]), {dir});
+});
+
+test('la conclusione elimina solo i risultati indicati, e nessuno se è rifiutata', () => withServer(async server => {
+  const other = {...NIGHT, key: '2026-12-21'};
+  await imported(server, {sources: [{path: PATH, keys: [NIGHT.key, other.key]}], nights: [NIGHT, other]});
+  await save(server, 1);
+  await save(server, 1, {...RESULT, key: other.key});
+  const {json: {operation}} = await begin(server, {expected: 1, size: DATA.length});
+  await call(server, 'PUT', source(operation), {body: DATA});
+  assert.equal((await commit(server, operation, {expected: 1, stale: [NIGHT.key], sources: [{path: 'DATALOG/MANCA.EDF', keys: []}]})).status, 409);
+  assert.equal((await commit(server, operation, {expected: 1, stale: ['ieri']})).status, 400);
+  assert.equal((await saved(server)).length, 2);
+  assert.equal((await commit(server, operation, {expected: 1, stale: [NIGHT.key]})).status, 200);
+  assert.deepEqual((await saved(server)).map(r => r.key), [other.key]);
+}));
+
+test('un archivio di versione 2 si converte senza toccare originali e catalogo, o resta com\'era', async () => {
+  const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
+  await withServer(imported, {dir});
+  const db = new DatabaseSync(file);
+  db.exec('DROP TABLE glasgow; PRAGMA user_version=2');
+  db.close();
+  const read = () => {
+    const db = new DatabaseSync(file, {readOnly: true});
+    const result = ['meta', 'sources', 'catalog'].map(t => db.prepare(`SELECT * FROM ${t}`).all().map(row => ({...row})));
+    result.push(db.prepare('PRAGMA user_version').get().user_version, db.prepare("SELECT name FROM sqlite_master WHERE name='glasgow'").all().length);
+    db.close();
+    return result;
+  };
+  const before = read();
+  // Interrotta all'ultimo passo, la conversione non lascia niente.
+  const wrapper = `import sqlite3
+real=sqlite3.connect
+class Broken(sqlite3.Connection):
+ def execute(self,sql,*a):
+  if sql.startswith('PRAGMA user_version ='): raise sqlite3.OperationalError('interrotta')
+  return super().execute(sql,*a)
+sqlite3.connect=lambda *a,**k:real(*a,factory=Broken,**k)`;
+  await assert.rejects(startServer({dir, wrapper}), e => /interrotta/.test(e.output));
+  assert.deepEqual(read(), before);
+  await withServer(async server => assert.deepEqual(await saved(server), []), {dir});
+  assert.deepEqual(read(), [...before.slice(0, 3), 3, 1]);
+});
