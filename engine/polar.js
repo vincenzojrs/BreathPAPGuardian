@@ -32,11 +32,12 @@ export function clockChange(start,end,zone){
  return {at:hi*60000,before:text(before),after:text(after)};
 }
 // choice: 'before' | 'after' (orologio fermo su un'ora) | 'follow' (cambiato durante la notte).
-// Senza scelta vale quella di prima, che non salta e non ripete ore: serve solo all'anteprima.
+// zone: con che orologio leggere; senza scelta resta il fuso, e l'ora ripetuta si rifiuta come sempre.
+// shown: con che orologio mostrare gli orari in anteprima; senza scelta quello di prima, che non salta e non ripete ore.
 export function applyChange(change,zone,choice){
- if(!change)return {zone,change:null};
- const chosen=['before','after','follow'].includes(choice)?choice:null;
- return {zone:chosen==='follow'?zone:change[chosen??'before'],change:{zone,...change,choice:chosen}};
+ if(!change)return {zone,shown:zone,change:null};
+ const chosen=['before','after','follow'].includes(choice)?choice:null,fixed=chosen==='before'||chosen==='after';
+ return {zone:fixed?change[chosen]:zone,shown:fixed?change[chosen]:chosen?zone:change.before,change:{zone,...change,choice:chosen}};
 }
 // Lo scarto già applicato dall'esportatore si legge soltanto: start_unix_ns lo contiene già.
 function shiftInfo(session){
@@ -97,10 +98,10 @@ export async function prepare(files,deviceZone,choice){
  if(!byName.has('session.json'))throw Error('PolarPAP session.json not found. Select one complete session folder or ZIP.');
  const session=JSON.parse(await byName.get('session.json').text());
  let info=checkSession(session,deviceZone);
- const utc=ns=>Number(parseNs(ns)/1000000n),from=utc(session.start_unix_ns),to=utc(session.end_unix_ns),{zone,change}=applyChange(clockChange(from,to,info.zone),info.zone,choice);
+ const utc=ns=>Number(parseNs(ns)/1000000n),from=utc(session.start_unix_ns),to=utc(session.end_unix_ns),{zone,shown,change}=applyChange(clockChange(from,to,info.zone),info.zone,choice);
  // Seguendo il cambio d'autunno un'ora si ripete: lo dice subito, non solo alla lettura dei campioni.
  if(change?.choice==='follow'&&from<change.at&&to>=change.at&&zoneClock(zone)(change.at-60000)>zoneClock(zone)(change.at)-60000)throw Error(NOT_MONOTONIC);
- info={...checkSession(session,zone),change};
+ if(change)info={...checkSession(session,shown),zone,change};
  const blobs={};for(const [name,f] of byName){if(name==='session.json')continue;blobs[name]=f instanceof Blob?f:new Blob([await f.arrayBuffer()],{type:'text/csv'});}
  for(const kind of ['ecg','hr','rr','hrv'])if(!Object.keys(blobs).some(x=>x.endsWith('_'+kind+'.csv')))throw Error('Missing '+kind+' CSV in PolarPAP session.');
  return {session,info,blobs,source:byName.get('session.json') instanceof Blob?byName.get('session.json'):new Blob([await byName.get('session.json').arrayBuffer()])};

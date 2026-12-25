@@ -292,8 +292,8 @@ function toWall(record,choice){
  let clock=t=>t,change=null,zone=record.zone;
  if(!manual&&usable.length){
   clockOf(zone);
-  ({zone,change}=applyChange(clockChange(Math.min(...usable.map(c=>c.times[0])),Math.max(...usable.map(c=>c.times.at(-1))),zone),zone,choice));
-  clock=clockOf(zone);
+  const applied=applyChange(clockChange(Math.min(...usable.map(c=>c.times[0])),Math.max(...usable.map(c=>c.times.at(-1))),zone),zone,choice);
+  ({zone,change}=applied);clock=clockOf(applied.shown);
  }else if(!manual)clockOf(zone);
  // Canali con gli stessi tempi continuano a condividerli.
  const done=new Map();

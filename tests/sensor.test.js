@@ -264,7 +264,7 @@ test('al cambio d\'ora i tre ingressi chiedono come si è comportato l\'orologio
   const two = Date.UTC(2026, 9, 25, 2);
   for (const [kind, files] of Object.entries(autumn)) {
     const asked = await read(files(), {zone: 'Europe/Rome'});
-    assert.deepEqual([asked.zone, asked.change.zone, asked.change.before, asked.change.after, asked.change.choice], ['+02:00', 'Europe/Rome', '+02:00', '+01:00', null], kind);
+    assert.deepEqual([asked.zone, asked.change.zone, asked.change.before, asked.change.after, asked.change.choice], ['Europe/Rome', 'Europe/Rome', '+02:00', '+01:00', null], kind);
     const before = await read(files(), {zone: 'Europe/Rome', clock: 'before'});
     assert.deepEqual([before.start - two, before.end - two], [1000 * 3600 - 30, 1000 * 3600 + 20], kind);
     assert.equal((await read(files(), {zone: 'Europe/Rome', clock: 'after'})).start - two, -30, kind);

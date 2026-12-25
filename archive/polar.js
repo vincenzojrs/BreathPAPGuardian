@@ -53,7 +53,7 @@ export function createPolar(backend,cache){
 
  // Legge l'intestazione della registrazione e trova le notti che sovrappone. Non scrive nulla.
  async function inspect(files,{zone,clock,offset}={}){
-  const record=await prepare(files,zone,clock),{info,session}=record,{change,shift}=info;
+  const record=await prepare(files,zone,clock),{info,session}=record,{shift}=info,change=info.change??null;
   const id=await hex(new TextEncoder().encode(JSON.stringify([session.device_id||session.device_name||'',shift.originalStartNs])));
   const previous=(await backend.polar()).find(r=>r.id===id),chosen=change?.zone??info.zone;
   const base=JSON.stringify([chosen,shift.offsetNs,change?.choice??null]);

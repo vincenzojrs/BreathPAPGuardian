@@ -166,13 +166,14 @@ test('al cambio d\'ora l\'orologio del ventilatore è rimasto vecchio, era già 
   }
   const {info} = await prepare(filesOf(around('2026-10-25')), 'Europe/Rome');
   assert.deepEqual(info.change, {zone: 'Europe/Rome', at: Date.parse('2026-10-25T01:00:00Z'), before: '+02:00', after: '+01:00', choice: null});
-  // Senza scelta non si salta né si ripete nulla: l'anteprima mostra l'orologio di prima.
-  assert.deepEqual([info.zone, info.start - Date.UTC(2026, 9, 25, 2, 30)], ['+02:00', 0]);
+  // Senza scelta si legge come sempre; gli orari mostrati sono quelli dell'orologio di prima, che non ripete ore.
+  assert.deepEqual([info.zone, info.start - Date.UTC(2026, 9, 25, 2, 30)], ['Europe/Rome', 0]);
+  await assert.rejects(() => hours('2026-10-25'), /not monotonic/);
 });
 
 test('il cambio d\'ora si chiede se cade nelle 12 ore prima o durante la registrazione', async () => {
   const change = async (start, zone = 'Europe/Rome') => (await prepare(filesOf({...sample(),
-    'session.json': session({start_unix_ns: ns(start), end_unix_ns: ns(start, 600000000000n)})}), zone, 'before')).info.change;
+    'session.json': session({start_unix_ns: ns(start), end_unix_ns: ns(start, 600000000000n)})}), zone, 'before')).info.change ?? null;
   assert.equal((await change('2026-10-25T12:00:00Z')).before, '+02:00');
   assert.equal(await change('2026-10-25T14:00:00Z'), null);
   assert.equal(await change('2026-12-20T21:00:00Z'), null);
