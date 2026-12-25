@@ -1140,3 +1140,14 @@ both('escludere durante il calcolo di Glasgow scarta il risultato in ritardo, le
   assert.deepEqual(keys(await analyze(page)), ['2026-12-20']);
   assert.deepEqual(keys(await glasgow(page)), ['2026-12-20', '2026-12-22']);
 });
+
+both('di due esclusioni partite dalla stessa revisione la seconda riceve un conflitto', async (env, page) => {
+  await importFiles(page, sample());
+  const outcome = await page.evaluate(async () => {
+    // Senza il blocco tra schede resta solo il controllo della revisione.
+    navigator.locks.request = (name, run) => run();
+    const done = await Promise.allSettled(['2026-12-19', '2026-12-20'].map(key => window.archive.excludeNight(key)));
+    return [done.map(d => d.reason?.code ?? 'ok').sort(), (await window.archive.getExcluded()).length, await window.archive.getRevision()];
+  });
+  assert.deepEqual(outcome, [['CONFLICT', 'ok'], 1, 2]);
+});
