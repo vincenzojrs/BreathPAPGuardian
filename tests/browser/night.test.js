@@ -533,14 +533,23 @@ test('un orario fuori dalla notte non sposta la vista e lo dice', async () => {
   await withNights('browser', async page => {
     await openNight(page, '2026-12-20');
     await page.locator('#span').selectOption('120');
+    // Il messaggio sta accanto al campo e un disegno in ritardo non lo toglie.
+    await page.evaluate(() => { window.hold = ({method}) => method === 'getSignalWindow'; });
+    await page.locator('#span').selectOption('300');
+    await jump(page, '12:00');
+    await page.evaluate(() => { window.hold = null; window.held.splice(0).forEach(run => run()); });
+    await settle(page);
+    assert.match(await text(page, 'goto-note'), /non rientra/);
+    await page.locator('#undo-zoom').click();
+    assert.equal(await text(page, 'goto-note'), '');
     for (const time of ['12:00', '01:30:01']) {
       await jump(page, time);
       assert.equal(await text(page, 'range'), '22:00:00 - 22:02:00');
-      assert.equal(await text(page, 'night-status'), 'L\'orario non rientra in questa notte: va dalle 22:00:00 alle 01:30:00.');
+      assert.equal(await text(page, 'goto-note'), 'L\'orario non rientra in questa notte: va dalle 22:00:00 alle 01:30:00.');
     }
     await jump(page, '23:00');
     assert.equal(await text(page, 'range'), '22:59:00 - 23:01:00');
-    assert.equal(await text(page, 'night-status'), '');
+    assert.equal(await text(page, 'goto-note'), '');
     // Nella pausa tra le 23:00 e le 23:15 ci si va lo stesso.
     await jump(page, '23:05');
     assert.equal(await text(page, 'range'), '23:04:00 - 23:06:00');

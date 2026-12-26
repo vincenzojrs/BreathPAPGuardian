@@ -39,7 +39,7 @@ Nella barra della notte compare un campo in cui scrivi un orario. Premi "Vai" o 
 
 | File | Modifica |
 |---|---|
-| `app/index.html` | Nella `.bar` di `#night-body`, dopo "Avanti nel tempo": `<form id="goto">` con etichetta "Vai all'ora", `<input id="goto-time" type="time" step="1" required>` e pulsante "Vai" |
+| `app/index.html` | Nella `.bar` di `#night-body`, dopo "Avanti nel tempo": `<form id="goto">` con etichetta "Vai all'ora", `<input id="goto-time" type="time" step="1" required>`, pulsante "Vai" e `<span id="goto-note" role="status">` per il messaggio (dalla revisione: `#night-status` sta in cima alla pagina, spesso fuori dallo schermo) |
 | `app/night.js` | Gestore `submit` di `#goto` |
 | `tests/browser/night.test.js` | Due prove |
 | `README.md`, roadmap, questo piano | Documenti |
@@ -48,8 +48,8 @@ Nella barra della notte compare un campo in cui scrivi un orario. Premi "Vai" o 
 
 ### 1. Il salto
 
-- [ ] Ramo `feat/sg-46-vai-all-ora` da `origin/main` aggiornato, con questo piano in `docs/superpowers/plans/`. Commit `docs: plan the go to time field (SG-46)`.
-- [ ] Scrivere le prove. La notte campione del 2026-12-20 va dalle 22:00:00 all'01:30:00. `jump` compila `#goto-time`, preme Invio e aspetta `settle`.
+- [x] Ramo `feat/sg-46-vai-all-ora` da `origin/main` aggiornato, con questo piano in `docs/superpowers/plans/`. Commit `docs: plan the go to time field (SG-46)`.
+- [x] Scrivere le prove. La notte campione del 2026-12-20 va dalle 22:00:00 all'01:30:00. `jump` compila `#goto-time`, preme Invio e aspetta `settle`.
 
 ```js
 both('"Vai all\'ora" porta i grafici sull\'orario scritto', async page => {
@@ -67,22 +67,22 @@ both('"Vai all\'ora" porta i grafici sull\'orario scritto', async page => {
   assert.equal(await text(page, 'range'), '01:28:00 - 01:30:00');
 });
 test('un orario fuori dalla notte non sposta la vista e lo dice', ...);
-// Da 2 minuti di vista, '12:00' e '01:30:01': range invariato e night-status uguale a
+// Da 2 minuti di vista, '12:00' e '01:30:01': range invariato e goto-note uguale a
 // "L'orario non rientra in questa notte: va dalle 22:00:00 alle 01:30:00."
-// Poi '23:00': range '22:59:00 - 23:01:00' e night-status vuoto.
+// Poi '23:00': range '22:59:00 - 23:01:00' e goto-note vuoto.
 // '23:05' (nella pausa tra 23:00 e 23:15): range '23:04:00 - 23:06:00'.
 // Con il fuoco nel campo, ArrowLeft lascia range invariato; Escape dà '22:00:00 - 01:30:00'.
 ```
 
-- [ ] `node --test --test-name-pattern="orari" tests/browser/night.test.js`: devono fallire perché `#goto-time` non esiste.
-- [ ] Implementare il gestore: `preventDefault`; ore, minuti e secondi sul giorno UTC di `night.origin`; se il risultato precede `night.origin` si aggiunge un giorno; oltre `night.end` scrive il messaggio in `#night-status` ed esce. Durata: quella attuale, oppure 600.000 ms se la vista è la notte intera. Poi `go(time - durata / 2, durata)`.
-- [ ] Ripetere lo stesso comando: verde. Commit `feat: jump to a time of the night (SG-46)`.
+- [x] `node --test --test-name-pattern="orari" tests/browser/night.test.js`: devono fallire perché `#goto-time` non esiste.
+- [x] Implementare il gestore: `preventDefault`; ore, minuti e secondi sul giorno UTC di `night.origin`; se il risultato precede `night.origin` si aggiunge un giorno; oltre `night.end` scrive il messaggio in `#goto-note`, accanto al campo, ed esce. Durata: quella attuale, oppure 600.000 ms se la vista è la notte intera. Poi `go(time - durata / 2, durata)`.
+- [x] Ripetere lo stesso comando: verde. Commit `feat: jump to a time of the night (SG-46)`.
 
 ### 2. Documenti e consegna
 
-- [ ] README: una frase nella parte sulla notte. Roadmap: riga 46 e dipendenza di SG-31. Commit `docs: describe the go to time field (SG-46)`.
-- [ ] Prova di sensibilità in locale: togliere il giorno in più, poi il controllo di fine notte. Le prove devono fallire.
-- [ ] Eseguire i comandi di `verify.yml` dalla radice, poi `verification-before-completion`.
+- [x] README: una frase nella parte sulla notte. Roadmap: riga 46 e dipendenza di SG-31. Commit `docs: describe the go to time field (SG-46)`.
+- [x] Prova di sensibilità in locale: togliere il giorno in più, poi il controllo di fine notte. Le prove devono fallire.
+- [x] Eseguire i comandi di `verify.yml` dalla radice, poi `verification-before-completion`.
 - [ ] PR con schermata sintetica e `Refs #78`: la issue resta aperta per il punto 1. Revisore indipendente con `ponytail-review` sul commit finale, massimo tre cicli.
 
 ## Fuori perimetro
