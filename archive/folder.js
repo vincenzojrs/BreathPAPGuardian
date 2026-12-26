@@ -28,7 +28,7 @@ async function look(backend,master){
   }
  }
  if(Object.keys(learned).length)await io.parents(learned);
- const names=list.revisions.filter(name=>parents.has(name)&&!unread.includes(name)),cited=new Set(names.flatMap(name=>parents.get(name)));
+ const names=list.revisions.filter(name=>parents.has(name)),cited=new Set(names.flatMap(name=>parents.get(name)));
  const heads=names.filter(name=>!cited.has(name));
  const {revision}=await backend.state(),data=revision>0,dirty=data&&info.changes!==info.published;
  // Ciò che l'utente ha lasciato da parte non fa più aspettare: resta una versione tra le altre, se si legge.
@@ -38,9 +38,10 @@ async function look(backend,master){
 }
 
 // La riga della tabella dell'ADR 0006 in cui si trova questo Mac.
-function stateOf({info,names,heads,data,dirty,waiting}){
+function stateOf({info,list,names,heads,data,dirty,waiting}){
  if(waiting)return 'waiting';
- if(!names.length)return info.base?'behind':'empty';
+ // Versioni che ci sono ma non si leggono: un Mac senza dati non ha che da aspettare.
+ if(!names.length)return info.base?'behind':!data&&list.revisions.length?'waiting':'empty';
  if(info.base&&!names.includes(info.base))return 'behind';
  if(heads.length>1)return 'diverged';
  if(heads[0]===info.base)return 'same';
@@ -58,7 +59,7 @@ async function guard(backend,found,state){
 export async function status(backend,master){
  const found=await look(backend,master),state=stateOf(found);
  const blocked=await guard(backend,found,state);
- return {state,blocked,heads:found.heads,base:found.info.base,data:found.data,dirty:found.dirty};
+ return {state,blocked,heads:found.heads,base:found.info.base,data:found.data,dirty:found.dirty,pending:found.pending.length};
 }
 
 // Scrive una versione e la segna come base. Il contatore letto prima: ciò che cambia intanto resta da pubblicare.
@@ -159,6 +160,11 @@ export async function resolve(backend,master,choice,onProgress){
  if(stateOf(before)!=='diverged')throw fail('CONFLICT','La cartella è cambiata nel frattempo: ricontrolla le versioni.');
  if(!before.heads.includes(choice))throw fail('CONFLICT','La cartella è cambiata nel frattempo: ricontrolla le versioni.');
  if(choice!==before.info.base)await load(backend,master,choice,onProgress);
- const {missing}=await write(backend,master,await look(backend,master),before.heads);
+ // Si citano solo le versioni che si sono potute mostrare: una non ancora arrivata resta da scegliere.
+ const shown=[];
+ for(const name of before.heads)
+  try{await describe(backend,master,name);shown.push(name);}
+  catch(e){if(!['MISSING','DAMAGED'].includes(e.code))throw e;}
+ const {missing}=await write(backend,master,await look(backend,master),shown);
  return {...await status(backend,master),published:true,missing};
 }

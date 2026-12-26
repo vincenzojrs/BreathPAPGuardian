@@ -30,11 +30,11 @@ Le versioni attuali sono i manifesti che nessun altro cita in `parents`. `latest
 | Più versioni attuali | qualunque | Divergenza |
 | `base` non c'è | qualunque | Cartella più vecchia o incompleta: non si pubblica |
 
-In una divergenza si pubblica prima la versione locale, così le versioni stanno tutte nella cartella. L'utente ne sceglie una e il nuovo manifesto le cita tutte in `parents`.
+In una divergenza si pubblica prima la versione locale, così le versioni stanno tutte nella cartella. L'utente ne sceglie una e il nuovo manifesto cita in `parents` quelle che si sono potute mostrare.
 
 ### Continuare senza ciò che manca
 
-Se il file non arriva, l'utente può continuare da questo Mac ("Ripubblica" se la cartella è tornata indietro). La nuova versione cita solo `base` e le versioni da cui `base` discende: il lavoro di un altro Mac non si scavalca, resta una versione da scegliere. Ciò che era incompleto o illeggibile si ricorda come lasciato da parte e non fa più aspettare. Di una versione incompleta l'app lo dice, e non la si può scegliere.
+Se il file non arriva, l'utente può continuare da questo Mac ("Ripubblica" se la cartella è tornata indietro). La nuova versione cita solo `base` e le versioni da cui `base` discende: il lavoro di un altro Mac non si scavalca, resta una versione da scegliere. Ciò che era incompleto o illeggibile si ricorda come lasciato da parte e non fa più aspettare. Di una versione incompleta l'app lo dice, non la si può scegliere, e scegliendone un'altra non la si cita: quando arriva si ripresenta.
 
 Un caricamento non parte se su questo Mac ci sono modifiche non pubblicate, e una scelta si ferma se nel frattempo le versioni sono cambiate.
 

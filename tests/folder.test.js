@@ -370,3 +370,30 @@ test('il collegamento aspetta la pubblicazione in corso', async () => {
   await archive.folder.connect({});
   assert.equal(during, true);
 });
+
+test('scegliendo la propria, la versione non ancora arrivata resta da scegliere', async () => {
+  const {a, b, shared, master} = await pair();
+  writeNote(a, 'lavoro di A');
+  const before = new Set(shared.files.keys());
+  await F.sync(a.backend, master);
+  const theirs = a.data.base, late = [...shared.files].filter(([p]) => p.startsWith('blocks/') && !before.has(p));
+  for (const [path] of late) shared.files.delete(path);
+  // Manifesto arrivato, blocchi no.
+  await F.republish(b.backend, master);
+  const mine = b.data.base;
+  const done = await F.resolve(b.backend, master, mine);
+  assert.ok(done.heads.includes(theirs), 'la versione di A non è stata scavalcata');
+  for (const [path, bytes] of late) shared.files.set(path, bytes);
+  assert.deepEqual((await noteTitles(a, master, shared)).filter(t => t === 'lavoro di A').length > 0, true);
+  assert.equal((await F.status(a.backend, master)).state, 'diverged');
+});
+
+test('con il solo manifesto rovinato un Mac nuovo aspetta, e non c\'è niente da ignorare due volte', async () => {
+  const keys = await S.createKeys(), shared = cloud(), c = mac(shared);
+  shared.header = keys.header;
+  shared.files.set('revisions/' + 'e'.repeat(64), Buffer.from('rovinato'));
+  const first = await F.status(c.backend, keys.master);
+  assert.deepEqual([first.state, first.pending], ['waiting', 1]);
+  const carried = await F.republish(c.backend, keys.master);
+  assert.deepEqual([carried.state, carried.pending, carried.blocked], ['waiting', 0, true]);
+});
