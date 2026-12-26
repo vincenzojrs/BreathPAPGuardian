@@ -80,7 +80,7 @@ export function createSensors(backend){
    last=i;
    for(let n=Math.floor(low/BLOCK),first=true;n*BLOCK<=high;n++,first=false){
     const values=await block(row,file,n,dtype,signal),a=Math.max(n*BLOCK,piece.first),b=Math.min((n+1)*BLOCK,stop);
-    segments.push({start:from+(a-piece.first)*period,dt:1/rate,values:values.subarray(a-n*BLOCK,b-n*BLOCK),...(range&&{range}),...(first?joined:{joined:true})});
+    segments.push({start:from+(a-piece.first)*period,dt:1/rate,offset,values:values.subarray(a-n*BLOCK,b-n*BLOCK),...(range&&{range}),...(first?joined:{joined:true})});
    }
   }
   return segments;
@@ -97,7 +97,7 @@ export function createSensors(backend){
    const {times,values,quality,breaks}=(await index(row,signal))[at],cuts=[0,...breaks,times.length];
    for(let i=1;i<cuts.length;i++){
     const [a,b]=[cuts[i-1],cuts[i]];
-    if(b>a)segments.push({start:times[a],dt:first.rate?1/first.rate:1,times:times.subarray(a,b),values:values.subarray(a,b),quality:quality.subarray(a,b)});
+    if(b>a)segments.push({start:times[a],dt:first.rate?1/first.rate:1,offset:row.offset??0,times:times.subarray(a,b),values:values.subarray(a,b),quality:quality.subarray(a,b)});
    }
   }
   if(!first)return {segments:[]};

@@ -39,7 +39,7 @@ export function createPolar(backend,cache){
   for(const row of await night(key))for(const file of row.files){
    if(kindOf(file.name)!==kind)continue;
    // Lo scarto si somma una volta sola, quando i campioni entrano in cache.
-   const offset=row.offset??0,move=read=>({segments:later(read.segments,offset)});
+   const offset=row.offset??0,move=read=>({segments:later(read.segments,offset).map(s=>({...s,offset}))});
    const load=range=>backend.load(file.operation,`${PREFIX}${row.id}/${file.name}`,signal,range),name=`polar/${row.id}/${file.name}/${file.operation}/${row.zone}/${offset}`;
    if(kind==='ecg'){
     // I blocchi dell'indice hanno i tempi iniziali.

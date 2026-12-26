@@ -2,6 +2,7 @@
 // Logica comune agli archivi: lettura dei trend dal solo catalogo e import degli originali.
 // Un backend dice solo dove stanno i dati: catalog, state, sources, begin, save, load, commit, discard, glasgow, saveGlasgow, polar, savePolar, excluded, saveExcluded, annotations, saveAnnotation, removeAnnotation, media.
 // Un originale concluso non si cancella più: un file cambiato è una versione in più.
+import {csvRows,HEADER} from '../engine/export.js';
 import {isSummary} from '../engine/edf.js';
 import {buildNights,uncovered,unionIntervals} from '../engine/nights.js';
 import {episodes as count,displayUnit} from '../engine/stats.js';
@@ -32,6 +33,8 @@ function logicalPath(path){
 
 const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
 
+// Millisecondi di segnale letti e scritti per volta nell'esportazione.
+const PIECE=60000;
 export function createArchive(backend){
  // Le notti escluse restano nel catalogo e non si vedono: tutte le letture passano di qui.
  const catalog=async filter=>{
@@ -332,6 +335,35 @@ export function createArchive(backend){
   signal?.throwIfAborted();
   return signalWindow(await channelOf(key,label,start,end,signal,pixels),start,end,pixels);
  }
+ // Il CSV di un segnale: a pezzi di un minuto, per non tenerlo intero in memoria. start e end null: il segnale intero.
+ // sink: {write(testo, righe), close(), abort()}.
+ async function exportSignal(key,label,start,end,sink,onProgress,signal){
+  try{
+   const night=await getNight(key,signal);
+   // Il segnale intero va oltre i dati del ventilatore, se la registrazione continua.
+   const spans=[...(night.origin===null?[]:[[night.origin,night.end]]),...[...night.polar,...night.sensors].map(r=>[r.start,r.end])];
+   const low=start??Math.min(...spans.map(s=>s[0])),high=end??Math.max(...spans.map(s=>s[1]));
+   const name=label.startsWith('sensor:')?label.split(':').slice(2).join(':'):label;
+   const range={begin:start??-Infinity,end:end??Infinity,origin:night.origin??low};
+   let rows=0;
+   await sink.write(HEADER,0);
+   for(let a=low,more=true;more;a+=PIECE){
+    signal?.throwIfAborted();
+    more=a+PIECE<high;
+    const found=await channelOf(key,label,a,Math.min(a+PIECE,high),signal);
+    const {text,count}=csvRows(found,name,{...range,from:a===low?range.begin:a,to:more?a+PIECE:range.end});
+    if(count)await sink.write(text,count);
+    rows+=count;
+    onProgress?.(more?(a+PIECE-low)/(high-low):1);
+   }
+   signal?.throwIfAborted();
+   await sink.close();
+   return {rows};
+  }catch(e){
+   await sink.abort();
+   throw e;
+  }
+ }
  async function getSamples(key,labels,time){
   return Promise.all(labels.map(async label=>{
    try{return sampleAt(await channelOf(key,label,time,time),time);}
@@ -401,5 +433,5 @@ export function createArchive(backend){
   return new Blob([bytes],{type});
  }
 
- return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,previewAlignment:alignment.preview,alignRecording,previewSensor:sensors.preview,importSensor,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
+ return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,previewAlignment:alignment.preview,alignRecording,previewSensor:sensors.preview,importSensor,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,exportSignal,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,where:backend.where,persist:backend.persist,close:backend.close};
 }
