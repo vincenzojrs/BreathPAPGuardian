@@ -22,14 +22,14 @@ summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 .export { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space); margin: 0 0 0 60px; }
 .signal.target { outline: 2px solid var(--curve); }
 .handle { cursor: grab; padding: 0 var(--space); }
-.plot { position: relative; height: 180px; cursor: crosshair; touch-action: pan-y; user-select: none; color: var(--ink); }
+.plot { position: relative; height: var(--height); cursor: crosshair; touch-action: pan-y; user-select: none; color: var(--ink); }
 .plot canvas { display: block; width: 100%; height: 100%; }
-.plot .cursor, .plot .zoom { position: absolute; top: 10px; height: 140px; pointer-events: none; }
+.plot .cursor, .plot .zoom { position: absolute; top: 10px; height: calc(var(--height) - 40px); pointer-events: none; }
 .plot .cursor { border-left: 1px solid var(--ink); }
 .plot .cursor span { position: absolute; top: 0; left: 4px; padding: 0 4px; white-space: nowrap; background: var(--paper); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .plot .cursor.left span { left: auto; right: 5px; }
 .plot .zoom { background: var(--curve); opacity: 0.2; }
-.plot .note-mark { position: absolute; top: 10px; height: 140px; box-sizing: content-box; pointer-events: none; border-left: 2px solid var(--note); background: color-mix(in srgb, var(--note) 15%, transparent); }
+.plot .note-mark { position: absolute; top: 10px; height: calc(var(--height) - 40px); box-sizing: content-box; pointer-events: none; border-left: 2px solid var(--note); background: color-mix(in srgb, var(--note) 15%, transparent); }
 #note-list { padding: 0; list-style: none; }
 #note-list > li { margin-top: calc(var(--space) * 2); }
 #sensor-channels th, #sensor-channels td { text-align: left; vertical-align: top; white-space: normal; }
