@@ -331,15 +331,19 @@ export function createArchive(backend){
  let breaths=null;
  async function breathsOf(key,signal){
   await renew(signal);
-  if(breaths?.key===key)return breaths.result;
+  if(breaths?.key===key)return breaths;
   const from=revision,{channels,summary}=await openNight(key,signal),channel=channels['Flow.40ms'];
-  if(finite(channel)<(summary.stats['Flow.40ms']?.all?.count??0))return {status:'unavailable',reason:PARTIAL_FLOW};
-  const result=analyzeChannel(channel);
+  if(finite(channel)<(summary.stats['Flow.40ms']?.all?.count??0))return {revision:from,result:{status:'unavailable',reason:PARTIAL_FLOW}};
+  const found={key,revision:from,result:analyzeChannel(channel)};
   // Come per la notte: letto prima di un import, non vale per dopo.
-  if(from===revision)breaths={key,result};
-  return result;
+  if(from===revision)breaths=found;
+  return found;
  }
- const detail=async(key,signal,ok)=>{const result=await breathsOf(key,signal);return result.status==='ok'?{status:'ok',...ok(result)}:{status:result.status,reason:result.reason};};
+ // La revisione dice a quale archivio appartiene: un'altra scheda può averlo cambiato a notte aperta.
+ const detail=async(key,signal,ok)=>{
+  const {result,revision}=await breathsOf(key,signal);
+  return {revision,...result.status==='ok'?{status:'ok',...ok(result)}:{status:result.status,reason:result.reason}};
+ };
  // Difetti per inspirazione, sulla notte intera.
  const getGlasgowDetail=(key,signal)=>detail(key,signal,result=>({stats:breathStats(result)}));
  // Le colonne del grafico Glasgow in un intervallo.

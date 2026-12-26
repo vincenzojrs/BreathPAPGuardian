@@ -844,6 +844,55 @@ test('la mappa di uno zoom o di una notte di prima non entra in quella scelta do
   }, {files: [brp(20), brp(21, 1)]});
 });
 
+test('a densità 1,25 una notte uniforme ha una striscia di un colore solo', () => withNights('browser', async page => {
+  await glasgowDone(page);
+  await openNight(page, '2026-12-21');
+  await mapped(page);
+  const colors = await plot(page, 'glasgow').evaluate(host => {
+    const canvas = host.querySelector('canvas'), d = devicePixelRatio, from = Math.ceil(62 * d), to = Math.floor((host.clientWidth - 14) * d);
+    const {data} = canvas.getContext('2d').getImageData(from, Math.round((10 + 3 * 26 + 19) * d), to - from, 1);
+    return [...new Set(Array.from({length: to - from}, (_, i) => data.slice(4 * i, 4 * i + 3).join()))];
+  });
+  assert.deepEqual(colors, ['105,56,170']);
+}, {files: [brp(21, 1)], scale: 1.25}));
+
+test('a 390 px la pagina della notte non scorre di lato', () => withNights('browser', async page => {
+  await page.setViewportSize({width: 390, height: 844});
+  await glasgowDone(page);
+  await openNight(page, '2026-12-21');
+  await page.waitForFunction(() => !document.getElementById('glasgow-breaths').hidden);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
+}, {files: [brp(21, 1)]}));
+
+test('cambiando tipo due volte di fila vale l\'ultima scelta, non l\'ultima risposta', () => withNights('browser', async page => {
+  await glasgowDone(page);
+  await openNight(page, '2026-12-21');
+  await mapped(page);
+  await page.evaluate(() => { window.hold = ({method}) => method === 'getGlasgowBins'; });
+  const kind = page.getByLabel('Tipo di grafico Glasgow');
+  await kind.selectOption('curves');
+  await kind.selectOption('map');
+  await page.waitForFunction(() => window.held.length === 2);
+  const draws = await page.evaluate(() => { window.held.pop()(); return window.draws; });
+  await settle(page);
+  const after = await page.evaluate(() => { const n = window.draws; window.held.pop()(); return n; });
+  await settle(page);
+  assert.equal(after, draws + 1);
+  assert.equal(await page.evaluate(() => window.draws), after);
+}, {files: [brp(21, 1)]}));
+
+both('dopo un import in un\'altra scheda, a notte aperta, uno zoom lo dice invece di mescolare i dati', async (page, env) => {
+  await glasgowDone(page);
+  await openNight(page, '2026-12-21');
+  await mapped(page);
+  const other = await env.context.newPage();
+  await other.goto(env.origin + env.blank);
+  await store(other, env.module, [brp(21, 0)]);
+  await page.locator('#span').selectOption('120');
+  await page.waitForFunction(() => /altra scheda/.test(document.querySelector('.signal[data-signal="glasgow"] [role=status]').textContent));
+  assert.equal(await glasgowHint(page), 'L\'archivio è cambiato in un\'altra scheda: ricarica la pagina per vedere Glasgow.');
+}, {files: [brp(21, 1)]});
+
 test('la mappa si riempie da sola quando arriva il calcolo della notte', async () => {
   const env = await BACKENDS.browser(browser);
   try {

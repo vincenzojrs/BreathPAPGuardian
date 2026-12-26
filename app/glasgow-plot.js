@@ -9,7 +9,9 @@ const share=(bin,key)=>key==='overall'?bin.overall/9:bin[key];
 
 // Il nome sta sopra la sua striscia: così il margine è quello degli altri grafici e gli orari sono allineati.
 function map(ctx,{view:{bins},width,css,top}){
- const x=i=>LEFT+Math.round(i*width/bins.length),violet=css.getPropertyValue('--glasgow');
+ // Bordi sui pixel dello schermo: altrimenti due colonne vicine si coprono in parte e nascono strisce che non esistono.
+ const dpr=devicePixelRatio||1,x=i=>Math.round((LEFT+i*width/bins.length)*dpr)/dpr;
+ const violet=css.getPropertyValue('--glasgow'),paper=css.getPropertyValue('--paper');
  ctx.textAlign='left';
  ROWS.forEach(([key,label],row)=>{
   const y=top+row*ROW;
@@ -19,7 +21,7 @@ function map(ctx,{view:{bins},width,css,top}){
    if(!bin.count)return;
    // Zero si distingue dal vuoto: un viola appena visibile sul bianco.
    const strip=[x(i),y+13,x(i+1)-x(i),12];
-   ctx.fillStyle=css.getPropertyValue('--paper');ctx.fillRect(...strip);
+   ctx.fillStyle=paper;ctx.fillRect(...strip);
    ctx.globalAlpha=.08+.92*share(bin,key);ctx.fillStyle=violet;ctx.fillRect(...strip);ctx.globalAlpha=1;
   });
  });

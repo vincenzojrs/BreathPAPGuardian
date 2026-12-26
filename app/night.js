@@ -55,7 +55,7 @@ function createClient(){
 
 export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  const ask=createClient(),{shown,order,choice}=saved(),cards=new Map();
- let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,figured,dragged=null,width=0,marks=[];
+ let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,figured,turn=0,dragged=null,width=0,marks=[];
  const notes=createNotes({archive,
   // Un istante si guarda nei due minuti attorno, come un evento.
   go:(start,end)=>{if(view)end>start?go(start,end-start):go(start-60000,120000);},
@@ -227,7 +227,8 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   try{found=await ask(signal,'getGlasgowDetail',key);}
   catch(e){found={reason:e.message};}
   if(signal.aborted)return;
-  const {stats,reason}=found;
+  // Un import da un'altra scheda durante la lettura.
+  const {stats,reason}=found.revision===undefined||found.revision===night.revision?found:{reason:glasgowNote({outdated:true})};
   $('glasgow-breaths').hidden=!stats;
   $('glasgow-breaths-note').textContent=stats?'':`Statistiche per respiro non disponibili: ${glasgowText(reason)}`;
   if(stats)$('glasgow-breaths').tBodies[0].replaceChildren(row('td',['Difetti per inspirazione',...['min','med','p95','p995','mean'].map(k=>number(stats[k]))]));
@@ -393,14 +394,15 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  // Dopo i segnali: la prima volta il dettaglio per respiro va calcolato, e non devono aspettarlo.
  async function drawGlasgow(){
   if(!view||!visible().includes(GLASGOW))return;
-  const {signal}=drawing,{start,end}=view,{plot}=card(GLASGOW);
+  // Il cambio di tipo non annulla la richiesta di prima: vale solo l'ultima.
+  const mine=++turn,{signal}=drawing,{start,end}=view,{plot}=card(GLASGOW);
   let answer;
   if(figured?.status!=='ok')answer={note:glasgowNote(figured)};
   else try{
-   const {bins,reason}=await ask(signal,'getGlasgowBins',key,start,end,plot.columns(end-start));
-   answer=bins?{bins}:{note:`Glasgow non disponibile: ${glasgowText(reason)}`};
+   const {bins,reason,revision}=await ask(signal,'getGlasgowBins',key,start,end,plot.columns(end-start));
+   answer=revision!==night?.revision?{note:glasgowNote({outdated:true})}:bins?{bins}:{note:`Glasgow non disponibile: ${glasgowText(reason)}`};
   }catch(e){answer={note:`Glasgow non letto. ${e.message}`};}
-  if(signal.aborted)return;
+  if(signal.aborted||mine!==turn)return;
   plot.show({start,end,...answer,events:night.events??[],notes:marks});
   answered=null;follow();
  }

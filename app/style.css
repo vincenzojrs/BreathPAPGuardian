@@ -7,6 +7,7 @@ table { border-collapse: collapse; margin-top: calc(var(--space) * 2); }
 th, td { border-bottom: 1px solid var(--line); padding: var(--space); text-align: right; }
 th:first-child, td:first-child { text-align: left; }
 td { white-space: nowrap; }
+.wide { overflow-x: auto; }
 summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 #metrics, #signals, .series, .filters, .bar { display: flex; flex-wrap: wrap; gap: var(--space) calc(var(--space) * 2); border: 0; padding: 0; margin: var(--space) 0; }
 .swatch { display: inline-block; width: 0.8em; height: 0.8em; margin-right: 0.3em; background: hsl(calc(var(--i) * 137.508 + 195) 65% 36%); }

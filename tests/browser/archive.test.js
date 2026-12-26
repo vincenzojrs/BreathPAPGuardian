@@ -865,8 +865,8 @@ both('un import concluso durante il calcolo non lascia un risultato sul flusso d
 // Il dettaglio per respiro della notte fatta da questi file, dal motore già confrontato con la v1.
 const breaths = (...files) => analyzeChannel(buildNights(files.map((f, i) => ({path: f.path, imported: i,
   parsed: readEDF(Uint8Array.from(f.data).buffer, f.path.split('/').at(-1))}))).nights[0].channels['Flow.40ms']);
-const bins = (page, key, start, end, width) => page.evaluate(args => window.archive.getGlasgowBins(...args), [key, start, end, width]);
-const perBreath = (page, key) => page.evaluate(key => window.archive.getGlasgowDetail(key), key);
+const bins = (page, key, start, end, width) => page.evaluate(args => window.archive.getGlasgowBins(...args).then(({revision, ...rest}) => rest), [key, start, end, width]);
+const perBreath = (page, key) => page.evaluate(key => window.archive.getGlasgowDetail(key).then(({revision, ...rest}) => rest), key);
 
 both('il dettaglio Glasgow viene dal flusso letto una volta sola, e segue un import', async (env, page) => {
   const start = Date.UTC(2026, 11, 20, 22), end = start + 300000;
