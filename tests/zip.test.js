@@ -45,3 +45,40 @@ test('rifiuta un contenuto più lungo o più corto del dichiarato', async () => 
     await assert.rejects(() => entry.arrayBuffer(), message);
   }
 });
+
+const {execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {zipWriter} = require('../engine/zip.js');
+
+async function packed(files, limits) {
+  const parts = [], writer = zipWriter(bytes => { parts.push(Buffer.from(bytes)); }, limits);
+  for (const [name, data] of files) await writer.add(name, Buffer.from(data));
+  await writer.finish();
+  return Buffer.concat(parts);
+}
+
+test('lo ZIP scritto si rilegge, anche con unzip', async () => {
+  const files = [['archive.json', '{}'], ['blocks/ab/' + 'ab'.repeat(32), 'x'.repeat(3000)], ['vuoto', '']];
+  const bytes = await packed(files);
+  const entries = await open(bytes);
+  assert.deepEqual(await Promise.all(entries.map(async e => [e._path, await e.text()])), files);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-zip-')), 'a.zip');
+  fs.writeFileSync(file, bytes);
+  execFileSync('unzip', ['-tq', file]);
+  await assert.rejects(() => open(bytes.subarray(0, -5)), /end of directory/);
+});
+
+test('oltre i limiti di dimensione o di file lo ZIP si ferma prima di scrivere', async () => {
+  for (const [limits, files] of [[{maxBytes: 200}, [['a', 'x'.repeat(100)], ['b', 'x'.repeat(100)]]], [{maxFiles: 1}, [['a', 'x'], ['b', 'x']]]])
+    await assert.rejects(() => packed(files, limits), e => e.code === 'TOO_LARGE');
+  await packed([['a', 'x']], {maxFiles: 1});
+});
+
+test('i limiti di lettura si possono alzare', async () => {
+  const bytes = zip([one]);
+  await assert.rejects(() => open(bytes, {include: () => true, maxFile: 10}), /exceeds/);
+  await assert.rejects(() => open(bytes, {include: () => true, maxTotal: 2}), /limit/);
+  assert.equal((await open(bytes, {include: () => true, maxFile: 1e6, maxTotal: 3})).length, 1);
+});

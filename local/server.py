@@ -121,8 +121,9 @@ class Store:
             # Le versioni incomplete che l'utente ha lasciato da parte.
             db.execute('CREATE TABLE IF NOT EXISTS folder_aside (name TEXT PRIMARY KEY)')
             db.execute(f'PRAGMA user_version = {SCHEMA}')
-        # La cartella scelta nella finestra, finché non è collegata.
+        # La cartella scelta nella finestra, finché non è collegata; quella del backup fino alla chiusura.
         self.candidate = None
+        self.backup = None
         self.remove_temporary()
         # Resti di un salvataggio interrotto prima della nota.
         with self.transaction() as db:
@@ -250,13 +251,16 @@ class Store:
                     (self.sources / sha256).unlink()
                 except FileNotFoundError:
                     pass
+        # In un archivio vuoto gli allegati sono solo di un ripristino interrotto.
+        if not self.revision(db):
+            self.remove_unused(db, [file.name for file in self.media.iterdir() if file.is_file()])
 
     def status(self):
         with self.transaction() as db:
             device, serial = db.execute('SELECT device, serial FROM meta').fetchone() or ('', '')
             return {'app': 'sleep-guardian', 'version': SCHEMA, 'revision': self.revision(db), 'device': device,
                     'serial': serial, 'dataDir': str(self.folder), 'docker': Path('/.dockerenv').exists(),
-                    'picker': bool(shutil.which('osascript'))}
+                    'picker': bool(shutil.which('osascript')), 'free': shutil.disk_usage(self.folder).free}
 
     def saved(self):
         # Solo le versioni definitive: quelle dell'operazione aperta non contano.
@@ -429,22 +433,56 @@ class Store:
         with self.transaction() as db:
             return read(db)
 
-    def choose(self):
-        script = 'POSIX path of (choose folder with prompt "Scegli la cartella sincronizzata di Sleep Guardian")'
+    def pick(self, prompt, *apart):
+        """La finestra del Mac. None se annullata. apart: cartelle da cui la scelta deve stare fuori."""
+        script = f'POSIX path of (choose folder with prompt "{prompt}")'
         picker = shutil.which('osascript')
         if not picker:
             raise Refused(409, 'NO_PICKER', 'Qui non si può scegliere una cartella: serve il server di Sleep Guardian avviato sul Mac.')
         found = subprocess.run([picker, '-e', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         if found.returncode:
             if '-128' in found.stderr:
-                return {'folder': None}
+                return None
             raise Refused(409, 'BAD_FOLDER', 'La finestra di scelta non si è aperta: ' + found.stderr.strip())
         chosen = Path(found.stdout.rstrip('\n')).resolve()
-        if chosen == self.folder or self.folder in chosen.parents or chosen in self.folder.parents or not chosen.is_dir():
-            raise Refused(409, 'BAD_FOLDER', 'Scegli una cartella diversa da quella dei dati, e che non la contenga.')
+        for other in (self.folder, *apart):
+            if chosen == other or other in chosen.parents or chosen in other.parents or not chosen.is_dir():
+                raise Refused(409, 'BAD_FOLDER', 'Scegli una cartella diversa da quella dei dati e da quella sincronizzata, '
+                              'che non le contenga e non ci stia dentro.')
+        return chosen
+
+    def empty(self, folder):
+        return all(name.startswith('.') or name == 'Icon\r' for name in os.listdir(folder))
+
+    def choose(self):
+        chosen = self.pick('Scegli la cartella sincronizzata di Sleep Guardian')
+        if not chosen:
+            return {'folder': None}
         self.candidate = chosen
-        empty = all(name.startswith('.') or name == 'Icon\r' for name in os.listdir(chosen))
-        return {'folder': str(chosen), 'empty': empty}
+        return {'folder': str(chosen), 'empty': self.empty(chosen)}
+
+    def choose_backup(self):
+        synced = self.publication()['folder']
+        chosen = self.pick('Scegli la cartella del backup di Sleep Guardian', *([Path(synced)] if synced else []))
+        if not chosen:
+            return {'folder': None}
+        self.backup = chosen
+        return self.backup_info()
+
+    def backup_info(self):
+        folder = self.root('backup')
+        return {'folder': str(folder), 'empty': self.empty(folder), 'free': shutil.disk_usage(folder).free}
+
+    def set_keys(self, header):
+        """L'intestazione delle chiavi senza una cartella sincronizzata: la crea il primo backup."""
+        if not re.fullmatch(r'[0-9a-f]{32}', header['id']):
+            raise ValueError('Intestazione non valida.')
+        with self.transaction() as db:
+            state = self.publication(db)
+            if state['folder']:
+                raise Refused(409, 'CONFLICT', 'C\'è già una cartella collegata con la sua chiave.')
+            if state['header'] != header:
+                db.execute('UPDATE publication SET header = ?, base = NULL, published = -1', (json.dumps(header),))
 
     def connect(self, header):
         if not re.fullmatch(r'[0-9a-f]{32}', header['id']):
@@ -462,34 +500,36 @@ class Store:
                 db.execute('DELETE FROM folder_aside')
         self.candidate = None
 
-    def root(self, candidate=False):
-        if candidate:
-            folder = self.candidate
+    def root(self, kind=None):
+        """La cartella sincronizzata collegata, quella appena scelta ('candidate') o quella del backup."""
+        if kind:
+            folder = self.candidate if kind == 'candidate' else self.backup
         else:
-            state = self.publication()
-            folder = state['header'] and Path(state['folder'])
+            folder = self.publication()['folder']
+            folder = folder and Path(folder)
         if not folder or not folder.is_dir():
-            raise Refused(409, 'NO_FOLDER', 'La cartella sincronizzata non è collegata o non si raggiunge.')
+            what = 'del backup non è scelta' if kind == 'backup' else 'sincronizzata non è collegata'
+            raise Refused(409, 'NO_FOLDER', f'La cartella {what} o non si raggiunge.')
         return folder
 
-    def folder_path(self, name, candidate=False):
+    def folder_path(self, name, kind=None):
         if not FORMAT.fullmatch(name):
             raise ValueError('File non previsto dal formato.')
-        path = self.root(candidate)
+        path = self.root(kind)
         for part in name.split('/'):
             path = path / part
             if path.is_symlink():
                 raise ValueError('Nella cartella c\'è un collegamento simbolico: non si segue.')
         return path
 
-    def folder_read(self, name, candidate):
-        path = self.folder_path(name, candidate)
+    def folder_read(self, name, kind=None):
+        path = self.folder_path(name, kind)
         if not path.is_file():
             raise Refused(404, 'MISSING', 'Nella cartella manca un file: ' + name)
         return path.read_bytes()
 
-    def folder_write(self, name, body):
-        path = self.folder_path(name)
+    def folder_write(self, name, body, kind=None):
+        path = self.folder_path(name, kind)
         path.parent.mkdir(parents=True, exist_ok=True)
         # Il file compare intero o non compare: il cloud non ne vede uno a metà con il suo nome.
         temporary = tempfile.NamedTemporaryFile(dir=path.parent, prefix='.tmp-', delete=False)
@@ -505,7 +545,7 @@ class Store:
         finally:
             if os.path.exists(temporary.name):
                 os.unlink(temporary.name)
-        if name.startswith('blocks/'):
+        if not kind and name.startswith('blocks/'):
             with self.transaction() as db:
                 db.execute('INSERT OR REPLACE INTO folder_blocks VALUES (?, ?)', (path.name, size))
 
@@ -550,16 +590,23 @@ class Store:
         with self.transaction() as db:
             # Quelli di un caricamento interrotto spariscono al prossimo inizio: non contano.
             rows = db.execute('SELECT DISTINCT sha256, size FROM sources WHERE operation NOT IN (SELECT operation FROM pending)').fetchall()
+            revision = self.revision(db)
         sources = [sha256 for sha256, size in rows if (self.sources / sha256).is_file() and (self.sources / sha256).stat().st_size == size]
-        return {'sources': sorted(sources), 'media': sorted(file.name for file in self.media.iterdir() if HEX.fullmatch(file.name))}
+        # In un archivio vuoto gli allegati rimasti spariscono al prossimo inizio: non contano.
+        media = [file.name for file in self.media.iterdir() if HEX.fullmatch(file.name)] if revision else []
+        return {'sources': sorted(sources), 'media': sorted(media)}
 
     def adopt(self, operation, request):
         """La versione di un altro Mac sostituisce l'archivio: tutta o niente."""
         meta, tables = request['meta'], request['tables']
         sources, notes = tables['sources'], tables['annotations']
+        # Senza versione di partenza è il ripristino di un backup (ADR 0007).
+        restored = request['base'] is None
+        if restored and not re.fullmatch(r'[0-9a-f]{32}', request['header']['id']):
+            raise ValueError('Intestazione non valida.')
         hashes = [row['sha256'] for row in sources] + [media['sha256'] for note in notes for media in note['media']]
         days = [row['key'] for row in tables['catalog'] + tables['glasgow']] + list(tables['excluded'])
-        if not (all(HEX.fullmatch(value) for value in hashes + [request['base']]) and all(DAY.fullmatch(key) for key in days)
+        if not (all(HEX.fullmatch(value) for value in hashes + ([] if restored else [request['base']])) and all(DAY.fullmatch(key) for key in days)
                 and all(re.fullmatch(r'[0-9a-f-]{36}', note['id']) for note in notes)):
             raise ValueError('Versione non valida.')
 
@@ -569,7 +616,9 @@ class Store:
             with self.transaction() as db:
                 expected = self.require(db, operation)
                 state = self.publication(db)
-                if request['changes'] != state['changes'] or expected != self.revision(db):
+                if restored and self.revision(db):
+                    raise Refused(409, 'NOT_EMPTY', 'Su questo Mac ci sono già dei dati: il ripristino vale solo per un archivio vuoto.')
+                if (not restored and request['changes'] != state['changes']) or expected != self.revision(db):
                     raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
                 # Ogni file che la versione contiene deve essere sul disco, salvo quelli dichiarati persi.
                 lost = set(request['lost'])
@@ -592,8 +641,15 @@ class Store:
                 # Avanza oltre entrambe: ciò che la pagina ha letto prima non vale più.
                 db.execute('INSERT OR REPLACE INTO meta VALUES (1, ?, ?, ?, ?, ?)',
                            (max(expected, int(meta['revision'])) + 1, operation, str(meta['device']), str(meta['serial']), int(meta['imported'])))
-                db.execute('UPDATE publication SET base = ?, changes = changes + 1, published = changes + 1, blocked = 0', (request['base'],))
-                if state['header']:
+                if restored:
+                    # La cartella sincronizzata si scollega: niente parte da sé verso di essa.
+                    db.execute('UPDATE publication SET folder = NULL, header = ?, base = NULL, changes = changes + 1, published = -1, blocked = 0',
+                               (json.dumps(request['header']),))
+                    for table in ('folder_blocks', 'folder_revisions', 'folder_aside'):
+                        db.execute(f'DELETE FROM {table}')
+                else:
+                    db.execute('UPDATE publication SET base = ?, changes = changes + 1, published = changes + 1, blocked = 0', (request['base'],))
+                if state['header'] and not restored:
                     for name in request['blocks']:
                         file = Path(state['folder']) / 'blocks' / name[:2] / name
                         if HEX.fullmatch(name) and file.is_file():
@@ -711,9 +767,23 @@ class Handler(BaseHTTPRequestHandler):
             self.store.connect(self.request_json()['header'])
             return self.json({})
         if command == 'GET' and path == '/api/folder/file':
-            return self.reply(200, self.store.folder_read(query['path'], query.get('candidate') == '1'), 'application/octet-stream')
+            kind = 'candidate' if query.get('candidate') == '1' else None
+            return self.reply(200, self.store.folder_read(query['path'], kind), 'application/octet-stream')
         if command == 'PUT' and path == '/api/folder/file':
             self.store.folder_write(query['path'], self.body())
+            return self.json({})
+        if command == 'POST' and path == '/api/folder/keys':
+            self.store.set_keys(self.request_json()['header'])
+            return self.json({})
+        if command == 'GET' and path == '/api/backup':
+            return self.json(self.store.backup_info())
+        if command == 'POST' and path == '/api/backup/choose':
+            self.request_json()
+            return self.json(self.store.choose_backup())
+        if command == 'GET' and path == '/api/backup/file':
+            return self.reply(200, self.store.folder_read(query['path'], 'backup'), 'application/octet-stream')
+        if command == 'PUT' and path == '/api/backup/file':
+            self.store.folder_write(query['path'], self.body(), 'backup')
             return self.json({})
         if command == 'GET' and path == '/api/folder/list':
             return self.json(self.store.folder_list())
@@ -735,7 +805,8 @@ class Handler(BaseHTTPRequestHandler):
         if command == 'POST' and path == '/api/import':
             request = self.request_json()
             return self.json(self.store.begin(request['expected'], request['size'], bool(request.get('adopt'))))
-        match = re.fullmatch(r'/api/import/([0-9a-f]{32})(/source|/commit|/adopt)?', path)
+        # Con i trattini: gli originali di un backup fatto nel browser.
+        match = re.fullmatch(r'/api/import/([0-9a-f]{32}|[0-9a-f-]{36})(/source|/commit|/adopt)?', path)
         if match:
             operation, part = match.groups()
             if command == 'PUT' and part == '/source':
@@ -761,6 +832,9 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length') or 0)
             media = urlsplit(self.path).path.startswith('/api/media/')
             limit = (MEDIA_LIMIT if media else SOURCE_LIMIT) if self.command == 'PUT' else JSON_LIMIT
+            # Il caricamento di una versione porta le tabelle di anni in una richiesta sola.
+            if urlsplit(self.path).path.endswith('/adopt'):
+                limit = SOURCE_LIMIT
             if not 0 <= length <= limit:
                 self.close_connection = True
                 return self.json({'code': 'TOO_LARGE', 'message': 'Richiesta troppo grande.'}, 413)

@@ -2,7 +2,7 @@
 
 **Stato:** approvata
 **Sostituisce:** nessuna
-**Completata da:** [0005](0005-formato-pubblicato.md)
+**Completata da:** [0005](0005-formato-pubblicato.md), [0007](0007-backup-e-ripristino.md)
 
 Formato dei dati cifrati: [0001](0001-contratto-e-formato-di-archivio.md).
 
