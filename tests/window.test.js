@@ -155,3 +155,55 @@ test('sensori: i campioni esclusi non allargano la scala, e il cursore li dice e
   assert.deepEqual(sampleAt(sensor([0, 1, 1]), T + 1), {time: T, value: 3300, excluded: true});
   assert.equal(sampleAt(sensor([0, 1, 1]), T + 36), null);
 });
+
+// Canali regolari binari (SG-24): a 1 kHz, campioni grezzi o riassunto ogni 128.
+const regular = async (values, {start = T, range, joined} = {}) => {
+  const {envelope} = await import('../engine/regular.js');
+  const raw = Int16Array.from(values);
+  return {samples: {start, dt: .001, values: raw, ...(range && {range}), ...(joined && {joined})},
+    bins: {start, dt: .128, bins: envelope(raw, range), ...(joined && {joined})}};
+};
+const emg = segments => ({unit: 'mV', sensor: true, near: 1.5, segments});
+
+test('il picco di un solo campione resta nel riassunto', async () => {
+  const values = new Int16Array(100000).fill(10);
+  values[54321] = 900; values[12345] = -700;
+  const {bins} = await regular(values);
+  const got = signalWindow(emg([bins]), T, T + 100000, 100);
+  assert.deepEqual([got.lo, got.hi, got.extremes.length, got.extremes[2 * 54 + 1], got.extremes[2 * 12]], [-700, 900, 200, 900, -700]);
+});
+
+test('segmenti contigui restano una linea sola, con i loro orari', async () => {
+  const one = await regular([1, 2, 3]), next = await regular([4, 5], {start: T + 6, joined: true}), far = await regular([4, 5], {start: T + 6});
+  const got = signalWindow(emg([one.samples, next.samples]), T, T + 10, 800);
+  assert.deepEqual(got.segments.map(s => [s.start - T, Array.from(s.values), !!s.joined]), [[0, [1, 2, 3], false], [6, [4, 5], true]]);
+  assert.equal(signalWindow(emg([one.samples, far.samples]), T, T + 10, 800).segments[1].joined, undefined);
+});
+
+test('i campioni ai limiti non allargano la scala, con campioni e con riassunto', async () => {
+  const {samples, bins} = await regular([0, 100, 200, 3300, 150], {range: [0, 3100]});
+  for (const [segment, pixels] of [[samples, 800], [samples, 1], [bins, 1]]) {
+    const got = signalWindow(emg([segment]), T, T + 5, pixels);
+    assert.deepEqual([got.lo, got.hi], [100, 200]);
+  }
+  // Tutti esclusi: si vedono.
+  const flat = await regular([3300, 3300], {range: [0, 3100]});
+  assert.equal(signalWindow(emg([flat.samples]), T, T + 2, 800).hi, 3300);
+  assert.equal(signalWindow(emg([flat.bins]), T, T + 2, 8).hi, 3300);
+});
+
+test('una pausa più larga di una colonna lascia vuote le colonne, anche con pochi campioni', async () => {
+  const a = await regular(new Int16Array(1000).fill(1)), b = await regular(new Int16Array(1000).fill(2), {start: T + 9000});
+  const got = signalWindow(emg([a.bins, b.bins]), T, T + 10000, 10);
+  assert.deepEqual(Array.from({length: 10}, (_, i) => got.extremes[2 * i]).map(v => Number.isNaN(v) ? '-' : v), [1, '-', '-', '-', '-', '-', '-', '-', '-', 2]);
+  // Un solo gruppo in una vista di un'ora: resta disegnato a estremi.
+  assert.equal(signalWindow(emg([(await regular([7])).bins]), T, T + 3600000, 800).extremes[0], 7);
+});
+
+test('il cursore sul canale regolare dà il campione, lo dice escluso, e nella pausa non c\'è', async () => {
+  const a = await regular([0, 10, 20], {range: [0, 100]}), b = await regular([30], {start: T + 2000});
+  const channel = emg([a.samples, b.samples]);
+  assert.deepEqual(sampleAt(channel, T + 1.2), {time: T + 1, value: 10});
+  assert.deepEqual(sampleAt(channel, T), {time: T, value: 0, excluded: true});
+  assert.equal(sampleAt(channel, T + 500), null);
+});
