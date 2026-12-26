@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {analyzeChannel, COMPONENTS} = require('../engine/glasgow.js');
+const {analyzeChannel, heatBins, breathStats, COMPONENTS} = require('../engine/glasgow.js');
 const {wave} = require('./synthetic/waves.js');
 
 // Golden values obtained from unmodified upstream FlowLimits.js at
@@ -71,4 +71,25 @@ test('i campioni di ingresso restano invariati', () => {
   const values = wave(), copy = values.slice();
   analyzeChannel(channel(values));
   assert.deepEqual(values, copy);
+});
+test('le colonne contano ogni inspirazione una volta e lasciano vuote le pause', () => {
+  const r = analyzeChannel(channel()), bins = heatBins(r, start, start + 600000, 20);
+  assert.equal(bins.length, 20);
+  assert.equal(bins.reduce((s, b) => s + b.count, 0), r.inspirations);
+  assert.ok(bins.slice(10).every(b => b.count === 0));
+  for (const b of bins) if (b.count) assert.ok(Math.abs(b.overall - COMPONENTS.reduce((s, [k]) => s + b[k], 0)) < 1e-9);
+});
+test('un intervallo vuoto o un risultato non disponibile danno solo colonne vuote', () => {
+  const ok = analyzeChannel(channel());
+  for (const bins of [heatBins(ok, start, start, 3), heatBins(analyzeChannel(undefined), start, start + 300000, 3)])
+    assert.deepEqual(bins.map(b => b.count), [0, 0, 0]);
+});
+test('le statistiche per respiro contano i difetti di ogni inspirazione', () => {
+  // Onda a cima piatta: 71 inspirazioni, tutte Flat Top e Top Heavy, 70 anche No Pause (.99) e una Multi Breath (.01).
+  assert.deepEqual(breathStats(analyzeChannel(channel(wave(300, 1)))), {min: 3, med: 3, p95: 3, p995: 3, mean: 3});
+  const mixed = {status: 'ok', sessions: [[0, 1], [2, 9]].map(list => ({breaths: list.map(overall => ({indices: {overall}}))}))};
+  const s = breathStats(mixed);
+  assert.deepEqual([s.min, s.med, s.mean], [0, 1.5, 3]);
+  assert.ok(Math.abs(s.p95 - 7.95) < 1e-9 && Math.abs(s.p995 - 8.895) < 1e-9);
+  assert.equal(breathStats(analyzeChannel(undefined)), null);
 });

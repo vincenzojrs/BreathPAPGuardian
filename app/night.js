@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Vista di una notte: richieste al worker, zoom, cursore, eventi, scelta e ordine dei segnali.
 import {createPlot} from './plot.js';
+import {createGlasgowPlot,chosen} from './glasgow-plot.js';
 import {createNotes} from './notes.js';
 import {number,duration,clock,eventName,unitName,glasgowText,shiftText,sensorName,NAMES} from './format.js';
 import {offsetText,clockText,milliseconds} from './alignment.js';
@@ -9,7 +10,9 @@ import {COMPONENTS} from '../engine/glasgow.js';
 import {removeEmpty} from '../engine/export.js';
 
 const $=id=>document.getElementById(id);
-const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','FlowLim.2s','PRS1.Flow','PRS1.Pressure','PRS1.TotalLeak','polar:ecg','polar:hr','polar:rr','polar:hrv'],SHORTEST=200;
+// Un grafico tra i segnali, ma calcolato dal flusso: non ha campioni né CSV.
+const GLASGOW='glasgow';
+const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','FlowLim.2s',GLASGOW,'PRS1.Flow','PRS1.Pressure','PRS1.TotalLeak','polar:ecg','polar:hr','polar:rr','polar:hrv'],SHORTEST=200;
 // Come nella v1: oltre dieci minuti l'ECG non si legge.
 const ECG_LIMIT=600000;
 // Sopra la pressione si disegna l'EPAP, come nella v1.
@@ -23,11 +26,11 @@ function button(text,label,onclick){const b=document.createElement('button');b.t
 
 function saved(){
  try{
-  const {shown,order}=JSON.parse(localStorage.getItem(STORE));
+  const {shown,order,glasgow}=JSON.parse(localStorage.getItem(STORE));
   // Le scelte salvate possono non conoscere i segnali iniziali dell'altra marca.
-  if(Array.isArray(shown)&&Array.isArray(order)){const added=FIRST.filter(l=>!order.includes(l));return {shown:new Set([...shown,...added]),order:[...order,...added]};}
+  if(Array.isArray(shown)&&Array.isArray(order)){const added=FIRST.filter(l=>!order.includes(l));return {shown:new Set([...shown,...added]),order:[...order,...added],choice:chosen(glasgow)};}
  }catch{}
- return {shown:new Set(FIRST),order:[...FIRST]};
+ return {shown:new Set(FIRST),order:[...FIRST],choice:chosen()};
 }
 
 // Domande al worker. Una annullata non risponde più, neanche se la risposta era già in viaggio.
@@ -51,22 +54,22 @@ function createClient(){
 }
 
 export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
- const ask=createClient(),{shown,order}=saved(),cards=new Map();
- let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,dragged=null,width=0,marks=[];
+ const ask=createClient(),{shown,order,choice}=saved(),cards=new Map();
+ let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,figured,turn=0,dragged=null,width=0,marks=[];
  const notes=createNotes({archive,
   // Un istante si guarda nei due minuti attorno, come un evento.
   go:(start,end)=>{if(view)end>start?go(start,end-start):go(start-60000,120000);},
   onChange(list){marks=list;for(const {plot} of cards.values())plot.notes(list);}});
 
- const labels=()=>night.channels.map(c=>c.label);
+ const labels=()=>[...night.channels.map(c=>c.label),...night.channels.some(c=>c.label==='Flow.40ms')?[GLASGOW]:[]];
  const rank=label=>{const i=order.indexOf(label);return i<0?order.length:i;};
  const ordered=()=>labels().sort((a,b)=>rank(a)-rank(b));
  const visible=()=>ordered().filter(label=>shown.has(label));
  const pressures=name=>PRESSURES[name]&&labels().includes(EPAP);
  // I segnali da chiedere: quelli scelti e l'EPAP da sovrapporre.
- const needed=list=>[...new Set([...list,...(list.some(pressures)?[EPAP]:[])])];
- const unitOf=name=>night.channels.find(c=>c.label===name).unit;
- const save=()=>{try{localStorage.setItem(STORE,JSON.stringify({shown:[...shown],order}));}catch{}};
+ const needed=list=>[...new Set([...list.filter(name=>name!==GLASGOW),...(list.some(pressures)?[EPAP]:[])])];
+ const unitOf=name=>name===GLASGOW?'0-9':night.channels.find(c=>c.label===name).unit;
+ const save=()=>{try{localStorage.setItem(STORE,JSON.stringify({shown:[...shown],order,glasgow:choice}));}catch{}};
 
  // La registrazione che si sta correggendo: {id, from: il pulsante, turn}. held: lo zoom da ritrovare dopo.
  let aligning=null,held=null;
@@ -123,7 +126,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   opening.abort();drawing.abort();closeAlignment();
   night=view=cursor=answered=null;history=[];
   notes.clear();$('night-notes').hidden=true;
-  for(const {plot,csv} of cards.values()){plot.clear();csv.clear();}
+  for(const {plot,csv} of cards.values()){plot.clear();csv?.clear();}
   $('night-body').hidden=true;$('night-summary').textContent='';$('night-problems').replaceChildren();
   $('night-stats').hidden=true;$('night-glasgow').hidden=true;$('night-polar').hidden=true;$('night-sensors').hidden=true;clearSettings('');
  }
@@ -144,7 +147,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   if(night.channels.length){
    $('night-body').hidden=false;
    meet();choices();events();arrange();
-   (keep?go(keep.start,keep.end-keep.start,false):go(night.origin,night.end-night.origin,false)).then(()=>settings(signal));
+   (keep?go(keep.start,keep.end-keep.start,false):go(night.origin,night.end-night.origin,false)).then(()=>{settings(signal);breaths(signal);});
   }else settings(signal);
  }
  function describe(){
@@ -211,20 +214,35 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  // Totale e componenti salvati. Si riscrivono quando arrivano.
  function figures(){
   const found=glasgow(key,night.revision),ok=found?.status==='ok';
-  const note=()=>{
-   if(found?.outdated)return 'L\'archivio è cambiato in un\'altra scheda: ricarica la pagina per vedere Glasgow.';
-   if(night.vendor==='Philips')return 'Glasgow non disponibile: richiede il flusso ResMed a 25 Hz, quello Philips è a 5 Hz.';
-   if(found===null)return 'Glasgow non disponibile: '+glasgowText('High-resolution flow unavailable. Import BRP EDF data.');
-   if(!found)return 'Glasgow in calcolo.';
-   if(found.error)return 'Glasgow non calcolato. '+found.error;
-   const warnings=found.warnings.map(glasgowText).join(' ');
-   if(!ok)return `Glasgow non disponibile: ${glasgowText(found.reason)} ${warnings}`.trim();
-   return `Glasgow ${number(found.overall)} su 9 · ${found.inspirations} inspirazioni · analizzate ${duration(found.seconds/3600)} di ${duration(night.usage)} di uso. ${warnings}`.trim();
-  };
+  figured=found;
   $('night-glasgow').hidden=false;
-  $('glasgow-note').textContent=note();
-  $('glasgow-parts').hidden=!ok;
+  $('glasgow-note').textContent=glasgowNote(found);
+  $('glasgow-parts').hidden=!ok;$('glasgow-breaths').hidden=true;$('glasgow-breaths-note').textContent='';
   $('glasgow').tBodies[0].replaceChildren(...ok?COMPONENTS.map(([name,label])=>row('td',[label,number(found.components[name])])):[]);
+ }
+ // I difetti di ogni inspirazione non sono salvati: si ricalcolano, dopo i grafici.
+ async function breaths(signal){
+  if(signal.aborted||figured?.status!=='ok')return;
+  let found;
+  try{found=await ask(signal,'getGlasgowDetail',key);}
+  catch(e){found={reason:e.message};}
+  if(signal.aborted)return;
+  // Un import da un'altra scheda durante la lettura.
+  const {stats,reason}=found.revision===undefined||found.revision===night.revision?found:{reason:glasgowNote({outdated:true})};
+  $('glasgow-breaths').hidden=!stats;
+  $('glasgow-breaths-note').textContent=stats?'':`Statistiche per respiro non disponibili: ${glasgowText(reason)}`;
+  if(stats)$('glasgow-breaths').tBodies[0].replaceChildren(row('td',['Difetti per inspirazione',...['min','med','p95','p995','mean'].map(k=>number(stats[k]))]));
+ }
+ // Il riepilogo della notte, o perché manca.
+ function glasgowNote(found){
+  if(found?.outdated)return 'L\'archivio è cambiato in un\'altra scheda: ricarica la pagina per vedere Glasgow.';
+  if(night.vendor==='Philips')return 'Glasgow non disponibile: richiede il flusso ResMed a 25 Hz, quello Philips è a 5 Hz.';
+  if(found===null)return 'Glasgow non disponibile: '+glasgowText('High-resolution flow unavailable. Import BRP EDF data.');
+  if(!found)return 'Glasgow in calcolo.';
+  if(found.error)return 'Glasgow non calcolato. '+found.error;
+  const warnings=found.warnings.map(glasgowText).join(' ');
+  if(found.status!=='ok')return `Glasgow non disponibile: ${glasgowText(found.reason)} ${warnings}`.trim();
+  return `Glasgow ${number(found.overall)} su 9 · ${found.inspirations} inspirazioni · analizzate ${duration(found.seconds/3600)} di ${duration(night.usage)} di uso. ${warnings}`.trim();
  }
  function clearSettings(note){
   $('settings-note').textContent=note;$('raw-settings').hidden=true;
@@ -302,7 +320,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  function card(name){
   if(cards.has(name))return cards.get(name);
   const element=document.createElement('section'),header=document.createElement('header'),title=document.createElement('h3'),handle=document.createElement('span');
-  const plot=createPlot({onZoom:(from,to)=>go(from,to-from),onPan:start=>go(start,view.end-view.start,false),onCursor:time=>{cursor=time;follow();},onNote:time=>notes.add(time,time)});
+  const handlers={onZoom:(from,to)=>go(from,to-from),onPan:start=>go(start,view.end-view.start,false),onCursor:time=>{cursor=time;follow();},onNote:time=>notes.add(time,time)},plot=name===GLASGOW?createGlasgowPlot({...handlers,choice,onChoice(){save();drawGlasgow();}}):createPlot(handlers);
   const step=(text,label,by)=>{const b=button(text,`${label}: ${nameOf(name)}`,()=>{const list=visible();move(name,list[list.indexOf(name)+by]);b.focus();});return b;};
   element.className='signal';element.dataset.signal=name;
   handle.className='handle';handle.textContent='::';handle.ariaHidden='true';handle.title='Trascina per riordinare';handle.draggable=true;
@@ -311,7 +329,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   element.ondragover=e=>{if(dragged){e.preventDefault();element.classList.add('target');}};
   element.ondragleave=e=>{if(!element.contains(e.relatedTarget))element.classList.remove('target');};
   element.ondrop=e=>{if(!dragged)return;e.preventDefault();element.classList.remove('target');move(dragged,name);};
-  header.append(handle,title,step('↑','Sposta su',-1),step('↓','Sposta giù',1));const csv=exporter(name);element.append(header,plot.element,csv.bar);
+  header.append(handle,title,step('↑','Sposta su',-1),step('↓','Sposta giù',1));const csv=name===GLASGOW?null:exporter(name);element.append(header,plot.element,...csv?[csv.bar]:[]);
   cards.set(name,{element,plot,title,csv});
   return cards.get(name);
  }
@@ -370,7 +388,23 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   if(signal.aborted)return;
   $('night-status').textContent='';
   const of=name=>windows[asked.indexOf(name)];
-  for(const name of list)card(name).plot.show({start,end,window:of(name),overlay:pressures(name)?of(EPAP):null,events:[...events,...marksOf(name)],notes:marks});
+  for(const name of list)if(name!==GLASGOW)card(name).plot.show({start,end,window:of(name),overlay:pressures(name)?of(EPAP):null,events:[...events,...marksOf(name)],notes:marks});
+  answered=null;follow();
+  drawGlasgow();
+ }
+ // Dopo i segnali: la prima volta il dettaglio per respiro va calcolato, e non devono aspettarlo.
+ async function drawGlasgow(){
+  if(!view||!visible().includes(GLASGOW))return;
+  // Il cambio di tipo non annulla la richiesta di prima: vale solo l'ultima.
+  const mine=++turn,{signal}=drawing,{start,end}=view,{plot}=card(GLASGOW);
+  let answer;
+  if(figured?.status!=='ok')answer={note:glasgowNote(figured)};
+  else try{
+   const {bins,reason,revision}=await ask(signal,'getGlasgowBins',key,start,end,plot.columns(end-start));
+   answer=revision!==night?.revision?{note:glasgowNote({outdated:true})}:bins?{bins}:{note:`Glasgow non disponibile: ${glasgowText(reason)}`};
+  }catch(e){answer={note:`Glasgow non letto. ${e.message}`};}
+  if(signal.aborted||mine!==turn)return;
+  plot.show({start,end,...answer,events:night.events??[],notes:marks});
   answered=null;follow();
  }
  // Linea, ora e valori si spostano insieme, a risposta arrivata: mai il valore di un altro punto.
@@ -381,18 +415,18 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   const time=answered=cursor,{signal}=opening;
   asking=true;
   const list=visible(),long=view.end-view.start>ECG_LIMIT,asked=needed(list).filter(name=>!(long&&name==='polar:ecg'));
-  let samples=[];
+  let samples=null;
   try{samples=await ask(signal,'getSamples',key,asked,time);}
   catch(e){if(!signal.aborted)$('night-status').textContent=e.message;}
   asking=false;
-  if(!signal.aborted&&cursor!==null&&samples.length){
+  if(!signal.aborted&&cursor!==null&&samples){
    const at=clock(time,view.end-view.start<60000);
    const value=name=>{
     const found=samples[asked.indexOf(name)],unit=unitOf(name);
     if(!asked.includes(name))return 'ingrandisci per leggere';
     return found?number(found.value)+(unit==='index'?'':' '+unitName(unit))+(found.excluded?' (escluso dal controllo di qualità)':''):'nessun dato';
    };
-   for(const name of list)card(name).plot.cursor(time,[at,...pressures(name)?[`${PRESSURES[name]} ${value(name)}`,`EPAP ${value(EPAP)}`]:[value(name)]].join(' · '));
+   for(const name of list)card(name).plot.cursor(time,name===GLASGOW?at:[at,...pressures(name)?[`${PRESSURES[name]} ${value(name)}`,`EPAP ${value(EPAP)}`]:[value(name)]].join(' · '));
   }
   follow();
  }
@@ -441,7 +475,8 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
 
  return {
   open,
-  glasgow(){if(night)figures();},
+  // Arrivano i risultati di tutte le notti: si ridisegna solo se è cambiato quello di questa.
+  glasgow(){if(!night||glasgow(key,night.revision)===figured)return;figures();drawGlasgow();breaths(opening.signal);},
   // Notti nell'archivio dopo un avvio o un import. Quella aperta si rilegge.
   async load(list){
    keys=list;

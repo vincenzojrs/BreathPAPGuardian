@@ -108,6 +108,10 @@ async function main() {
       const [expected, v1ms] = timed(Glasgow.analyzeChannel), [actual, engineMs] = timed(engine.analyzeChannel);
       assert.equal(expected.status, 'ok', 'confronto vuoto: ' + what);
       same('Glasgow, ' + what, actual, expected);
+      // Le colonne del grafico: tutto il flusso e due minuti.
+      const {start} = channel.segments[0], end = expected.sessions.at(-1).end;
+      for (const range of [[start, end, 1000], [start + 60000, start + 180000, 200]])
+        same('Glasgow, colonne, ' + what, engine.heatBins(actual, ...range), Glasgow.heatBins(expected, ...range));
       return `${actual.inspirations} respiri, v1 ${v1ms} ms, motore ${engineMs} ms`;
     };
     for (const kind of [0, 1, 2]) {

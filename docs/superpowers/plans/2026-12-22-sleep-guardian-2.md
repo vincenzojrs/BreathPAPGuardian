@@ -80,6 +80,7 @@ La colonna **Dipende da** contiene i prerequisiti diretti. Un trattino indica la
 | 24 | Confrontare EMG a 1 kHz e flusso PAP | 22 | Validare un tratto regolare binario di otto ore. Aprire panorama e dettaglio, rispettare la frequenza e distinguere una pausa da un confine di blocco. |
 | 25 | Esportare un segnale a piena risoluzione | 17 | Scaricare CSV della finestra o del segnale intero anche se il grafico usa un'anteprima. Confrontare valori, tempi, unità e durata senza materializzare l'intero export in memoria. |
 | 46 | Raggiungere un orario della notte scrivendolo | 16 | Da un campo "Vai all'ora", come nella v1, tutti i grafici si spostano sull'orario scritto. Fuori dalla notte la vista resta ferma e lo dice. |
+| 47 | Vedere Glasgow durante la notte | 16, 18 | Mappa delle componenti e curve scelte sullo stesso asse dei segnali, con zoom e cursore condivisi. Statistiche per respiro. Colonne uguali alla v1. Una pausa non sembra un valore zero. |
 
 ### M3 · Recupero e migrazione
 
@@ -90,7 +91,7 @@ La colonna **Dipende da** contiene i prerequisiti diretti. Un trattino indica la
 | 28 | Recuperare un backup indipendente | 21, 26 | Esportare a blocchi una revisione coerente e ripristinarla in una copia vuota. Provare allegati condivisi, spazio insufficiente, file mancante e annullamento senza sovrascrittura. Mostrare quota e spazio richiesto. Esportare e reimportare esplicitamente senza unire archivi diversi. In caso di quota esaurita il catalogo attivo resta coerente. |
 | 29 | Migrare gli archivi portatili v1-v3 | 19, 20, 23, 28 | Importare su copia pubblicazioni v1-v3 incluse quelle con ECG compresso. Confrontare inventario, impronte, marcatori, esclusioni e analisi. Anteprima e ritorno alla sorgente. Conservare i risultati salvati della stima del sonno, che non viene più mostrata. I canali esterni non Polar con scarto e correzione dell’orologio (`offset`, `ppm`) restano allineati come nella v1. |
 | 30 | Leggere i backup JSON e ZIP della v1 | 19, 20, 23, 28 | Aprire backup browser v2, JSON v3 e ZIP v4 su copie isolate. Verificare i controlli disponibili e bloccare l'attivazione di ripristini incompleti o sconosciuti. È il percorso per portare i dati dal browser della v1. I canali esterni non Polar con scarto e correzione dell’orologio (`offset`, `ppm`) restano allineati come nella v1. |
-| 31 | Provare la parità con la v1 su una copia privata | 10, 14, 17, 18, 23, 24, 25, 27, 29, 30, 46 | Con autorizzazione del proprietario, confrontare su una copia conteggi, notti, statistiche, note e media. Nessuna differenza numerica irrisolta. È l’anteprima locale completa. Verificare una per una le funzioni elencate nella sezione Features del README della v1, esclusi i report PDF, verificati in SG-38. |
+| 31 | Provare la parità con la v1 su una copia privata | 10, 14, 17, 18, 23, 24, 25, 27, 29, 30, 46, 47 | Con autorizzazione del proprietario, confrontare su una copia conteggi, notti, statistiche, note e media. Nessuna differenza numerica irrisolta. È l’anteprima locale completa. Verificare una per una le funzioni elencate nella sezione Features del README della v1, esclusi i report PDF, verificati in SG-38. |
 
 ### M4 · Server UE
 
@@ -107,7 +108,7 @@ La colonna **Dipende da** contiene i prerequisiti diretti. Un trattino indica la
 
 | ID | Ticket proposto | Dipende da | Consegna e prove di accettazione |
 |---|---|---|---|
-| 38 | Esportare un PDF con selezione esplicita | 17, 18, 21 | Anteprima delle sole notti, finestre e serie scelte. Rispettare ordine e modalità Glasgow. Controllare anche titoli, indicatori disegnati e riepiloghi dell’intera notte con la prova di minimizzazione descritta nella specifica. |
+| 38 | Esportare un PDF con selezione esplicita | 17, 18, 21, 47 | Anteprima delle sole notti, finestre e serie scelte. Rispettare ordine e modalità Glasgow. Controllare anche titoli, indicatori disegnati e riepiloghi dell’intera notte con la prova di minimizzazione descritta nella specifica. |
 | 39 | Aprire un report HTML offline | 38 | Riutilizzare la selezione, mostrare zoom e cursore senza rete o accesso all'archivio. Una nota con markup viene resa come testo. Verificare le esclusioni anche nei dati incorporati. |
 | 40 | Condividere e revocare un report | 33, 39 | Cifrare la selezione con chiave separata. Provare link e codice separati, scadenza predefinita di sette giorni, codice errato e revoca a sessione aperta. Nessun accesso all'archivio principale. |
 | 41 | Verificare cancellazione e gestione incidenti | 37, 40 | Provare cancellazione, gestione di copia storica, revoca e risposta a un incidente su dati sintetici. |

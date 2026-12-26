@@ -5,7 +5,7 @@
 Experimental flow-shape analysis: **not a diagnosis, RDI, RERA detector or the
 ResMed flow-limitation signal**. No clinical severity labels are assigned.
 
-In Sleep Guardian il solo calcolo sta in [`engine/glasgow.js`](../engine/glasgow.js), con i test in `tests/glasgow.test.js`; interfaccia, grafici e PDF descritti qui sono quelli della v1. Nella 2.0 il riepilogo di ogni notte (totale, componenti, ore analizzate, avvisi) si salva nell'archivio con la versione del metodo e si ricalcola solo se cambiano il flusso o la versione; il dettaglio per respiro non si salva.
+In Sleep Guardian il solo calcolo sta in [`engine/glasgow.js`](../engine/glasgow.js), con i test in `tests/glasgow.test.js`; interfaccia, grafici e PDF descritti qui sono quelli della v1. Nella 2.0 il riepilogo di ogni notte (totale, componenti, ore analizzate, avvisi) si salva nell'archivio con la versione del metodo e si ricalcola solo se cambiano il flusso o la versione; il dettaglio per respiro non si salva. Il grafico della notte (`app/glasgow-plot.js`: mappa e curve) e le statistiche per respiro lo ricalcolano dal flusso all'apertura, con le colonne `heatBins` della v1. Due differenze volute: nella mappa una colonna non scende sotto i 10 secondi, perché più stretta mostrerebbe una pausa tra un respiro e l'altro, e un clic non sposta la vista (si trascina, come negli altri grafici).
 
 ## Usage
 

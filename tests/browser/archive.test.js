@@ -17,6 +17,9 @@ const S = require('../synthetic/signals.js');
 const {writeEVE} = require('../synthetic/edf.js');
 const {markers} = require('../synthetic/media.js');
 const {brp, expected} = require('../synthetic/flow.js');
+const {readEDF} = require('../../engine/edf.js');
+const {buildNights} = require('../../engine/nights.js');
+const {analyzeChannel, heatBins, breathStats} = require('../../engine/glasgow.js');
 const {chunk, summary} = require('../synthetic/philips.js');
 const {philipsCard, events, flow, later, laterSummary, DEVICE} = require('../synthetic/philips-card.js');
 
@@ -857,6 +860,35 @@ both('un import concluso durante il calcolo non lascia un risultato sul flusso d
   assert.deepEqual(keys(await glasgow(page)), ['2026-12-21']);
   await analyze(page);
   assert.deepStrictEqual((await glasgow(page))[0], expected(brp(20, 1)));
+});
+
+// Il dettaglio per respiro della notte fatta da questi file, dal motore già confrontato con la v1.
+const breaths = (...files) => analyzeChannel(buildNights(files.map((f, i) => ({path: f.path, imported: i,
+  parsed: readEDF(Uint8Array.from(f.data).buffer, f.path.split('/').at(-1))}))).nights[0].channels['Flow.40ms']);
+const bins = (page, key, start, end, width) => page.evaluate(args => window.archive.getGlasgowBins(...args).then(({revision, ...rest}) => rest), [key, start, end, width]);
+const perBreath = (page, key) => page.evaluate(key => window.archive.getGlasgowDetail(key).then(({revision, ...rest}) => rest), key);
+
+both('il dettaglio Glasgow viene dal flusso letto una volta sola, e segue un import', async (env, page) => {
+  const start = Date.UTC(2026, 11, 20, 22), end = start + 300000;
+  await importFiles(page, [brp(20), pld(22)]);
+  const count = await reads(env, page), before = breaths(brp(20));
+  assert.deepStrictEqual(await bins(page, '2026-12-20', start, end, 50), {status: 'ok', bins: heatBins(before, start, end, 50)});
+  const once = await count();
+  assert.deepStrictEqual(await bins(page, '2026-12-20', start + 60000, start + 90000, 8), {status: 'ok', bins: heatBins(before, start + 60000, start + 90000, 8)});
+  assert.deepStrictEqual(await perBreath(page, '2026-12-20'), {status: 'ok', stats: breathStats(before)});
+  assert.equal(await count(), once);
+  await importFiles(page, [brp(20, 2)]);
+  assert.deepStrictEqual(await perBreath(page, '2026-12-20'), {status: 'ok', stats: breathStats(breaths(brp(20, 2)))});
+  // Una notte di solo PLD.
+  const none = {status: 'unavailable', reason: 'High-resolution flow unavailable. Import BRP EDF data.'};
+  assert.deepStrictEqual(await perBreath(page, '2026-12-22'), none);
+  assert.deepStrictEqual(await bins(page, '2026-12-22', start, end, 5), none);
+});
+
+both('con un originale del flusso perso il dettaglio Glasgow non è disponibile', async (env, page) => {
+  await importFiles(page, [brp(20), brp(20, 1, 1)]);
+  await lose(env, page, brp(20, 1, 1).path.toUpperCase());
+  assert.deepStrictEqual(await perBreath(page, '2026-12-20'), {status: 'unavailable', reason: 'Manca una parte del flusso.'});
 });
 
 both('un originale del flusso perso non dà un totale parziale, e si ritenta', async (env, page) => {
