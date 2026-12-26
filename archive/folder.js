@@ -102,16 +102,17 @@ export async function republish(backend,master){
  return {...await status(backend,master),published,missing};
 }
 
-// Cosa contiene una versione, per farla scegliere.
-export async function describe(backend,master,name){
- const version=await publishedBackend(backend.folder,master,name),excluded=new Set(await version.table('excluded'));
+// Cosa contiene una versione, per farla scegliere. source: {read}.
+export const describe=(backend,master,name)=>summary(backend.folder,master,name);
+export async function summary(source,master,name){
+ const version=await publishedBackend(source,master,name),excluded=new Set(await version.table('excluded'));
  return {name,created:version.manifest.created,
   nights:(await version.table('catalog')).map(n=>n.key).filter(key=>!excluded.has(key)),
   notes:(await version.table('annotations')).map(({id,night,title,text,start,end,revision,media})=>({id,night,title,text,start,end,revision,media:media.map(m=>m.sha256)}))};
 }
 
 // Le tabelle di una versione e tutti i blocchi che le servono, quelli di originali e allegati compresi.
-async function contents(source,master,name){
+export async function contents(source,master,name){
  const version=await publishedBackend(source,master,name),tables={};
  for(const table of TABLES)tables[table]=await version.table(table);
  const media=tables.annotations.flatMap(n=>n.media);
@@ -120,7 +121,36 @@ async function contents(source,master,name){
  return {version,tables,media,blocks};
 }
 
-// Sostituisce l'archivio locale con una versione: solo se c'è tutta, e tutta o niente.
+// Copia i file di una versione, verificati, e la fa adottare dall'archivio locale: tutta o niente.
+// io: {have: ciò che c'è già, media(sha256, blob, operazione), adopt(operazione, richiesta)}.
+export async function fill(backend,{version,tables,media},io,revision,{onProgress,signal}={}){
+ const wanted=new Map();
+ for(const row of tables.sources)if(row.chunks&&!io.have.sources.includes(row.sha256))wanted.set(row.sha256,{row,kind:'source'});
+ for(const item of media)if(item.chunks&&!io.have.media.includes(item.sha256))wanted.set('m'+item.sha256,{row:item,kind:'media'});
+ const operation=await backend.begin([...wanted.values()].reduce((sum,{row})=>sum+row.size,0),revision,true);
+ try{
+  let done=0;
+  for(const {row,kind} of wanted.values()){
+   await onProgress?.({phase:'files',done:done++,total:wanted.size});
+   signal?.throwIfAborted();
+   const bytes=kind==='source'?await version.load(row.operation,row.path,signal):await (await version.media(row.sha256,signal)).arrayBuffer();
+   if(bytes.byteLength!==row.size||await hex(bytes)!==row.sha256)throw fail('DAMAGED','Un file della copia è alterato: non si carica niente.');
+   if(kind==='media')await io.media(row.sha256,new Blob([bytes]),operation);
+   else await backend.save(operation,{path:row.sha256,name:row.name,sha256:row.sha256,reader:row.reader,imported:row.imported},bytes);
+  }
+  signal?.throwIfAborted();
+  const {state}=version.manifest,without=({chunks,...row})=>row;
+  await io.adopt(operation,{
+   lost:[...tables.sources,...media].filter(file=>!file.chunks).map(file=>file.sha256),
+   meta:{revision:state.revision,device:state.device,serial:state.serial,imported:Math.max(0,...tables.sources.map(s=>s.imported))||Date.now()},
+   tables:{...tables,sources:tables.sources.map(without),annotations:tables.annotations.map(n=>({...n,media:n.media.map(without)}))}});
+ }catch(e){
+  await backend.discard(operation).catch(()=>{});
+  throw e?.name==='QuotaExceededError'?fail('NO_SPACE','Spazio insufficiente nel browser.'):e;
+ }
+}
+
+// Sostituisce l'archivio locale con una versione della cartella: solo se c'è tutta.
 export async function load(backend,master,name,onProgress){
  const io=backend.folder,info=await io.info(),list=await io.list();
  const {revision}=await backend.state();
@@ -129,32 +159,11 @@ export async function load(backend,master,name,onProgress){
  // Solo di un blocco letto e autenticato si ricorda che è intero.
  const read=new Set();
  const source={async read(path){const bytes=await io.read(path);if(path.startsWith('blocks/'))read.add(blockName(path));return bytes;}};
- const {version,tables,media,blocks}=await contents(source,master,name);
+ const found=await contents(source,master,name);
  const present=new Set(list.blocks);
- if(blocks.some(block=>!present.has(block)))throw late();
-
- const have=await io.have(),wanted=new Map();
- for(const row of tables.sources)if(row.chunks&&!have.sources.includes(row.sha256))wanted.set(row.sha256,{row,kind:'source'});
- for(const item of media)if(item.chunks&&!have.media.includes(item.sha256))wanted.set('m'+item.sha256,{row:item,kind:'media'});
- const operation=await backend.begin([...wanted.values()].reduce((sum,{row})=>sum+row.size,0),revision,true);
- try{
-  let done=0;
-  for(const {row,kind} of wanted.values()){
-   await onProgress?.({phase:'files',done:done++,total:wanted.size});
-   const bytes=kind==='source'?await version.load(row.operation,row.path):await (await version.media(row.sha256)).arrayBuffer();
-   if(bytes.byteLength!==row.size||await hex(bytes)!==row.sha256)throw fail('DAMAGED','Un file della cartella è alterato: non si carica niente.');
-   if(kind==='media')await io.media(row.sha256,new Blob([bytes]));
-   else await backend.save(operation,{path:row.sha256,name:row.name,sha256:row.sha256,reader:row.reader,imported:row.imported},bytes);
-  }
-  const {state}=version.manifest,without=({chunks,...row})=>row;
-  await io.adopt(operation,{changes:info.changes,base:name,blocks:[...read],
-   lost:[...tables.sources,...media].filter(file=>!file.chunks).map(file=>file.sha256),
-   meta:{revision:state.revision,device:state.device,serial:state.serial,imported:Math.max(0,...tables.sources.map(s=>s.imported))||Date.now()},
-   tables:{...tables,sources:tables.sources.map(without),annotations:tables.annotations.map(n=>({...n,media:n.media.map(without)}))}});
- }catch(e){
-  await backend.discard(operation).catch(()=>{});
-  throw e;
- }
+ if(found.blocks.some(block=>!present.has(block)))throw late();
+ await fill(backend,found,{have:await io.have(),media:io.media,
+  adopt:(operation,request)=>io.adopt(operation,{...request,changes:info.changes,base:name,blocks:[...read]})},revision,{onProgress});
 }
 
 // Nella cartella non manca niente di questa versione.

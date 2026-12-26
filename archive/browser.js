@@ -42,17 +42,51 @@ export async function openArchive(name='sleep-guardian'){
   return from?IDBKeyRange.lowerBound(from):to?IDBKeyRange.upperBound(to):null;
  }
  const pending=async()=>(await read('meta','get','pending'))?.operation;
- const remove=(tx,operation)=>{
-  tx.objectStore('sources').delete(IDBKeyRange.bound([operation],[operation,[]]));
-  tx.objectStore('meta').delete('pending');
- };
+ const range_=operation=>IDBKeyRange.bound([operation],[operation,[]]);
  // Solo l'operazione ancora aperta: quelle concluse non si toccano.
  async function discard(operation){
-  const tx=db.transaction(['meta','sources'],'readwrite'),finished=done(tx);
+  const tx=db.transaction(['meta','sources','annotations','media'],'readwrite'),finished=done(tx);
   const open=await result(tx.objectStore('meta').get('pending'));
-  if(open&&(!operation||open.operation===operation))remove(tx,open.operation);
+  if(open&&(!operation||open.operation===operation)){
+   tx.objectStore('sources').delete(range_(open.operation));
+   tx.objectStore('meta').delete('pending');
+   // Gli allegati di un ripristino interrotto, salvo quelli che una nota usa.
+   if(open.media){
+    const used=new Set((await result(tx.objectStore('annotations').getAll())).flatMap(n=>n.media.map(m=>m.sha256)));
+    for(const sha256 of open.media)if(!used.has(sha256))tx.objectStore('media').delete(sha256);
+   }
+  }
   await finished;
  }
+ const restore={
+  async media(sha256,blob,operation){
+   const tx=db.transaction(['meta','media'],'readwrite'),finished=done(tx),meta=tx.objectStore('meta');
+   const open=await result(meta.get('pending'));
+   if(open?.operation!==operation){finished.catch(()=>{});tx.abort();throw fail('SUPERSEDED','Un altro import è iniziato: questo non è stato salvato.');}
+   meta.put({...open,media:[...open.media??[],sha256]});
+   tx.objectStore('media').put({sha256,blob});
+   await finished;
+  },
+  // Unica transazione che rende visibile la versione ripristinata, solo se l'archivio è vuoto.
+  async adopt(operation,{header,meta:state,tables}){
+   const stores=['meta','sources','catalog','glasgow','polar','annotations','excluded'];
+   const tx=db.transaction(stores,'readwrite'),finished=done(tx),[meta,sources]=['meta','sources'].map(name=>tx.objectStore(name));
+   try{
+    const [open,archive]=await Promise.all([result(meta.get('pending')),result(meta.get('archive'))]);
+    if(open?.operation!==operation)throw fail('SUPERSEDED','Un altro import è iniziato: questo non è stato salvato.');
+    if(archive?.revision)throw fail('NOT_EMPTY','Su questo dispositivo ci sono già dei dati: il ripristino vale solo per un archivio vuoto.');
+    const blobs=new Map((await result(sources.getAll(range_(operation)))).map(s=>[s.sha256,s.blob]));
+    sources.delete(range_(operation));
+    for(const row of tables.sources)sources.put({...row,blob:blobs.get(row.sha256)});
+    for(const name of ['catalog','glasgow','polar','annotations'])for(const row of tables[name])tx.objectStore(name).put(row);
+    for(const key of tables.excluded)tx.objectStore('excluded').put({key});
+    meta.put({id:'archive',revision:state.revision+1,operation,device:state.device,serial:state.serial,imported:state.imported});
+    meta.put({id:'keys',header});
+    meta.delete('pending');
+   }catch(e){finished.catch(()=>{});tx.abort();throw e;}
+   await finished;
+  }
+ };
 
  // Cambia la nota id sulla sua revisione; row null la toglie. Nota e allegati in una sola transazione.
  async function writeNote(expected,id,row,files=[]){
@@ -95,7 +129,8 @@ export async function openArchive(name='sleep-guardian'){
   save:(operation,source,bytes)=>write('sources',s=>s.put({...source,blob:new Blob([bytes])})),
   async load(operation,path,signal,range){
    const source=await read('sources','get',[operation,path]);
-   if(!source)throw fail('NO_SOURCE','L\'originale non è più nell\'archivio.');
+   // Senza blob: era già perso nella copia da cui si è ripristinato.
+   if(!source?.blob)throw fail('NO_SOURCE','L\'originale non è più nell\'archivio.');
    return (range?source.blob.slice(range.at,range.at+range.length):source.blob).arrayBuffer();
   },
   // Unica transazione che rende visibile ciò che è nuovo.
@@ -113,7 +148,9 @@ export async function openArchive(name='sleep-guardian'){
    }catch(e){finished.catch(()=>{});tx.abort();throw e;}
    await finished;
   },
-  discard,
+  discard,restore,
+  keys:async()=>(await read('meta','get','keys'))?.header??null,
+  setKeys:header=>write('meta',s=>s.put({id:'keys',header})),
   glasgow:()=>read('glasgow','getAll'),
   // Solo sulla revisione da cui è partito il calcolo.
   async saveGlasgow(expected,row){
