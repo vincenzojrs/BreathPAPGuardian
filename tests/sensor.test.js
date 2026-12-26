@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const {writeManifest, writeLogger, sha256, csv} = require('./synthetic/sensor.js');
+const {writeManifest, writeLogger, writeRegular, sha256, csv} = require('./synthetic/sensor.js');
 const {zip} = require('./synthetic/zip.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -41,7 +41,7 @@ test('il validatore dice cosa non va, una riga per problema', t => {
     [edit(m => { m.channels[0].files[0].rows = 7; }), /attese 7 righe, trovate 6/],
     [edit(m => { m.channels[0].files[0].path = '../x.csv'; }), /percorso/],
     [edit(m => { m.channels[0].files[0].path = 'assente.csv'; }), /file mancante/],
-    [edit(m => { m.channels[0].kind = 'regular'; }), /non ancora supportato/],
+    [edit(m => { m.channels[0].kind = 'altro'; }), /non ancora supportato/],
     [withSeries(['timestamp_unix_ns,value', '1766000000000.5,1'], 1), /riga 2: .*intero/],
     [withSeries(['timestamp_unix_ns,value', '2,1', '1,1'], 2), /riga 3: .*torna indietro/],
     [withSeries(['timestamp_unix_ns,value', '1,1,7'], 1), /riga 2: .*colonne/],
@@ -302,4 +302,40 @@ test('revisione: togliere un canale non cambia il cambio d\'ora né gli orari', 
   const [whole, one] = [await read(all, {clock: 'after'}), await read(all, {clock: 'after', channels: [{column: 'masseter', name: 'EMG', unit: 'mV'}]})];
   assert.deepEqual([one.start, one.end, one.zone, one.change], [whole.start, whole.end, whole.zone, whole.change]);
   assert.deepEqual([one.channels.length, one.channels[0].times[0]], [1, whole.channels[0].times[0]]);
+});
+
+// Canali regolari binari (SG-24). Ogni difetto parte da una registrazione valida.
+const damaged = change => writeRegular({change: m => { change(m.channels[0], m.channels[0].files[0]); return m; }});
+const twoPieces = at => writeRegular({pieces: [{at: 0, count: 100}, {at, count: 100}]});
+const BROKEN_REGULAR = [
+  [damaged(c => { c.dtype = 'int8'; }), /dtype/],
+  [damaged(c => { c.rate = {num: 1000, den: 0}; }), /rate è una frazione/],
+  [damaged(c => { delete c.rate; }), /rate è una frazione/],
+  [damaged((c, f) => { f.sha256 = '0'.repeat(64); }), /impronta/],
+  [damaged((c, f) => { f.count = 1999; }), /attesi 3998 byte, trovati 4000/],
+  [damaged((c, f) => { f.start_unix_ns = '1.5'; }), /start_unix_ns/],
+  [damaged((c, f) => { f.path = '../emg.bin'; }), /percorso/],
+  [damaged(c => { c.files = []; }), /elenco dei file/],
+  // Il secondo tratto inizia prima dell'ultimo campione del primo, che sta a 99 ms.
+  [twoPieces(98), /sovrappongono/],
+];
+
+test('il validatore accetta otto ore a 1 kHz', t => {
+  const files = writeRegular({seconds: 28800});
+  assert.equal(JSON.parse(files[0].data).channels[0].files[0].count, 28800000);
+  assert.deepEqual(validate(t, files), {code: 0, out: 'valido\n'});
+});
+
+test('il validatore accetta i tipi ammessi, i tratti contigui e lo ZIP', t => {
+  for (const dtype of ['int16', 'uint16', 'int32', 'float32', 'float64']) assert.equal(validate(t, writeRegular({dtype})).code, 0, dtype);
+  for (const at of [99, 100, 5000]) assert.equal(validate(t, twoPieces(at)).code, 0, String(at));
+  assert.equal(validate(t, writeRegular(), true).code, 0);
+});
+
+test('il validatore dice cosa non va in un canale regolare', t => {
+  for (const [files, pattern] of BROKEN_REGULAR) {
+    const {code, out} = validate(t, files);
+    assert.equal(code, 1, String(pattern));
+    assert.match(out, pattern);
+  }
 });

@@ -20,6 +20,8 @@ SHOWN = 20
 LIMIT = 128 * 1024 * 1024
 # Come il lettore dell'app: oltre il 2100 un istante è un errore di scrittura.
 MAX_NS = 4_100_000_000 * 1_000_000_000
+# Canali regolari: byte per campione.
+DTYPES = {'int16': 2, 'uint16': 2, 'int32': 4, 'float32': 4, 'float64': 8}
 
 
 def is_name(value):
@@ -111,6 +113,50 @@ def part(files, entry, required, optional, check, problems, where):
         problems.append(f'{where}: attese {entry.get("rows")} righe, trovate {count}')
 
 
+def whole(value):
+    return type(value) is int and value > 0
+
+
+def regular(files, channel, problems, where):
+    """Un canale regolare: tipo, frequenza e tratti binari in ordine di tempo."""
+    size, rate = DTYPES.get(str(channel.get('dtype'))), channel.get('rate')
+    if size is None:
+        problems.append(f'{where}: dtype è uno tra {", ".join(DTYPES)}')
+    if not (isinstance(rate, dict) and whole(rate.get('num')) and whole(rate.get('den'))):
+        problems.append(f'{where}: rate è una frazione {{"num":…,"den":…}} di interi positivi')
+        rate = None
+    entries = channel.get('files')
+    if not isinstance(entries, list) or not entries:
+        problems.append(f'{where}: manca l\'elenco dei file')
+        return
+    # Inizio e campioni del tratto precedente.
+    previous = None
+    for entry in entries:
+        if not isinstance(entry, dict) or not is_name(entry.get('path')):
+            problems.append(f'{where}: percorso non valido (un nome di file, senza cartelle)')
+            continue
+        path, count, start = entry['path'], entry.get('count'), str(entry.get('start_unix_ns', ''))
+        if not whole(count):
+            problems.append(f'{path}: count è un intero positivo')
+            continue
+        if not isinstance(entry.get('start_unix_ns'), str) or not INTEGER.match(start) or abs(int(start)) >= MAX_NS:
+            problems.append(f'{path}: start_unix_ns è un intero in nanosecondi, scritto come stringa')
+            continue
+        start = int(start)
+        if previous and rate and (start - previous[0]) * rate['num'] < (previous[1] - 1) * rate['den'] * 1_000_000_000:
+            problems.append(f'{path}: i tratti si sovrappongono o non sono in ordine di tempo')
+        previous = (start, count)
+        data = files.get(path)
+        if data is None:
+            problems.append(f'{path}: file mancante')
+            continue
+        data = data()
+        if hashlib.sha256(data).hexdigest() != entry.get('sha256'):
+            problems.append(f'{path}: l\'impronta sha256 non corrisponde')
+        elif size and len(data) != count * size:
+            problems.append(f'{path}: attesi {count * size} byte, trovati {len(data)}')
+
+
 def validate(files):
     """files: {nome: funzione che ne restituisce i byte} -> elenco dei problemi."""
     if 'manifest.json' not in files:
@@ -148,6 +194,9 @@ def validate(files):
         if valid is not None and not (isinstance(valid, list) and len(valid) == 2
                                       and all(isinstance(v, (int, float)) for v in valid) and valid[0] < valid[1]):
             problems.append(f'{where}: valid_range è [minimo, massimo]')
+        if channel.get('kind') == 'regular':
+            regular(files, channel, problems, where)
+            continue
         if channel.get('kind') != 'series':
             problems.append(f'{where}: tipo {channel.get("kind")} non ancora supportato')
             continue
