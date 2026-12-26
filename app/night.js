@@ -6,6 +6,7 @@ import {number,duration,clock,eventName,unitName,glasgowText,shiftText,sensorNam
 import {offsetText,clockText,milliseconds} from './alignment.js';
 import {settingRows,rawRows} from './settings.js';
 import {COMPONENTS} from '../engine/glasgow.js';
+import {removeEmpty} from '../engine/export.js';
 
 const $=id=>document.getElementById(id);
 const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','FlowLim.2s','PRS1.Flow','PRS1.Pressure','PRS1.TotalLeak','polar:ecg','polar:hr','polar:rr','polar:hrv'],SHORTEST=200;
@@ -273,20 +274,20 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
    if(window.showSaveFilePicker){
     try{handle=await showSaveFilePicker({suggestedName:file,types:[{description:'CSV',accept:{'text/csv':['.csv']}}]});}
     catch(e){if(e.name!=='AbortError')note.textContent=e.message;return;}
-    if(signal.aborted)return;
+    if(signal.aborted)return removeEmpty(handle);
    }
    stop=new AbortController();
    const both=AbortSignal.any([signal,stop.signal]);
    starters.forEach(b=>{b.disabled=true;});cancel.hidden=false;
    note.textContent='Scrittura del CSV.';
    try{
-    const {rows,blob}=await ask(both,'exportSignal',wanted,name,...range,handle,done=>{note.textContent=`Scrittura del CSV: ${Math.floor(done*100)}%.`;});
+    const {rows,partial,blob}=await ask(both,'exportSignal',wanted,name,...range,handle,done=>{note.textContent=`Scrittura del CSV: ${Math.floor(done*100)}%.`;});
     if(blob){
      const link=document.createElement('a'),url=URL.createObjectURL(blob);
      link.href=url;link.download=file;link.click();
      setTimeout(()=>URL.revokeObjectURL(url),60000);
     }
-    note.textContent=`CSV ${blob?'pronto':'salvato'}: ${number(rows)} righe.`;
+    note.textContent=`CSV ${blob?'pronto':'salvato'}: ${number(rows)} righe.`+(partial?' Attenzione: mancano dati di questa notte, il file è incompleto.':'');
    }catch(e){
     note.textContent=stop.signal.aborted?'Esportazione annullata.':!signal.aborted?`CSV non scritto. ${e.message}`:key===wanted?'Esportazione interrotta: la notte è stata riletta.':'';
    }

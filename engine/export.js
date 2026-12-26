@@ -35,9 +35,15 @@ export function csvRows(channel,label,{from,to,begin,end,origin}){
    if(t<from)continue;
    if(t>=to)break;
    const v=s.values[i],known=Number.isFinite(v);
-   const out=channel.sensor&&(s.quality?s.quality[i]===0:known&&excluded(v,s.range));
+   const out=s.quality?s.quality[i]===0:channel.sensor&&known&&excluded(v,s.range);
    rows.push(`${stamp(t)},${((t-origin)/1000).toFixed(6)},${known?v*m:''},${names},${length},${out?1:''},${offset}\n`);
   }
  }
  return {text:rows.join(''),count:rows.length};
+}
+
+// "Salva con nome" crea il file, o lo svuota, prima di scrivere: se l'esportazione non finisce non deve restare vuoto.
+// Un file con del contenuto non si tocca.
+export async function removeEmpty(handle){
+ try{if(!(await handle.getFile()).size)await handle.remove();}catch{}
 }

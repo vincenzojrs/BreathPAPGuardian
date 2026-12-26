@@ -827,7 +827,9 @@ test('una finestra ECG in ritardo non compare sulla notte scelta dopo', async ()
 const fakePicker = page => page.evaluate(() => {
   window.showSaveFilePicker = async ({suggestedName}) => {
     window.suggested = suggestedName;
-    return (await navigator.storage.getDirectory()).getFileHandle('uscita.csv', {create: true});
+    const handle = await (await navigator.storage.getDirectory()).getFileHandle('uscita.csv', {create: true});
+    await (await handle.createWritable()).close();
+    return handle;
   };
 });
 const written = page => page.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('uscita.csv')).getFile()).text());
@@ -857,7 +859,7 @@ both('senza "Salva con nome" il file si scarica dal browser', async page => {
   assert.equal(fs.readFileSync(await download.path(), 'utf8').split('\n').length, 750 + 2);
 });
 
-both('l\'esportazione si annulla e il file resta com\'era', async page => {
+both('l\'esportazione si annulla e non resta un file vuoto', async page => {
   await openNight(page, '2026-12-20');
   await fakePicker(page);
   // La risposta del worker resta trattenuta: l'annullamento arriva a esportazione in corso.
@@ -870,6 +872,10 @@ both('l\'esportazione si annulla e il file resta com\'era', async page => {
   assert.ok((await page.evaluate(() => window.posted)).some(m => m.cancel));
   assert.equal(await cancel.isVisible(), false);
   assert.ok(await card(page).getByRole('button', {name: 'CSV della finestra: Flusso'}).isEnabled());
+  // La risposta è trattenuta, il worker va avanti per conto suo: si aspetta che il file sparisca.
+  const there = () => page.evaluate(async () => (await navigator.storage.getDirectory()).getFileHandle('uscita.csv').then(() => true, () => false));
+  for (let i = 0; i < 100 && await there(); i++) await page.waitForTimeout(50);
+  assert.equal(await there(), false);
 });
 
 test('senza "Salva con nome" oltre due milioni di righe non si scarica', () => withNights('portatile', async (page, env) => {

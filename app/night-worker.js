@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Rilegge e tiene in memoria le notti aperte, fuori dal thread della pagina.
 import {openArchive} from '../archive/open.js';
+import {removeEmpty} from '../engine/export.js';
 
 const running=new Map();
 let archive=null;
@@ -10,8 +11,8 @@ const ready=()=>archive??=openArchive().catch(e=>{archive=null;throw e;});
 // Senza "Salva con nome" il file si prepara in memoria: oltre queste righe non si fa.
 const ROWS=2e6;
 async function fileSink(handle){
- const file=await handle.createWritable();
- return {write:text=>file.write(text),close:()=>file.close(),abort:()=>file.abort().catch(()=>{})};
+ const file=await handle.createWritable().catch(async e=>{await removeEmpty(handle);throw e;});
+ return {write:text=>file.write(text),close:()=>file.close(),abort:async()=>{await file.abort().catch(()=>{});await removeEmpty(handle);}};
 }
 function blobSink(){
  let rows=0;const parts=[];

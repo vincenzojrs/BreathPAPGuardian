@@ -350,15 +350,18 @@ export function createArchive(backend){
    for(let a=low,more=true;more;a+=PIECE){
     signal?.throwIfAborted();
     more=a+PIECE<high;
-    const found=await channelOf(key,label,a,Math.min(a+PIECE,high),signal);
-    const {text,count}=csvRows(found,name,{...range,from:a===low?range.begin:a,to:more?a+PIECE:range.end});
+    // Il primo e l'ultimo pezzo del segnale intero non hanno limiti: i metadati possono dichiarare una fine troppo presto.
+    const from=a===low?range.begin:a,to=more?a+PIECE:range.end;
+    const found=await channelOf(key,label,from,to,signal);
+    const {text,count}=csvRows(found,name,{...range,from,to});
     if(count)await sink.write(text,count);
     rows+=count;
     onProgress?.(more?(a+PIECE-low)/(high-low):1);
    }
    signal?.throwIfAborted();
    await sink.close();
-   return {rows};
+   // Un originale perso accorcia il file senza farlo fallire: va detto.
+   return {rows,partial:night.missing.length>0||night.gaps.length>0};
   }catch(e){
    await sink.abort();
    throw e;

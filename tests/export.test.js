@@ -37,6 +37,11 @@ test('sensori: esclusi per qualità o per limite, scarto applicato, nome che non
   assert.deepEqual(lines(range).map(l => l.split(',')[6]), ['', '1']);
 });
 
+test('la qualità insufficiente di un campione a orari vale anche fuori dai sensori (Polar)', () => {
+  const channel = {unit: 'bpm', segments: [{start: T, dt: 1, times: Float64Array.of(T, T + 1000), values: Float64Array.of(60, 61), quality: Uint8Array.of(0, 1)}]};
+  assert.deepEqual(lines(channel).map(l => l.split(',')[6]), ['1', '']);
+});
+
 test('gli intervalli si tagliano alla richiesta, con la durata, e stanno in un pezzo solo', () => {
   // Philips: un valore ogni 30 s. HRV: finestre di 300 s.
   const step = {unit: 'cmH2O', segments: [{start: T, dt: 30, step: true, values: Float64Array.of(6, 7, 8)}]};

@@ -1881,3 +1881,27 @@ both('un\'esportazione annullata o fallita non chiude il file', async (env, page
   });
   assert.deepEqual(result, {writes: 3, closed: 0, aborted: 2, cancelled: 'AbortError', full: 'disco pieno'});
 });
+
+both('l\'esportazione tiene tutto l\'ECG anche se la sessione dichiara una fine troppo presto', async (env, page) => {
+  await importFiles(page, sample());
+  const night = await openNight(page, '2026-12-20');
+  const files = writePolar({night: 0, start: night.end - 3600000 - 60000, fragments: 1, fragmentSeconds: 540, timeZone: 'Europe/Rome'}).map(f => {
+    if (f.path !== 'session.json') return f;
+    const session = JSON.parse(f.data);
+    session.end_unix_ns = String(BigInt(session.start_unix_ns) + 120n * 1000000000n);
+    return {path: f.path, data: Buffer.from(JSON.stringify(session))};
+  });
+  await attach(page, files);
+  assert.equal((await csvExport(page, 'polar:ecg')).rows, 70200);
+});
+
+both('l\'esportazione dice se di quella notte manca un originale', async (env, page) => {
+  await importFiles(page, sample());
+  const partial = () => page.evaluate(() => window.archive.exportSignal('2026-12-20', 'Flow.40ms', null, null, {write() {}, close() {}, abort() {}}, () => {}).then(r => r.partial));
+  assert.equal(await partial(), false);
+  await lose(env, page, `DATALOG/20261220/${stamp(moment(4500))}_BRP.EDF`);
+  // Una pagina nuova: quella di prima ha ancora la notte in memoria.
+  await page.close();
+  const again = await open(env);
+  assert.equal(await again.evaluate(() => window.archive.exportSignal('2026-12-20', 'Flow.40ms', null, null, {write() {}, close() {}, abort() {}}, () => {}).then(r => r.partial)), true);
+});
