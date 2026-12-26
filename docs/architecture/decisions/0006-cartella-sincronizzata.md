@@ -2,6 +2,7 @@
 
 **Stato:** approvata
 **Sostituisce:** nessuna. Completa [0001](0001-contratto-e-formato-di-archivio.md) e [0005](0005-formato-pubblicato.md)
+**Completata da:** [0007](0007-backup-e-ripristino.md)
 
 ## Contesto
 

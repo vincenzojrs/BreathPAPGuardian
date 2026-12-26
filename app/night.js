@@ -356,6 +356,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   if(remember){history.push(view);history=history.slice(-50);}
   span=Math.min(total,Math.max(SHORTEST,span));start=Math.max(night.origin,Math.min(night.end-span,start));
   view={start,end:start+span};
+  $('goto-note').textContent='';
   const whole=span===total,fixed=[...$('span').options].some(o=>Number(o.value)*1000===span);
   $('span').value=whole?'all':fixed?String(span/1000):'custom';
   $('range').textContent=`${clock(start,span<10000)} - ${clock(view.end,span<10000)}`;
@@ -449,6 +450,16 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  $('span').onchange=()=>go(view.start,$('span').value==='all'?Infinity:$('span').value*1000);
  $('earlier').onclick=()=>shift(-1);
  $('later').onclick=()=>shift(1);
+ // L'ora dell'apparecchio: prima dell'inizio della notte vuol dire il giorno dopo. Dalla notte intera si stringe a dieci minuti.
+ $('goto').onsubmit=e=>{
+  e.preventDefault();
+  const {origin,end}=night,[h,m,s=0]=$('goto-time').value.split(':').map(Number),day=new Date(origin);
+  let time=day.setUTCHours(h,m,s,0);
+  if(time<origin)time+=86400000;
+  if(time>end)return void($('goto-note').textContent=`L'orario non rientra in questa notte: va dalle ${clock(origin)} alle ${clock(end)}.`);
+  const shown=view.end-view.start,span=shown===end-origin?600000:shown;
+  go(time-span/2,span);
+ };
  $('undo-zoom').onclick=()=>{const {start,end}=history.pop();go(start,end-start,false);};
  document.addEventListener('keydown',e=>{
   // Nel modulo di una nota e nei lettori i tasti restano loro.

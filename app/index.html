@@ -22,6 +22,13 @@
     <ul id="sync-missing" class="warning"></ul>
     <div id="sync-actions" class="filters"></div>
   </fieldset>
+  <fieldset id="backup">
+    <legend>Backup</legend>
+    <p id="backup-status" role="status"></p>
+    <ul id="backup-versions"></ul>
+    <ul id="backup-missing" class="warning"></ul>
+    <div id="backup-actions" class="filters"></div>
+  </fieldset>
   <div class="filters">
     <label>Registrazione Polar (ZIP o file) <input id="polar-files" type="file" multiple accept=".zip,.csv,.json" disabled></label>
     <label>oppure la cartella <input id="polar-folder" type="file" webkitdirectory multiple disabled></label>
@@ -209,6 +216,11 @@
           </select>
         </label>
         <button id="later" type="button" aria-label="Avanti nel tempo">&rarr;</button>
+        <form id="goto">
+          <label>Vai all'ora <input id="goto-time" type="time" step="1" required></label>
+          <button type="submit">Vai</button>
+          <span id="goto-note" role="status"></span>
+        </form>
         <button id="undo-zoom" type="button">Annulla zoom</button>
         <span id="range"></span>
       </div>
