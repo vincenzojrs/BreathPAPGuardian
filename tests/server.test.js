@@ -735,3 +735,21 @@ test('il caricamento interrotto lascia l\'archivio di prima', () => withFolder(a
   }, options);
   await withServer(async third => assert.deepEqual((await catalog(third)).map(n => n.key), ['2026-12-21']), options);
 }));
+
+// Proton Drive, Google Drive e Dropbox: il percorso tipico di ciascuno e il nome che dà alle copie in conflitto.
+const PROVIDERS = [
+  ['Library/CloudStorage/ProtonDrive-utente@proton.me-folder/Archivio', ' (# Name clash 2026-12-26 abc #)'],
+  ['Library/CloudStorage/GoogleDrive-utente@gmail.com/Il mio Drive/Archivio', ' (1)'],
+  ['Dropbox/Archivio', ' (copia in conflitto di Utente 2026-12-26)'],
+];
+for (const [place, suffix] of PROVIDERS) test(`cartella di ${place.split('/').at(-2)}: si collega, e le copie in conflitto non sono versioni`, () => withFolder(async (server, {folder, pick}) => {
+  const chosen = path.join(folder, place);
+  fs.mkdirSync(chosen, {recursive: true});
+  fs.writeFileSync(pick, chosen + '/\n');
+  assert.equal((await link(server)).status, 200);
+  await put(server, 'latest', Buffer.from('x'));
+  await put(server, BLOCK, DATA);
+  await put(server, MANIFEST, DATA);
+  for (const name of ['latest', BLOCK, MANIFEST]) fs.copyFileSync(path.join(chosen, name), path.join(chosen, name + suffix));
+  assert.deepEqual(await list(server), {revisions: [MANIFEST.slice(10)], blocks: [NAME], intact: [NAME], parents: {}});
+}));
