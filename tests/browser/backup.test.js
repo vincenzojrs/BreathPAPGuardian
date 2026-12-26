@@ -7,7 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
 const {tempDir} = require('../server-helpers.js');
-const {BACKENDS, look, seed} = require('./helpers.js');
+const {BACKENDS, encode, look, seed} = require('./helpers.js');
+const {sampleNight} = require('../synthetic/sample-night.js');
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -245,14 +246,16 @@ test('browser: un ripristino lasciato a metà non si vede e si pulisce da sé', 
       const db = await new Promise(r => { const q = indexedDB.open('sleep-guardian'); q.onsuccess = () => r(q.result); });
       const tx = db.transaction(['meta', 'sources', 'media'], 'readwrite');
       tx.objectStore('meta').put({id: 'pending', operation: 'x', restore: true});
-      tx.objectStore('sources').put({operation: 'vecchia', path: 'STR.EDF', blob: new Blob(['x'])});
+      tx.objectStore('sources').put({operation: 'vecchia', path: 'P0/0000002A.001', name: '0000002A.001', keys: [], blob: new Blob(['x'])});
       tx.objectStore('media').put({sha256: 'y', blob: new Blob(['x'])});
       await new Promise(r => { tx.oncomplete = r; });
       db.close();
     });
-    await b.open();
-    await status(b.page, 'Spazio libero');
-    assert.deepEqual((await b.dump(b.page)).sources, []);
+    // Un import non scambia quei resti per l'archivio di un altro apparecchio, e li toglie.
+    const saved = await page.evaluate(async sd => (await archive.importSources(sd.map(f => ({path: f.path, file: new File([Uint8Array.from(atob(f.data), c => c.charCodeAt(0))], f.path.split('/').at(-1))})))).saved,
+      encode(sampleNight().filter(f => f.path.endsWith('.edf'))));
+    assert.ok(saved > 0);
+    assert.equal((await b.dump(page)).sources.length, saved);
   } finally { await b.close(); }
 });
 
