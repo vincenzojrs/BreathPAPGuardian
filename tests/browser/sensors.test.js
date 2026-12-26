@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {chromium} = require('playwright');
-const {encode, BACKENDS} = require('./helpers.js');
+const {encode, settle, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
 const {writeManifest, writeLogger, writeRegular, csv} = require('../synthetic/sensor.js');
 const {writePolar} = require('../synthetic/polar.js');
@@ -52,7 +52,6 @@ async function withPage(name, run, night = sample()) {
 }
 const both = (title, run, night) => { for (const name of Object.keys(BACKENDS)) test(`${name}: ${title}`, () => withPage(name, run, night)); };
 
-const settle = page => page.evaluate(async () => { for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame); });
 const text = (page, id) => page.locator('#' + id).textContent();
 const ready = page => page.locator('#sensor-confirm:enabled').waitFor();
 const status = (page, pattern) => page.waitForFunction(source => new RegExp(source).test(document.getElementById('status').textContent), pattern.source);

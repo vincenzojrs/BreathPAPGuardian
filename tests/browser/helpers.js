@@ -23,6 +23,31 @@ async function newContext(browser, options) {
   return context;
 }
 
+// Le domande al worker della notte ancora senza risposta. Una risposta trattenuta da una prova conta come arrivata.
+const trackNight = () => {
+  window.unanswered = new Set();
+  window.Worker = class extends window.Worker {
+    constructor(url, options) {
+      super(url, options);
+      this.night = String(url).endsWith('/night-worker.js');
+      this.addEventListener('message', ({data}) => { if (this.night && data.progress === undefined) window.unanswered.delete(data.id); });
+      this.addEventListener('error', () => { if (this.night) window.unanswered.clear(); });
+    }
+    postMessage(message, ...rest) {
+      if (this.night) { if (message.cancel) window.unanswered.delete(message.cancel); else window.unanswered.add(message.id); }
+      super.postMessage(message, ...rest);
+    }
+  };
+};
+// Ogni domanda partita ha avuto risposta, poi passano dodici fotogrammi senza altre domande: i disegni sono fatti.
+const settle = page => page.evaluate(async () => {
+  const limit = performance.now() + 20000;
+  for (let quiet = 0; quiet < 12; quiet = window.unanswered.size ? 0 : quiet + 1) {
+    if (performance.now() > limit) throw Error('Il worker della notte non ha risposto in 20 secondi.');
+    await new Promise(requestAnimationFrame);
+  }
+});
+
 // I file sintetici passano alla pagina in base64 e lì diventano File.
 const encode = files => files.map(f => ({path: f.path, data: Buffer.from(f.data).toString('base64')}));
 
@@ -30,6 +55,7 @@ const encode = files => files.map(f => ({path: f.path, data: Buffer.from(f.data)
 const BACKENDS = {
   browser: async browser => {
     const context = await newContext(browser);
+    await context.addInitScript(trackNight);
     return {context, origin: ORIGIN, blank: '/blank', module: '/archive/browser.js',
       dump: page => page.evaluate(async () => {
         const all = store => new Promise((resolve, reject) => {
@@ -53,9 +79,10 @@ const BACKENDS = {
     // La finestra del Mac sostituita: la pagina fa le stesse richieste su ogni sistema, anche nella CI su Linux.
     const server = await startServer({wrapper: PICKER});
     const context = await browser.newContext();
+    await context.addInitScript(trackNight);
     const env = {context, origin: server.origin, server, blank: '/app/style.css', module: '/archive/open.js',
       async dump() {
-        const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true});
+        const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true, timeout: 5000});
         const rows = sql => db.prepare(sql).all().map(row => ({...row}));
         const result = {meta: rows('SELECT * FROM meta'),
           catalog: rows('SELECT payload FROM catalog ORDER BY key').map(row => JSON.parse(row.payload)),
@@ -75,4 +102,4 @@ const BACKENDS = {
   },
 };
 
-module.exports = {ORIGIN, newContext, encode, BACKENDS};
+module.exports = {ORIGIN, newContext, encode, settle, BACKENDS};
