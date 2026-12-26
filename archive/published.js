@@ -14,6 +14,8 @@ const month=key=>key.slice(0,7);
 const damaged=()=>fail('DAMAGED','La copia cifrata è alterata o incompleta.');
 const parse=bytes=>{try{return JSON.parse(text(bytes));}catch{throw damaged();}};
 
+const occupied=()=>fail('OTHER_ARCHIVE','La destinazione contiene già un altro archivio: non viene toccata.');
+
 // Le righe di ogni tabella, divise per gruppo e ordinate: stesso contenuto, stessi blocchi.
 function grouped(rows,groupOf,idOf){
  const groups={};
@@ -27,8 +29,14 @@ export async function publish(backend,{header,master},target,parents=[]){
  const found=await target.read('archive.json');
  if(found){
   const other=parse(found);
-  if(other.id!==header.id||other.key!==header.key)throw fail('OTHER_ARCHIVE','La destinazione contiene già un altro archivio: non viene toccata.');
- }else await target.write('archive.json',utf8(JSON.stringify(header)));
+  // Formato sconosciuto o più recente: niente scritture (ADR 0001).
+  await openSeal(other,master);
+  if(other.id!==header.id||other.key!==header.key)throw occupied();
+ }else{
+  // Un puntatore senza intestazione: un archivio sincronizzato a metà, da non sovrascrivere.
+  if(await target.read('latest'))throw occupied();
+  await target.write('archive.json',utf8(JSON.stringify(header)));
+ }
 
  const put=async bytes=>{
   const names=[];

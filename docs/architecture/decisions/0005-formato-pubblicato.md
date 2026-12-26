@@ -24,7 +24,7 @@ revisions/<nome>      manifesti
 latest                nome dell'ultimo manifesto, testo
 ```
 
-Ordine di scrittura: intestazione, blocchi, manifesto, `latest`. Una destinazione con l'intestazione di un altro archivio non si tocca.
+Ordine di scrittura: intestazione, blocchi, manifesto, `latest`. Non si scrive in una destinazione con l'intestazione di un altro archivio, di versione sconosciuta, o con `latest` ma senza intestazione.
 
 ### File cifrato (blocco o manifesto)
 

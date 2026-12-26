@@ -213,6 +213,40 @@ test('la destinazione di un altro archivio non si tocca', async () => {
   assert.equal(target.writes.length, writes);
 });
 
+test('una destinazione di versione più recente o senza intestazione non si tocca', async () => {
+  const {data, keys, target} = await published();
+  const header = target.files.get('archive.json');
+  const refused = async expected => {
+    const writes = target.writes.length;
+    await assert.rejects(P.publish(data.backend, keys, target), code(expected));
+    assert.equal(target.writes.length, writes);
+  };
+  target.files.set('archive.json', Buffer.from(JSON.stringify({...keys.header, version: 2})));
+  await refused('ARCHIVE_NEWER');
+  target.files.set('archive.json', Buffer.from('null'));
+  await refused('DAMAGED');
+  // Cartella sincronizzata a metà: manca l'intestazione, l'unica copia della chiave madre avvolta.
+  target.files.delete('archive.json');
+  await refused('OTHER_ARCHIVE');
+  target.files.set('archive.json', header);
+  await P.publish(data.backend, keys, target);
+});
+
+test('il manifesto cita le revisioni da cui discende', async () => {
+  const {createArchive} = await import('../archive/archive.js');
+  const data = source(), keys = await S.createKeys(), target = folder();
+  // exportArchive usa navigator.locks, che Node 22 non ha.
+  const locks = globalThis.navigator?.locks;
+  if (!locks) Object.defineProperty(globalThis, 'navigator', {value: {locks: {request: (name, run) => run()}}, configurable: true});
+  const archive = createArchive(data.backend);
+  const first = await archive.exportArchive(target, keys);
+  const second = await archive.exportArchive(target, keys, [first]);
+  const seal = await S.openSeal(keys.header, keys.master);
+  const manifest = async name => JSON.parse(Buffer.from(await seal.open(S.MANIFEST, name, target.files.get('revisions/' + name))));
+  assert.deepEqual((await manifest(first)).parents, []);
+  assert.deepEqual((await manifest(second)).parents, [first]);
+});
+
 test('nei file pubblicati non compaiono date, nomi, numero di serie, testi o percorsi', async () => {
   const {target} = await published();
   const secrets = ['2026-12', '2026-11', SERIAL, DEVICE, TITLE, TEXT, ATTACHED, 'DATALOG', 'STR.EDF', 'nomeutente', 'resmed', 'Press.2s'];
