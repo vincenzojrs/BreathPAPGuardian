@@ -24,7 +24,22 @@ export function openPortable({dataDir,docker}){
   state:()=>json('GET','/api/status'),
   sources:()=>json('GET','/api/sources'),
   // expected: la revisione da cui parte la scrittura; il server rifiuta se l'archivio è andato avanti.
-  begin:async(size,expected)=>(await json('POST','/api/import',{expected,size})).operation,
+  // adopt: il caricamento di un'altra versione, ammesso anche con le modifiche bloccate.
+  begin:async(size,expected,adopt)=>(await json('POST','/api/import',{expected,size,adopt})).operation,
+  folder:{
+   info:()=>json('GET','/api/folder'),
+   choose:()=>json('POST','/api/folder/choose',{}),
+   connect:header=>json('POST','/api/folder/connect',{header}),
+   read:async(path,candidate)=>new Uint8Array(await (await api('GET','/api/folder/file?'+new URLSearchParams({path,...(candidate&&{candidate:1})}))).arrayBuffer()),
+   write:(path,bytes)=>api('PUT','/api/folder/file?'+new URLSearchParams({path}),bytes),
+   list:()=>json('GET','/api/folder/list'),
+   parents:found=>json('POST','/api/folder/parents',found),
+   published:(base,changes)=>json('POST','/api/folder/published',{base,changes}),
+   block:blocked=>json('POST','/api/folder/blocked',{blocked}),
+   have:()=>json('GET','/api/folder/have'),
+   media:(sha256,blob)=>api('PUT',`/api/media/${sha256}`,blob),
+   adopt:(operation,request)=>json('POST',`/api/import/${operation}/adopt`,request)
+  },
   // I giorni del file partono con la conclusione: in un indirizzo lo STR non ci starebbe.
   save:(operation,{path,name,sha256,reader,imported},bytes)=>api('PUT',source(operation,{path,name,sha256,reader,imported}),bytes),
   load:async(operation,path,signal,range)=>(await api('GET',source(operation,{path,...range}),undefined,signal)).arrayBuffer(),
