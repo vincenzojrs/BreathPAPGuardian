@@ -10,7 +10,11 @@ const size=bytes=>`${Math.max(1,Math.ceil(bytes/1e6)).toLocaleString('it-IT')} M
 const element=(name,text)=>{const found=document.createElement(name);found.textContent=text;return found;};
 const nightsText=n=>n===1?'1 notte':`${n} notti`;
 // Il file provvisorio dello ZIP (app/backup-worker.js).
-const dropZip=()=>navigator.storage.getDirectory().then(directory=>directory.removeEntry('backup.zip')).catch(()=>{});
+// Si toglie solo se nessuna scheda ne sta mostrando il collegamento.
+const ZIP_LOCK='sleep-guardian:zip';
+const dropZip=()=>navigator.locks.request(ZIP_LOCK,{ifAvailable:true},async lock=>{
+ if(lock)await (await navigator.storage.getDirectory()).removeEntry('backup.zip');
+}).catch(()=>{});
 
 export async function createBackupPanel({archive,busy,done,failed}){
  const panel=$('backup');
@@ -19,13 +23,15 @@ export async function createBackupPanel({archive,busy,done,failed}){
  // Con il server sul Mac si scrive in una cartella; altrove in un file ZIP.
  const toFolder=!!picker&&!docker;
  // worker: un lavoro in corso. form: c'è un modulo aperto, niente lo ridisegna.
- let worker=null,form=false;
+ let worker=null,form=false,target=null;
  await dropZip();
 
  const say=text=>$('backup-status').textContent=text;
  const clear=()=>{for(const id of ['backup-actions','backup-versions','backup-missing'])$(id).replaceChildren();};
  const actions=(...list)=>$('backup-actions').replaceChildren(...list.filter(Boolean));
  const back=()=>button('Annulla',render);
+ let release=()=>{};
+ const holdZip=()=>navigator.locks.request(ZIP_LOCK,{mode:'shared'},()=>new Promise(resolve=>{release=resolve;}));
  const free=async()=>{
   if(archive.folder)return (await state()).free;
   const {quota,usage}=await navigator.storage.estimate();
@@ -36,7 +42,7 @@ export async function createBackupPanel({archive,busy,done,failed}){
 
  async function render(){
   if(worker)return;
-  clear();form=false;
+  release();clear();form=false;
   let data;
   try{data=await archive.getRevision()>0;}catch(e){return say(e.message);}
   say(data?'Il ripristino vale solo per un archivio vuoto: per provarlo usa un altro profilo del browser, o sul Mac un\'altra cartella dati (--data-dir).'
@@ -85,8 +91,12 @@ export async function createBackupPanel({archive,busy,done,failed}){
     say('Scegli la cartella del backup nella finestra del Mac.');
     const chosen=await archive.backup.choose();
     if(!chosen.folder)return render();
-    available=chosen.free;
-   }else available=await free();
+    available=chosen.free;target=chosen.folder;
+   }else{
+    // Lo ZIP si prepara nel browser, anche quando l'archivio sta sul server (Docker).
+    const {quota,usage}=await navigator.storage.estimate();
+    available=quota-usage;
+   }
    clear();
    say(`${toFolder?'Backup nella cartella scelta.':'Backup in un file ZIP da scaricare.'} ${room(await archive.backup.estimate(),available)}`);
    actions(button('Avvia il backup',withKey),back());
@@ -103,13 +113,14 @@ export async function createBackupPanel({archive,busy,done,failed}){
 
  async function create(header){
   try{
-   await dropZip();
-   const found=await call({action:'create',header,zip:!toFolder},'Backup in corso.');
+   release();await dropZip();
+   const found=await call({action:'create',header,zip:!toFolder,folder:target},'Backup in corso.');
    const text=`Backup completato: ${nightsText(found.nights)}.`;
    await done(text);
    form=true;say(text);
    $('backup-missing').replaceChildren(...found.missing.map(m=>element('li',`Perso e non nel backup: ${m.path}. ${m.message}`)));
    if(found.file){
+    holdZip();
     const link=element('a','Scarica il file ZIP');
     link.href=URL.createObjectURL(found.file);link.download=`sleep-guardian-backup-${new Date().toISOString().slice(0,10)}.zip`;
     actions(link,button('Chiudi',render));link.click();
@@ -138,7 +149,7 @@ export async function createBackupPanel({archive,busy,done,failed}){
    form=true;say(found.length?'Scegli la versione da ripristinare.':'Nel backup non c\'è nessuna versione.');
    $('backup-versions').replaceChildren(...found.map(version=>{
     if(version.broken)return element('li',`${version.created?`Versione del ${when(version.created)}`:'Versione illeggibile'}: incompleta, non si può ripristinare.`);
-    const item=element('li',`${when(version.created)}, ${nightsText(version.nights.length)}, ${version.notes} note. ${room(version.size,available)} `);
+    const item=element('li',`${when(version.created)}, ${nightsText(version.nights.length)}, ${version.notes} note. ${room(version.size+(archive.folder?0:version.originals),available)} `);
     item.append(button('Ripristina questa versione',()=>restore(files,version.name)));
     return item;
    }));

@@ -251,6 +251,9 @@ class Store:
                     (self.sources / sha256).unlink()
                 except FileNotFoundError:
                     pass
+        # In un archivio vuoto gli allegati sono solo di un ripristino interrotto.
+        if not self.revision(db):
+            self.remove_unused(db, [file.name for file in self.media.iterdir() if file.is_file()])
 
     def status(self):
         with self.transaction() as db:
@@ -417,9 +420,6 @@ class Store:
             # Solo l'operazione ancora aperta: quelle concluse o superate non si toccano.
             if db.execute('SELECT 1 FROM pending WHERE operation = ?', (operation,)).fetchone():
                 self.forget(db, operation)
-            # In un archivio vuoto gli allegati sono solo di un ripristino interrotto.
-            if not self.revision(db):
-                self.remove_unused(db, [file.name for file in self.media.iterdir() if file.is_file()])
 
     # La cartella sincronizzata (ADR 0006). Il server sposta byte: non li interpreta.
     def publication(self, db=None):
@@ -829,6 +829,9 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length') or 0)
             media = urlsplit(self.path).path.startswith('/api/media/')
             limit = (MEDIA_LIMIT if media else SOURCE_LIMIT) if self.command == 'PUT' else JSON_LIMIT
+            # Il caricamento di una versione porta le tabelle di anni in una richiesta sola.
+            if urlsplit(self.path).path.endswith('/adopt'):
+                limit = SOURCE_LIMIT
             if not 0 <= length <= limit:
                 self.close_connection = True
                 return self.json({'code': 'TOO_LARGE', 'message': 'Richiesta troppo grande.'}, 413)

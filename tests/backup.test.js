@@ -145,3 +145,29 @@ test('lo spazio richiesto conta ogni file una volta', async () => {
   const needed = await B.estimate(data.backend);
   assert.ok(needed >= data.original.length + data.photo.length && needed < data.original.length + data.photo.length * 2, String(needed));
 });
+
+test('un file che non si legge segna solo la sua versione', async () => {
+  const data = source(), keys = await S.createKeys(), io = disk();
+  const first = await backup(data, keys, io);
+  data.notes[0].text = 'nuova';
+  const second = await backup(data, keys, io);
+  const files = [...io.files].map(([path, bytes]) => ({path, file: path === 'revisions/' + first.name
+    ? {arrayBuffer: async () => { throw new DOMException('guasto', 'NotReadableError'); }} : new Blob([bytes])}));
+  const found = await B.versions(await B.openSource(files), keys.master);
+  assert.deepEqual(found.map(v => [v.name, !!v.broken]), [[second.name, false], [first.name, true]]);
+});
+
+test('un blocco o una versione che il disco non riesce a leggere non ferma i backup successivi', async () => {
+  const data = source(), keys = await S.createKeys(), io = disk();
+  const first = await backup(data, keys, io);
+  const bad = new Set([blocks(io)[0], 'revisions/' + first.name]), read = io.read, write = io.write;
+  io.read = async path => { if (bad.has(path)) throw Object.assign(Error('EIO'), {code: 'SERVER'}); return read(path); };
+  io.write = async (path, bytes) => { await write(path, bytes); bad.delete(path); };
+  const {name} = await backup(data, keys, io);
+  assert.equal(bad.has(blocks(io)[0]), false);
+  const version = await P.publishedBackend(io, keys.master, name);
+  assert.equal(sha(Buffer.from(await version.load('a', 'DATALOG/20261219/A.EDF'))), sha(data.original));
+  // Un errore sul puntatore resta un errore.
+  bad.add('latest');
+  await assert.rejects(backup(data, keys, io), code('SERVER'));
+});

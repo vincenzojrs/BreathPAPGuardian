@@ -59,6 +59,8 @@ export async function openArchive(name='sleep-guardian'){
   await finished;
  }
  const restore={
+  // La transazione finale riscrive gli originali sotto il loro percorso: per un momento occupano il doppio.
+  twice:true,
   async media(sha256,blob,operation){
    const tx=db.transaction(['meta','media'],'readwrite'),finished=done(tx),meta=tx.objectStore('meta');
    const open=await result(meta.get('pending'));

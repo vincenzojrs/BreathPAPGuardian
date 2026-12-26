@@ -12,12 +12,14 @@ const text=bytes=>new TextDecoder().decode(bytes);
 // La cartella di destinazione. Un blocco vale solo se si rilegge e si autentica: un disco si rovina senza dirlo.
 export async function folderTarget(io,{header,master}){
  const seal=await openSeal(header,master),good=new Set();
+ // Un blocco o una versione che il disco non restituisce si riscrive. Intestazione e puntatore no: lì ci si ferma.
+ const read=path=>io.read(path).catch(e=>{if(e.code==='SERVER'&&/^(blocks|revisions)\//.test(path))return null;throw e;});
  return {
-  read:io.read,empty:io.empty,
+  read,empty:io.empty,
   async write(path,bytes){await io.write(path,bytes);if(path.startsWith('blocks/'))good.add(path);},
   async has(path){
    if(good.has(path))return true;
-   const found=await io.read(path);
+   const found=await read(path);
    if(!found)return false;
    try{await seal.open(BLOCK,path.split('/').at(-1),found);}
    catch(e){if(e.code!=='DAMAGED')throw e;return false;}
@@ -54,7 +56,12 @@ export async function openSource(files){
  return {
   has:path=>held.has(path),
   names:()=>[...held.keys()].filter(path=>path.startsWith('revisions/')).map(path=>path.slice(10)),
-  read:async path=>held.has(path)?new Uint8Array(await held.get(path).arrayBuffer()):null
+  async read(path){
+   if(!held.has(path))return null;
+   // Ogni errore di lettura, del disco o dello ZIP, vale come file guasto: ferma solo ciò che lo usa.
+   try{return new Uint8Array(await held.get(path).arrayBuffer());}
+   catch{throw fail('DAMAGED','Un file del backup non si legge.');}
+  }
  };
 }
 
@@ -68,7 +75,7 @@ export async function versions(source,master){
   try{
    const {tables,media,blocks}=await contents(source,master,name);
    const {created,nights,notes}=await summary(source,master,name);
-   found.push({name,created,nights,notes:notes.length,size:size([...tables.sources,...media]),broken:!blocks.every(block=>source.has(blockPath(block)))});
+   found.push({name,created,nights,notes:notes.length,size:size([...tables.sources,...media]),originals:size(tables.sources),broken:!blocks.every(block=>source.has(blockPath(block)))});
   }catch(e){
    if(!['MISSING','DAMAGED'].includes(e.code))throw e;
    found.push({name,broken:true});
@@ -83,7 +90,8 @@ export async function restore(backend,{header,master},source,name,options){
  const found=await contents(source,master,name);
  if(!found.blocks.every(block=>source.has(blockPath(block))))throw fail('MISSING','Nel backup manca un file di questa versione: non si ripristina niente.');
  await fill(backend,found,{have:{sources:[],media:[]},media:backend.restore.media,
-  adopt:(operation,request)=>backend.restore.adopt(operation,{...request,header,base:null,changes:0,blocks:[]})},0,options);
+  adopt:(operation,request)=>backend.restore.adopt(operation,{...request,header,base:null,changes:0,blocks:[]})},0,
+  {...options,extra:backend.restore.twice?size(found.tables.sources):0});
 }
 
 // Scrive una versione in più nella destinazione. Torna il suo nome, le notti e i file già persi.

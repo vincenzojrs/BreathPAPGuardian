@@ -880,3 +880,16 @@ test('un ripristino scartato non lascia allegati; spazio e arresti non lasciano 
   }, options);
   await withServer(async fourth => assert.deepEqual((await catalog(fourth)).map(n => n.key), ['2026-12-21']), options);
 }));
+
+test('un ripristino abbandonato non lascia allegati al successivo', () => withFolder(async (server, {data}) => {
+  await call(server, 'POST', '/api/import', {body: {expected: 0, size: 1, adopt: true}});
+  await call(server, 'PUT', `/api/media/${sha(PHOTO)}`, {body: PHOTO});
+  await begin(server, {expected: 0, size: 1});
+  assert.deepEqual(fs.readdirSync(path.join(data, 'media')), []);
+}));
+
+test('le tabelle di molti anni stanno nella richiesta di ripristino', () => withFolder(async server => {
+  const long = RESTORE();
+  long.tables.catalog[0].note = 'x'.repeat(65 * 1024 * 1024);
+  assert.equal((await adopt(server, long, 0)).status, 200);
+}));

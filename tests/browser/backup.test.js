@@ -79,6 +79,8 @@ const prepare = (page, {zip, recovery}) => page.evaluate(async ([zip, recovery])
   const source = await M.openSource([{path: 'b.zip', file}]);
   const header = JSON.parse(new TextDecoder().decode(await source.read('archive.json')));
   window.header = header;
+  window.source = source;
+  window.recovery = recovery;
   window.restore = async ({key = recovery, damage, abort, meanwhile} = {}) => {
     try {
       const master = await M.unlock(header, key), [version] = await window.archive.backup.versions(master, source);
@@ -382,4 +384,71 @@ test('se il browser nega il file privato la pagina parte lo stesso', async () =>
     await page.getByRole('button', {name: 'Conferma'}).click();
     await page.locator('#backup-status').filter({hasText: 'finestra privata'}).waitFor({timeout: 20000});
   } finally { await context.close(); }
+});
+
+test('una cartella scelta da un\'altra scheda non prende il posto di quella mostrata', async () => {
+  const a = await mac();
+  try {
+    await seed(a.page);
+    await a.reload();
+    const first = a.choose();
+    await press(a, 'Crea backup');
+    await says(a, '#backup-status', 'Spazio richiesto');
+    const second = a.choose();
+    await a.page.evaluate(async () => { await window.archive.backup.choose(); });
+    await press(a, 'Avvia il backup');
+    await confirmKey(a);
+    await says(a, '#backup-status', 'cambiata');
+    assert.deepEqual([files(first), files(second)], [[], []]);
+  } finally { await a.close(); }
+});
+
+test('per lo ZIP conta lo spazio del browser, non quello del server', async () => {
+  const a = await mac({wrapper: 'import shutil\nshutil.which=lambda *a,**k:None'});
+  try {
+    await seed(a.page);
+    await a.page.addInitScript(() => { navigator.storage.estimate = async () => ({quota: 1000, usage: 0}); });
+    await a.reload();
+    await press(a, 'Crea backup');
+    await says(a, '#backup-status', 'Libero: 1 MB');
+  } finally { await a.close(); }
+});
+
+test('nel browser il ripristino conta due volte gli originali e si ferma prima di copiare', async () => {
+  const from = await BACKENDS.browser(browser), to = await BACKENDS.browser(browser);
+  try {
+    const first = await open(from);
+    await seed(first);
+    const originals = await first.evaluate(async () => { const found = await (await import('/archive/browser.js')).openArchive(); return (await found.backup.estimate()); });
+    const second = await open(to);
+    await prepare(second, await pack(first));
+    await second.evaluate(async () => {
+      const [version] = await window.archive.backup.versions(await M.unlock(window.header, window.recovery), window.source);
+      navigator.storage.estimate = async () => ({quota: version.size + version.originals / 2, usage: 0});
+      window.puts = 0;
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) { if (this.name !== 'meta') window.puts++; return put.apply(this, args); };
+    });
+    assert.ok(originals);
+    assert.equal(await restore(second), 'NO_SPACE');
+    assert.equal(await second.evaluate(() => window.puts), 0);
+  } finally { await from.close(); await to.close(); }
+});
+
+test('una seconda scheda non cancella lo ZIP pronto da scaricare', async () => {
+  const a = await web();
+  try {
+    await seed(a.page);
+    await a.page.reload();
+    await a.page.locator('#folder:enabled').waitFor();
+    await press(a, 'Crea backup');
+    await press(a, 'Avvia il backup');
+    await confirmKey(a);
+    await says(a, '#backup-status', 'Backup completato');
+    const other = await a.page.context().newPage();
+    await other.goto(ORIGIN + '/app/');
+    await other.locator('#folder:enabled').waitFor();
+    const size = await a.page.evaluate(async () => (await (await fetch(document.querySelector('#backup-actions a').href)).blob()).size);
+    assert.ok(size > 0);
+  } finally { await a.close(); }
 });

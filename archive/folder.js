@@ -123,11 +123,12 @@ export async function contents(source,master,name){
 
 // Copia i file di una versione, verificati, e la fa adottare dall'archivio locale: tutta o niente.
 // io: {have: ciò che c'è già, media(sha256, blob, operazione), adopt(operazione, richiesta)}.
-export async function fill(backend,{version,tables,media},io,revision,{onProgress,signal}={}){
+// extra: lo spazio che serve oltre ai file copiati.
+export async function fill(backend,{version,tables,media},io,revision,{onProgress,signal,extra=0}={}){
  const wanted=new Map();
  for(const row of tables.sources)if(row.chunks&&!io.have.sources.includes(row.sha256))wanted.set(row.sha256,{row,kind:'source'});
  for(const item of media)if(item.chunks&&!io.have.media.includes(item.sha256))wanted.set('m'+item.sha256,{row:item,kind:'media'});
- const operation=await backend.begin([...wanted.values()].reduce((sum,{row})=>sum+row.size,0),revision,true);
+ const operation=await backend.begin([...wanted.values()].reduce((sum,{row})=>sum+row.size,extra),revision,true);
  try{
   let done=0;
   for(const {row,kind} of wanted.values()){

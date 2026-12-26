@@ -406,9 +406,11 @@ export function createArchive(backend){
  const backup={
   header:backend.keys,
   connect:header=>writing(()=>backend.setKeys(header)),
-  choose:backend.backup?.choose,info:backend.backup?.info,
+  choose:backend.backup&&(()=>writing(backend.backup.choose)),info:backend.backup?.info,
   estimate:()=>backups.estimate(backend),
-  create:(keys,sink,options)=>writing(async()=>{
+  // folder: quella mostrata all'utente. Un'altra scheda può averne scelta un'altra.
+  create:(keys,sink,{folder,...options}={})=>writing(async()=>{
+   if(folder&&(await backend.backup.info()).folder!==folder)throw fail('CONFLICT','La cartella del backup è cambiata nel frattempo: ricomincia.');
    if(!sink)return backups.createBackup(backend,keys,await backups.folderTarget(backend.backup,keys),options);
    const writer=zipWriter(sink),found=await backups.createBackup(backend,keys,backups.zipTarget(writer),options);
    await writer.finish();

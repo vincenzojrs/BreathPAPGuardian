@@ -32,7 +32,7 @@ async function zipped(create){
  return {...found,file:await handle.getFile()};
 }
 
-onmessage=async({data:{cancel,action,header,files,name,zip}})=>{
+onmessage=async({data:{cancel,action,header,files,name,zip,folder}})=>{
  if(cancel)return controller.abort();
  controller=new AbortController();
  const options={signal:controller.signal,onProgress:progress=>postMessage({progress})};
@@ -44,7 +44,7 @@ onmessage=async({data:{cancel,action,header,files,name,zip}})=>{
   if(!master)throw Object.assign(Error('Serve la chiave di recupero.'),{code:'LOCKED'});
   let result;
   if(action==='create'){
-   const keys={header,master},create=sink=>archive.backup.create(keys,sink,options);
+   const keys={header,master},create=sink=>archive.backup.create(keys,sink,{...options,folder});
    result=zip?await zipped(create):await create();
   }else if(action==='versions')result={versions:await archive.backup.versions(master,source)};
   else{await archive.backup.restore(header,master,source,name,options);result={};}
