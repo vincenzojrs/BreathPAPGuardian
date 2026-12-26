@@ -3,6 +3,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const {createHash} = require('node:crypto');
 const S = require('../tests/synthetic/signals.js');
 const {writeEVE} = require('../tests/synthetic/edf.js');
 const {writePolar} = require('../tests/synthetic/polar.js');
@@ -34,11 +35,13 @@ function generate(dir, nights, {seconds = 28800} = {}) {
   });
   const first = catalog[0].segments[0].start - 10 * 3600000;
   write('pap/STR.edf', summaryFile(first, catalog.map(() => seconds / 60)));
-  // Binario solo di prova, per i carichi: il formato dei sensori è nell'ADR 0004 e il binario arriva con SG-24.
+  // EMG a 1 kHz dell'ultima notte, nel formato di scambio (ADR 0004).
   const {key, segments: [{start}]} = catalog.at(-1);
-  const emg = Int16Array.from({length: seconds * 1000}, (_, i) => S.sample(nights - 1, 'emg', i));
-  write(`emg/${key}.i16`, Buffer.from(emg.buffer));
-  write(`emg/${key}.json`, JSON.stringify({start_ms: start, rate_hz: 1000, type: 'int16le'}));
+  const emg = Buffer.from(Int16Array.from({length: seconds * 1000}, (_, i) => S.sample(nights - 1, 'emg', i)).buffer);
+  write(`emg/${key}/emg.i16`, emg);
+  write(`emg/${key}/manifest.json`, JSON.stringify({format: 'sleep-guardian-sensor', version: 1, id: 'emg-' + key, time_zone: 'Europe/Rome',
+    channels: [{id: 'emg', name: 'EMG', unit: 'µV', kind: 'regular', dtype: 'int16', rate: {num: 1000, den: 1},
+      files: [{path: 'emg.i16', sha256: createHash('sha256').update(emg).digest('hex'), start_unix_ns: String(BigInt(start - 3600000) * 1000000n), count: seconds * 1000}]}]}));
 }
 
 module.exports = {generate};

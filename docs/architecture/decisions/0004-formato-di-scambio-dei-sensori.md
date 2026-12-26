@@ -13,7 +13,7 @@ Chi costruisce un sensore deve sapere cosa scrivere e poterlo controllare. Esist
 
 - Solo il formato con manifest: il logger richiederebbe una conversione a ogni notte.
 - Solo il CSV del logger: un altro produttore non avrebbe un contratto.
-- Binario subito: serve per frequenze alte, rinviato a SG-24.
+- Binario subito: serve per frequenze alte, aggiunto con SG-24.
 
 ## Scelta
 
@@ -89,7 +89,8 @@ Il logger funziona com'è, e chi arriva dopo ha un contratto controllabile. L'in
 
 ## Conseguenze
 
-- Le registrazioni portano l'archivio al formato 7, lo scarto a mano al formato 8.
+- Le registrazioni portano l'archivio al formato 7, lo scarto a mano al formato 8, i canali regolari al formato 9.
+- L'originale di un canale regolare si conserva a blocchi compressi da 65.536 campioni, con un riassunto ogni 128 per la vista larga.
 - Gli originali si conservano compressi senza perdita; i campioni indicizzati si possono rigenerare da quelli.
 
 ## Test
