@@ -7,6 +7,7 @@ import {createGlasgow} from './glasgow.js';
 import {createPolarImport} from './polar.js';
 import {createSensorImport} from './sensors.js';
 import {createFolderPanel} from './folder.js';
+import {createBackupPanel} from './backup.js';
 import {number,duration,unitName} from './format.js';
 
 const $=id=>document.getElementById(id);
@@ -66,14 +67,14 @@ async function main(){
  $('where').textContent=archive.where;
  await show(archive);
  // Una scrittura per volta: i calcoli in sottofondo si fermano e ripartono dopo.
- const writable=value=>{$('folder').disabled=$('night-exclude').disabled=$('excluded').disabled=!value;polar.disabled(!value);sensors.disabled(!value);synced.disabled(!value);};
+ const writable=value=>{$('folder').disabled=$('night-exclude').disabled=$('excluded').disabled=!value;polar.disabled(!value);sensors.disabled(!value);synced.disabled(!value);backup.disabled(!value);};
  // La cartella sincronizzata si ferma durante le altre scritture, e riprende da sé.
  const busy=()=>{writable(false);excluded([]);trend.stop();glasgow.stop();synced.stop();};
  const free=()=>{writable(true);synced.resume();};
  const failed=text=>{status(text);trend.resume();glasgow.resume();free();};
  const importing={run,status,busy,failed,async done(text){await show(archive);status(text);free();}};
  const polar=createPolarImport(importing),sensors=createSensorImport(importing);
- const synced=await createFolderPanel({archive,...importing});
+ const synced=await createFolderPanel({archive,...importing}),backup=await createBackupPanel({archive,...importing});
  const write=async(run,done)=>{
   busy();
   try{await run();await show(archive);status(done);}

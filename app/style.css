@@ -34,7 +34,7 @@ summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 #note-list > li { margin-top: calc(var(--space) * 2); }
 #sensor-channels th, #sensor-channels td { text-align: left; vertical-align: top; white-space: normal; }
 .note-text { white-space: pre-wrap; }
-#sync-recovery { font-size: 1.1em; user-select: all; }
+.recovery { font-size: 1.1em; user-select: all; }
 #note-list img, #note-list video { display: block; max-width: min(100%, 30rem); }
 #note-dialog { width: min(32rem, 90vw); }
 #note-fields { border: 0; padding: 0; margin: 0; min-width: 0; }

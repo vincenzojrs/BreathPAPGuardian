@@ -796,7 +796,8 @@ class Handler(BaseHTTPRequestHandler):
         if command == 'POST' and path == '/api/import':
             request = self.request_json()
             return self.json(self.store.begin(request['expected'], request['size'], bool(request.get('adopt'))))
-        match = re.fullmatch(r'/api/import/([0-9a-f]{32})(/source|/commit|/adopt)?', path)
+        # Le righe di un backup fatto nel browser hanno identificativi con i trattini.
+        match = re.fullmatch(r'/api/import/([0-9a-f-]{32,36})(/source|/commit|/adopt)?', path)
         if match:
             operation, part = match.groups()
             if command == 'PUT' and part == '/source':

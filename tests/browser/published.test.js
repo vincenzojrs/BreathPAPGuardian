@@ -4,59 +4,22 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
-const {ORIGIN, newContext, encode, BACKENDS} = require('./helpers.js');
-const {sampleNight} = require('../synthetic/sample-night.js');
-const {writePolar} = require('../synthetic/polar.js');
-const {writeRegular} = require('../synthetic/sensor.js');
-const {markers} = require('../synthetic/media.js');
+const {ORIGIN, newContext, BACKENDS, NIGHT, look, seed} = require('./helpers.js');
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
-const T0 = Date.UTC(2026, 11, 20, 22), NIGHT = '2026-12-20';
-
-// Ciò che si vede dell'archivio aperto in window.archive.
-const look = page => page.evaluate(async ([T0, N]) => {
-  const a = window.archive, [note] = await a.getAnnotations(N);
-  const window_ = label => a.getSignalWindow(N, label, T0, T0 + 20000, 100000);
-  return JSON.stringify({
-    nights: await a.listNights(), trend: await a.getTrend({}, ['usage', 'apnea', 'mean:Press.2s', 'polar:hr']),
-    night: await a.getNight(N), settings: await a.getSettings(N), glasgow: await a.getGlasgow(),
-    flow: await window_('Flow.40ms'), ecg: await window_('polar:ecg'), emg: await window_('sensor:mV:EMG massetere'),
-    excluded: await a.getExcluded(), note,
-    media: Array.from(new Uint8Array(await (await a.loadMedia(note.media[0])).arrayBuffer())),
-  });
-}, [T0, NIGHT]);
-
-// Importa la notte campione con fascia, sensore, nota e una notte esclusa, e la cifra. Torna i file e la chiave.
+// Cifra l'archivio di partenza. Torna i file e la chiave.
 async function first(env) {
-  const page = await env.context.newPage();
-  await page.goto(env.origin + env.blank);
-  const photo = markers()[0].media[0];
-  const data = {
-    sd: encode(sampleNight().filter(f => f.path.endsWith('.edf'))),
-    band: encode(writePolar({night: 0, start: T0 - 3600000, fragments: 2, fragmentSeconds: 60, timeZone: 'Europe/Rome'})),
-    emg: encode(writeRegular({start: T0 - 3600000, seconds: 30})),
-    photo: {name: photo.name, type: photo.type, data: photo.data.toString('base64')},
-  };
-  const published = await page.evaluate(async ([module, data, T0, N]) => {
-    const {openArchive} = await import(module), {createKeys} = await import('/archive/seal.js');
-    const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
-    const files = list => list.map(f => new File([bytes(f.data)], f.path.split('/').at(-1)));
-    const a = window.archive = await openArchive();
-    await a.importSources(data.sd.map(f => ({path: f.path, file: new File([bytes(f.data)], f.path.split('/').at(-1))})));
-    await a.importPolar(files(data.band), {zone: 'Europe/Rome', night: N});
-    await a.importSensor(files(data.emg), {night: N});
-    await a.analyzeGlasgow(() => {});
-    await a.saveAnnotation({id: crypto.randomUUID(), night: N, start: T0 + 60000, end: T0 + 90000, title: 'Sintetico', text: 'Nota.',
-      media: [new File([bytes(data.photo.data)], data.photo.name, {type: data.photo.type})]}, 0);
-    await a.excludeNight('2026-12-19');
+  const page = await seed(env);
+  const published = await page.evaluate(async () => {
+    const {createKeys} = await import('/archive/seal.js');
     const stored = new Map(), keys = await createKeys();
-    await a.exportArchive({write: async (path, b) => { stored.set(path, b); }, read: async path => stored.get(path) ?? null}, keys);
+    await window.archive.exportArchive({write: async (path, b) => { stored.set(path, b); }, read: async path => stored.get(path) ?? null}, keys);
     return {recovery: keys.recovery, id: keys.header.id,
       files: [...stored].map(([path, b]) => [path, btoa(Array.from(b, c => String.fromCharCode(c)).join(''))])};
-  }, [env.module, data, T0, NIGHT]);
+  });
   return {...published, seen: await look(page)};
 }
 

@@ -139,7 +139,7 @@ export async function createFolderPanel({archive,busy,done,failed}){
  async function create(){
   const keys=await createKeys();
   clear();form=true;say('Conserva questa chiave nel gestore di password o su carta, fuori dalla cartella. Senza, e senza questo Mac, i dati cifrati sono persi.');
-  const shown=element('code',keys.recovery);shown.id='sync-recovery';
+  const shown=element('code',keys.recovery);shown.id='sync-recovery';shown.className='recovery';
   const field=document.createElement('input');field.id='sync-key';field.size=72;field.autocomplete='off';field.spellcheck=false;
   const label=element('label','Riscrivila per conferma ');label.append(field);
   actions(shown,label,button('Conferma',async()=>{
@@ -167,7 +167,15 @@ export async function createFolderPanel({archive,busy,done,failed}){
    let header=null;
    try{header=JSON.parse(new TextDecoder().decode(await archive.folder.read('archive.json',true)));}
    catch(e){if(e.code!=='MISSING')throw e;}
+   // La chiave può averla creata intanto il backup.
+   info=await archive.folder.info();
    if(!header){
+    // Un archivio ha una chiave sola: quella del backup, se non c'è mai stata una cartella (ADR 0007).
+    if(chosen.empty&&info.header&&!info.folder){
+     const same=()=>archive.folder.connect(info.header);
+     if(await loadKey(info.header.id)){await same();return connected();}
+     return ask(info.header,same);
+    }
     if(chosen.empty)return create();
     form=false;say('La cartella non è vuota e non contiene un archivio: scegline una vuota.');return;
    }
