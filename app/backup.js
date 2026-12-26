@@ -30,8 +30,14 @@ export async function createBackupPanel({archive,busy,done,failed}){
  const clear=()=>{for(const id of ['backup-actions','backup-versions','backup-missing'])$(id).replaceChildren();};
  const actions=(...list)=>$('backup-actions').replaceChildren(...list.filter(Boolean));
  const back=()=>button('Annulla',render);
- let release=()=>{};
- const holdZip=()=>navigator.locks.request(ZIP_LOCK,{mode:'shared'},()=>new Promise(resolve=>{release=resolve;}));
+ // Lo ZIP è uno solo: chi lo prepara lo tiene finché ne mostra il collegamento.
+ let release=async()=>{};
+ const takeZip=()=>new Promise(resolve=>{
+  const held=navigator.locks.request(ZIP_LOCK,{ifAvailable:true},lock=>{
+   if(!lock)return resolve(false);
+   return new Promise(done=>{release=()=>{done();return held;};resolve(true);});
+  });
+ });
  const free=async()=>{
   if(archive.folder)return (await state()).free;
   const {quota,usage}=await navigator.storage.estimate();
@@ -79,6 +85,7 @@ export async function createBackupPanel({archive,busy,done,failed}){
 
  // Dopo un errore o un annullamento: il messaggio resta nel riquadro, con il modo di ricominciare.
  function stopped(e){
+  release();
   const text=e.code==='STOPPED'?'Annullato: niente è cambiato.':e.message;
   failed(text);form=true;say(text);actions(button('Chiudi',render));
  }
@@ -113,14 +120,14 @@ export async function createBackupPanel({archive,busy,done,failed}){
 
  async function create(header){
   try{
-   release();await dropZip();
+   await release();
+   if(!toFolder&&!await takeZip())throw Error('C\'è già un file ZIP pronto in un\'altra scheda: chiudilo lì e riprova.');
    const found=await call({action:'create',header,zip:!toFolder,folder:target},'Backup in corso.');
    const text=`Backup completato: ${nightsText(found.nights)}.`;
    await done(text);
    form=true;say(text);
    $('backup-missing').replaceChildren(...found.missing.map(m=>element('li',`Perso e non nel backup: ${m.path}. ${m.message}`)));
    if(found.file){
-    holdZip();
     const link=element('a','Scarica il file ZIP');
     link.href=URL.createObjectURL(found.file);link.download=`sleep-guardian-backup-${new Date().toISOString().slice(0,10)}.zip`;
     actions(link,button('Chiudi',render));link.click();

@@ -410,8 +410,14 @@ export function createArchive(backend){
   estimate:()=>backups.estimate(backend),
   // folder: quella mostrata all'utente. Un'altra scheda può averne scelta un'altra.
   create:(keys,sink,{folder,...options}={})=>writing(async()=>{
-   if(folder&&(await backend.backup.info()).folder!==folder)throw fail('CONFLICT','La cartella del backup è cambiata nel frattempo: ricomincia.');
-   if(!sink)return backups.createBackup(backend,keys,await backups.folderTarget(backend.backup,keys),options);
+   // Anche alla fine: una finestra di scelta rimasta aperta risponde senza il lucchetto.
+   const same=async()=>{if(folder&&(await backend.backup.info()).folder!==folder)throw fail('CONFLICT','La cartella del backup è cambiata nel frattempo: ricomincia.');};
+   await same();
+   if(!sink){
+    const found=await backups.createBackup(backend,keys,await backups.folderTarget(backend.backup,keys),options);
+    await same();
+    return found;
+   }
    const writer=zipWriter(sink),found=await backups.createBackup(backend,keys,backups.zipTarget(writer),options);
    await writer.finish();
    return found;

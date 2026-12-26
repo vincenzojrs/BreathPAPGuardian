@@ -590,8 +590,11 @@ class Store:
         with self.transaction() as db:
             # Quelli di un caricamento interrotto spariscono al prossimo inizio: non contano.
             rows = db.execute('SELECT DISTINCT sha256, size FROM sources WHERE operation NOT IN (SELECT operation FROM pending)').fetchall()
+            revision = self.revision(db)
         sources = [sha256 for sha256, size in rows if (self.sources / sha256).is_file() and (self.sources / sha256).stat().st_size == size]
-        return {'sources': sorted(sources), 'media': sorted(file.name for file in self.media.iterdir() if HEX.fullmatch(file.name))}
+        # In un archivio vuoto gli allegati rimasti spariscono al prossimo inizio: non contano.
+        media = [file.name for file in self.media.iterdir() if HEX.fullmatch(file.name)] if revision else []
+        return {'sources': sorted(sources), 'media': sorted(media)}
 
     def adopt(self, operation, request):
         """La versione di un altro Mac sostituisce l'archivio: tutta o niente."""

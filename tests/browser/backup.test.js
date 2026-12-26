@@ -448,7 +448,47 @@ test('una seconda scheda non cancella lo ZIP pronto da scaricare', async () => {
     const other = await a.page.context().newPage();
     await other.goto(ORIGIN + '/app/');
     await other.locator('#folder:enabled').waitFor();
-    const size = await a.page.evaluate(async () => (await (await fetch(document.querySelector('#backup-actions a').href)).blob()).size);
-    assert.ok(size > 0);
+    const size = () => a.page.evaluate(async () => (await (await fetch(document.querySelector('#backup-actions a').href)).blob()).size);
+    assert.ok(await size() > 0);
+    // Né lo riscrive: lo dice, e il primo resta scaricabile. Chiuso quello, si può.
+    const b = {page: other};
+    await press(b, 'Crea backup');
+    await press(b, 'Avvia il backup');
+    await says(b, '#backup-status', 'un\'altra scheda');
+    assert.ok(await size() > 0);
+    await press(a, 'Chiudi');
+    await press(b, 'Chiudi');
+    await press(b, 'Crea backup');
+    await press(b, 'Avvia il backup');
+    await says(b, '#backup-status', 'Backup completato');
   } finally { await a.close(); }
+});
+
+test('una cartella cambiata mentre si copia: il backup non risulta riuscito', async () => {
+  const env = await BACKENDS.portatile(browser);
+  try {
+    const pick = path.join(tempDir(), 'scelta'), first = fs.realpathSync(tempDir()), second = fs.realpathSync(tempDir());
+    await env.server.stop();
+    env.server = await startServer({dir: env.server.dir, wrapper: PICKER, env: {SG_PICK: pick}});
+    env.origin = env.server.origin;
+    const page = await open(env);
+    await seed(page);
+    fs.writeFileSync(pick, first);
+    await page.evaluate(() => window.archive.backup.choose());
+    await page.exposeFunction('other', () => fs.writeFileSync(pick, second));
+    // Una finestra rimasta aperta da una pagina ricaricata: risponde senza il lucchetto.
+    const code = await page.evaluate(async folder => {
+      let changed = false;
+      try {
+        await window.archive.backup.create(await M.createKeys(), null, {folder, async onProgress() {
+          if (changed) return;
+          changed = true;
+          await window.other();
+          await fetch('/api/backup/choose', {method: 'POST', headers: {'X-Sleep-Guardian': '1'}, body: '{}'});
+        }});
+        return 'fatto';
+      } catch (e) { return e.code; }
+    }, first);
+    assert.equal(code, 'CONFLICT');
+  } finally { await env.close(); }
 });

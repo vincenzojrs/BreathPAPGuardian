@@ -893,3 +893,10 @@ test('le tabelle di molti anni stanno nella richiesta di ripristino', () => with
   long.tables.catalog[0].note = 'x'.repeat(65 * 1024 * 1024);
   assert.equal((await adopt(server, long, 0)).status, 200);
 }));
+
+test('in un archivio vuoto nessun allegato conta come già presente', () => withFolder(async server => {
+  await call(server, 'POST', '/api/import', {body: {expected: 0, size: 1, adopt: true}});
+  await call(server, 'PUT', `/api/media/${sha(PHOTO)}`, {body: PHOTO});
+  // Il prossimo inizio lo toglie: chi carica deve rimandarlo.
+  assert.deepEqual((await call(server, 'GET', '/api/folder/have')).json.media, []);
+}));
