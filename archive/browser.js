@@ -48,6 +48,8 @@ export async function openArchive(name='sleep-guardian'){
  };
  // Solo l'operazione ancora aperta: quelle concluse non si toccano.
  async function discard(operation){
+  // Senza resti gli originali non si aprono nemmeno: capita a ogni avvio.
+  if(!await pending())return;
   const tx=db.transaction(['meta','sources','media'],'readwrite'),finished=done(tx);
   const open=await result(tx.objectStore('meta').get('pending'));
   if(open&&(!operation||open.operation===operation)){
