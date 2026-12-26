@@ -200,3 +200,14 @@ test('le versioni sono in ordine di data, e un manifesto che non si legge si con
   const {versions, broken} = await B.versions(d.source, keys.master);
   assert.deepEqual([versions.map(v => v.name), broken], [[second.name, first.name], 1]);
 });
+
+test('da una cartella sincronizzata si recupera anche una versione non più attuale', async () => {
+  const {publish} = await import('../archive/published.js');
+  const keys = await S.createKeys(), a = full(), d = disk(), b = device();
+  const first = await publish(a.backend, keys, d.target), old = structuredClone(tables(a));
+  addNight(a, '21');
+  await publish(a.backend, keys, d.target, [first], {base: first});
+  assert.equal((await B.versions(d.source, keys.master)).versions.length, 2);
+  await B.restoreBackup(b.backend, d.source, keys.master, first);
+  assert.deepEqual(tables(b), old);
+});

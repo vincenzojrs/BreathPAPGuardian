@@ -881,3 +881,13 @@ test('un ripristino annullato o interrotto lascia l\'archivio vuoto, senza file'
   }, options);
   await withServer(async third => assert.deepEqual((await catalog(third)).map(n => n.key), ['2026-12-21']), options);
 }));
+
+test('disco del backup pieno: NO_SPACE e nessun file a metà', async () => {
+  const folder = tempDir(), pick = path.join(tempDir(), 'scelta');
+  fs.writeFileSync(pick, folder);
+  await withServer(async server => {
+    await chooseBackup(server);
+    assert.equal((await call(server, 'PUT', backupUrl('latest'), {body: DATA})).json.code, 'NO_SPACE');
+    assert.deepEqual(fs.readdirSync(folder), []);
+  }, {env: {SG_PICK: pick}, wrapper: PICKER + '\nimport errno\ndef full(fd): raise OSError(errno.ENOSPC,"pieno")\nos.fsync=full'});
+});
