@@ -287,7 +287,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
      link.href=url;link.download=file;link.click();
      setTimeout(()=>URL.revokeObjectURL(url),60000);
     }
-    note.textContent=`CSV ${blob?'pronto':'salvato'}: ${number(rows)} righe.`+(partial?' Attenzione: mancano dati di questa notte, il file è incompleto.':'');
+    note.textContent=`CSV ${blob?'pronto':'salvato'}: ${number(rows)} righe.`+(partial?' Attenzione: mancano dati di questo segnale, il file può essere incompleto.':'');
    }catch(e){
     note.textContent=stop.signal.aborted?'Esportazione annullata.':!signal.aborted?`CSV non scritto. ${e.message}`:key===wanted?'Esportazione interrotta: la notte è stata riletta.':'';
    }

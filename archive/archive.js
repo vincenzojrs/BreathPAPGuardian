@@ -359,9 +359,12 @@ export function createArchive(backend){
     onProgress?.(more?(a+PIECE-low)/(high-low):1);
    }
    signal?.throwIfAborted();
+   // Un originale della scheda perso accorcia il file senza farlo fallire: va detto. Si contano i campioni di questo segnale
+   // contro quelli dell'import; per sensori e Polar un file illeggibile fa già fallire l'esportazione.
+   const expected=night.stats[label]?.all?.count;
+   const partial=!!expected&&(await channelOf(key,label,low,high,signal)).segments.reduce((n,s)=>n+s.values.filter(Number.isFinite).length,0)<expected;
    await sink.close();
-   // Un originale perso accorcia il file senza farlo fallire: va detto.
-   return {rows,partial:night.missing.length>0||night.gaps.length>0};
+   return {rows,partial};
   }catch(e){
    await sink.abort();
    throw e;

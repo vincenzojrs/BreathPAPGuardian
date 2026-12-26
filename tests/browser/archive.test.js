@@ -1895,13 +1895,14 @@ both('l\'esportazione tiene tutto l\'ECG anche se la sessione dichiara una fine 
   assert.equal((await csvExport(page, 'polar:ecg')).rows, 70200);
 });
 
-both('l\'esportazione dice se di quella notte manca un originale', async (env, page) => {
+both('l\'esportazione dice se al segnale esportato mancano campioni, non agli altri', async (env, page) => {
   await importFiles(page, sample());
-  const partial = () => page.evaluate(() => window.archive.exportSignal('2026-12-20', 'Flow.40ms', null, null, {write() {}, close() {}, abort() {}}, () => {}).then(r => r.partial));
-  assert.equal(await partial(), false);
-  await lose(env, page, `DATALOG/20261220/${stamp(moment(4500))}_BRP.EDF`);
+  const partial = (tab, label) => tab.evaluate(label => window.archive.exportSignal('2026-12-20', label, null, null, {write() {}, close() {}, abort() {}}, () => {}).then(r => r.partial), label);
+  assert.equal(await partial(page, 'Press.2s'), false);
+  await lose(env, page, `DATALOG/20261220/${stamp(moment(4500))}_PLD.EDF`);
   // Una pagina nuova: quella di prima ha ancora la notte in memoria.
   await page.close();
   const again = await open(env);
-  assert.equal(await again.evaluate(() => window.archive.exportSignal('2026-12-20', 'Flow.40ms', null, null, {write() {}, close() {}, abort() {}}, () => {}).then(r => r.partial)), true);
+  assert.equal(await partial(again, 'Press.2s'), true);
+  assert.equal(await partial(again, 'Flow.40ms'), false);
 });
