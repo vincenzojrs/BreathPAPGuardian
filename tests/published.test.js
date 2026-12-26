@@ -47,23 +47,34 @@ function source() {
     load: async (operation, path) => buffer(find(operation, path).bytes),
     glasgow: async () => data.glasgow,
     polar: async () => data.polar,
-    annotations: async night => data.notes.filter(n => n.night === night),
+    annotations: async night => data.notes.filter(n => night === undefined || n.night === night),
     media: async () => new Blob([data.photo]),
     excluded: async () => data.excluded,
   };
   return data;
 }
 
-function folder() {
-  const files = new Map(), reads = [], writes = [];
+// remember: come la cartella vera, ricorda le dimensioni scritte e dice quali blocchi ci sono già.
+function folder({remember = false} = {}) {
+  const files = new Map(), reads = [], writes = [], sizes = new Map();
   const self = {files, reads, writes, failAt: Infinity,
     async write(path, bytes) {
       if (writes.length >= self.failAt) throw Error('interrotto');
       writes.push(path);
       files.set(path, Buffer.from(bytes));
+      sizes.set(path, bytes.length ?? bytes.byteLength);
     },
     async read(path) { reads.push(path); return files.get(path) ?? null; }};
+  if (remember) self.has = async path => files.get(path)?.length === sizes.get(path) && sizes.has(path);
   return self;
+}
+
+// Conta quante volte si leggono originali e allegati.
+function counted(data) {
+  const count = {load: 0, media: 0}, {load, media} = data.backend;
+  data.backend.load = (...args) => { count.load++; return load(...args); };
+  data.backend.media = (...args) => { count.media++; return media(...args); };
+  return count;
 }
 
 async function published(data = source()) {
@@ -190,21 +201,6 @@ test('se l\'archivio cambia durante la copia non si pubblica', async () => {
   assert.equal(target.files.has('latest'), false);
 });
 
-test('un originale o un allegato perso in locale ferma la copia e dice quale', async () => {
-  const cases = [
-    [data => { data.rows[0].bytes = Buffer.from('altro'); }, 'DATALOG/20261219/A.EDF'],
-    // Stessa dimensione, contenuto diverso: lo scopre solo l'impronta.
-    [data => { data.rows[0].bytes = Buffer.alloc(data.rows[0].size); }, 'DATALOG/20261219/A.EDF'],
-    [data => { data.photo = Buffer.alloc(3); }, ATTACHED],
-    [data => { data.photo = Buffer.alloc(data.photo.length); }, ATTACHED],
-  ];
-  for (const [breakIt, name] of cases) {
-    const data = source(), keys = await S.createKeys(), target = folder();
-    breakIt(data);
-    await assert.rejects(P.publish(data.backend, keys, target), error => error.code === 'MISSING' && error.message.includes(name));
-    assert.equal(target.files.has('latest'), false);
-  }
-});
 
 test('la destinazione di un altro archivio non si tocca', async () => {
   const {data, target} = await published();
@@ -256,4 +252,80 @@ test('nei file pubblicati non compaiono date, nomi, numero di serie, testi o per
       assert.ok(!path.includes(secret), `${path}: ${secret}`);
       assert.ok(!bytes.includes(secret), `dentro ${path}: ${secret}`);
     }
+});
+
+test('salvare solo testo non rilegge originali né allegati e riscrive il minimo', async () => {
+  const data = source(), keys = await S.createKeys(), target = folder({remember: true});
+  const first = await P.publish(data.backend, keys, target);
+  const count = counted(data), before = target.writes.length;
+  data.notes = [{...data.notes[0], text: 'Testo nuovo', revision: 2}];
+  const second = await P.publish(data.backend, keys, target, [first], {base: first});
+  assert.deepEqual(count, {load: 0, media: 0});
+  const written = target.writes.slice(before);
+  assert.equal(written.filter(p => p.startsWith('blocks/')).length, 1, written.join());
+  assert.deepEqual(written.slice(1), ['revisions/' + second, 'latest']);
+  const archive = await P.openPublished(target, keys.master);
+  const [note] = await archive.getAnnotations('2026-12-19');
+  assert.equal(note.text, 'Testo nuovo');
+  assert.equal(sha(Buffer.from(await (await archive.loadMedia(note.media[0])).arrayBuffer())), sha(data.photo));
+});
+
+test('una pubblicazione interrotta riprende senza riscrivere i blocchi validi', async () => {
+  const data = source(), keys = await S.createKeys(), target = folder({remember: true});
+  for (let step = 0; step < 40 && !target.files.has('latest'); step++) {
+    // Due scritture per volta: il manifesto ha ogni volta un nome nuovo.
+    target.failAt = target.writes.length + 2;
+    await P.publish(data.backend, keys, target).catch(e => assert.match(e.message, /interrotto/));
+  }
+  target.failAt = Infinity;
+  const blockWrites = target.writes.filter(p => p.startsWith('blocks/'));
+  assert.equal(new Set(blockWrites).size, blockWrites.length, 'un blocco scritto due volte');
+  const archive = await P.openPublished(target, keys.master);
+  assert.equal((await archive.listNights()).length, 2);
+});
+
+test('un blocco mancante o di dimensione diversa si riscrive', async () => {
+  const data = source(), keys = await S.createKeys(), target = folder({remember: true});
+  const first = await P.publish(data.backend, keys, target);
+  const [gone, short] = await blocksOf(keys, data.rows[0].bytes);
+  target.files.delete(gone);
+  target.files.set(short, target.files.get(short).subarray(0, -1));
+  const before = target.writes.length;
+  await P.publish(data.backend, keys, target, [first], {base: first});
+  const written = target.writes.slice(before);
+  assert.ok(written.includes(gone) && written.includes(short), written.join());
+  const backend = await P.publishedBackend(target, keys.master);
+  assert.equal(sha(Buffer.from(await backend.load('a', data.rows[0].path))), data.rows[0].sha256);
+});
+
+test('se la versione di partenza non si legge, si pubblica tutto dagli originali', async () => {
+  const data = source(), keys = await S.createKeys(), target = folder({remember: true});
+  const first = await P.publish(data.backend, keys, target), count = counted(data);
+  target.files.delete('revisions/' + first);
+  await P.publish(data.backend, keys, target, [first], {base: first});
+  assert.equal(count.load, data.rows.length);
+  assert.equal(count.media, 1);
+});
+
+test('un file già perso si dichiara e non ferma il resto; se era pubblicato, resta', async () => {
+  const data = source(), keys = await S.createKeys(), target = folder({remember: true});
+  const first = await P.publish(data.backend, keys, target);
+  // Perso dopo essere stato pubblicato.
+  data.rows[0].bytes = Buffer.from('rovinato');
+  data.photo = Buffer.alloc(3);
+  const missing = [];
+  await P.publish(data.backend, keys, target, [first], {base: first, missing});
+  assert.deepEqual(missing, []);
+  // Perso prima di essere pubblicato la prima volta.
+  const fresh = source(), other = folder({remember: true});
+  fresh.rows[0].bytes = Buffer.from('rovinato');
+  fresh.photo = Buffer.alloc(3);
+  await P.publish(fresh.backend, keys, other, [], {missing});
+  assert.deepEqual(missing.map(m => m.path).sort(), ['DATALOG/20261219/A.EDF', ATTACHED].sort());
+  const backend = await P.publishedBackend(other, keys.master);
+  await assert.rejects(backend.load('a', 'DATALOG/20261219/A.EDF'), code('MISSING'));
+  const archive = await P.openPublished(other, keys.master);
+  const [note] = await archive.getAnnotations('2026-12-19');
+  await assert.rejects(archive.loadMedia(note.media[0]), code('MEDIA_LOST'));
+  assert.equal(sha(Buffer.from(await backend.load('a', 'STR.EDF'))), fresh.rows[3].sha256);
 });

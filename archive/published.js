@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copia cifrata dell'archivio (ADR 0001 e 0005): scrive una revisione e la riapre in sola lettura.
 // target e source: {write(percorso, byte), read(percorso) -> byte oppure null}.
+// target.has(percorso), se c'è, dice che il blocco è già lì intero: non si riscrive (ADR 0006).
 import {createArchive,fail} from './archive.js';
 import {openSeal,BLOCK,MANIFEST} from './seal.js';
 import {hex} from '../engine/polar-blocks.js';
@@ -23,8 +24,23 @@ function grouped(rows,groupOf,idOf){
  return groups;
 }
 
-// Legge tutto dall'archivio locale e scrive la revisione: blocchi, manifesto, per ultimo il puntatore.
-export async function publish(backend,{header,master},target,parents=[]){
+// Gli originali e gli allegati che la versione base ha già: impronta -> blocchi.
+async function publishedFiles(source,master,base){
+ const known=new Map();
+ if(base)try{
+  const before=await publishedBackend(source,master,base);
+  for(const row of [...await before.table('sources'),...(await before.table('annotations')).flatMap(n=>n.media)])
+   if(row.chunks)known.set(row.sha256,row.chunks);
+ }catch(e){
+  // Una base che non si legge non ferma la copia: si rilegge tutto dagli originali.
+  if(!['MISSING','DAMAGED'].includes(e.code))throw e;
+ }
+ return known;
+}
+
+// Legge l'archivio locale e scrive la revisione: blocchi, manifesto, per ultimo il puntatore.
+// base: la versione da cui riusare i file già pubblicati. missing: riceve i file persi che non si sono potuti pubblicare.
+export async function publish(backend,{header,master},target,parents=[],{base,missing=[]}={}){
  const seal=await openSeal(header,master),state=await backend.state();
  const found=await target.read('archive.json');
  if(found){
@@ -38,37 +54,45 @@ export async function publish(backend,{header,master},target,parents=[]){
   await target.write('archive.json',utf8(JSON.stringify(header)));
  }
 
+ const has=async name=>!!await target.has?.(blockPath(name));
  const put=async bytes=>{
   const names=[];
   for(let at=0;at<bytes.byteLength;at+=SIZE){
-   const {name,data}=await seal.seal(BLOCK,bytes.subarray(at,at+SIZE));
-   await target.write(blockPath(name),data);
+   const slice=bytes.subarray(at,at+SIZE),name=await seal.name(BLOCK,slice);
+   if(!await has(name))await target.write(blockPath(name),(await seal.seal(BLOCK,slice)).data);
    names.push(name);
   }
   return names;
  };
- // Un file perso o cambiato sul disco non si pubblica a metà: la copia si ferma e dice quale.
- const putChecked=async(what,sha256,size,read)=>{
+ const known=await publishedFiles(target,master,base);
+ // Un file già pubblicato non si rilegge. Uno perso o cambiato sul disco si dichiara (chunks: null).
+ const file=async(what,sha256,size,read)=>{
+  const old=known.get(sha256);
+  if(old&&(await Promise.all(old.map(has))).every(Boolean))return old;
   let bytes;
-  try{bytes=new Uint8Array(await read());}
-  catch(e){if(e.code==='SERVER_GONE')throw e;throw fail('MISSING',`${what}: ${e.message}`);}
-  if(bytes.length!==size||await hex(bytes)!==sha256)throw fail('MISSING',`${what}: il file non è più quello salvato.`);
-  return put(bytes);
+  try{
+   bytes=new Uint8Array(await read());
+   if(bytes.length!==size||await hex(bytes)!==sha256)throw Error('il file non è più quello salvato.');
+  }catch(e){
+   if(e.code==='SERVER_GONE')throw e;
+   missing.push({path:what,message:e.message});
+   return null;
+  }
+  const chunks=await put(bytes);
+  known.set(sha256,chunks);
+  return chunks;
  };
 
  const catalog=await backend.catalog();
  const sources=[];
  for(const row of await backend.sources())
-  sources.push({...row,chunks:await putChecked(row.path,row.sha256,row.size,()=>backend.load(row.operation,row.path))});
- // shortcut: le note si chiedono notte per notte; con migliaia di notti sul server serve una richiesta sola.
- const annotations=[],media=new Map();
- for(const {key} of catalog)for(const note of await backend.annotations(key)){
-  const listed=[];
-  for(const item of note.media){
-   if(!media.has(item.sha256))media.set(item.sha256,await putChecked(item.name,item.sha256,item.size,async()=>(await backend.media(item.sha256)).arrayBuffer()));
-   listed.push({...item,chunks:media.get(item.sha256)});
-  }
-  annotations.push({...note,media:listed});
+  sources.push({...row,chunks:await file(row.path,row.sha256,row.size,()=>backend.load(row.operation,row.path))});
+ const annotations=[];
+ for(const note of await backend.annotations()){
+  const media=[];
+  for(const item of note.media)
+   media.push({...item,chunks:await file(item.name,item.sha256,item.size,async()=>(await backend.media(item.sha256)).arrayBuffer())});
+  annotations.push({...note,media});
  }
 
  const tables={
@@ -92,16 +116,16 @@ export async function publish(backend,{header,master},target,parents=[]){
 }
 
 // Il backend che legge la copia cifrata: ogni blocco si autentica quando serve.
-export async function publishedBackend(source,master){
+export async function publishedBackend(source,master,revision){
  const get=async path=>{
   const found=await source.read(path);
   if(!found)throw fail('MISSING','Nella copia cifrata manca un file: '+path);
   return found;
  };
  const seal=await openSeal(parse(await get('archive.json')),master);
- const latest=text(await get('latest')).trim();
+ const latest=revision??text(await get('latest')).trim();
  if(!/^[0-9a-f]{64}$/.test(latest))throw damaged();
- const {state,tables}=parse(await seal.open(MANIFEST,latest,await get('revisions/'+latest)));
+ const manifest=parse(await seal.open(MANIFEST,latest,await get('revisions/'+latest))),{state,tables}=manifest;
 
  async function read(chunks,signal){
   const parts=[];
@@ -125,11 +149,13 @@ export async function publishedBackend(source,master){
   return held.get(name);
  }
  const without=({chunks,...row})=>row;
+ const lost=()=>fail('MISSING','Il file era già perso quando questa versione è stata pubblicata.');
 
  // Senza catalogo ed esclusioni non si apre.
  await table('catalog');await table('excluded');
  return {
   lock:'sleep-guardian:published',
+  manifest,table,
   where:'Copia cifrata, in sola lettura.',
   persist:async()=>true,
   close(){},
@@ -139,6 +165,7 @@ export async function publishedBackend(source,master){
   async load(operation,path,signal,range){
    const row=(await table('sources')).find(r=>r.operation===operation&&r.path===path);
    if(!row)throw fail('MISSING','L\'originale non è nella copia cifrata.');
+   if(!row.chunks)throw lost();
    if(!range){
     const bytes=await read(row.chunks,signal);
     if(bytes.byteLength!==row.size)throw damaged();
@@ -152,10 +179,10 @@ export async function publishedBackend(source,master){
   glasgow:()=>table('glasgow'),
   polar:()=>table('polar'),
   excluded:()=>table('excluded'),
-  annotations:async night=>(await table('annotations')).filter(n=>n.night===night).map(n=>({...n,media:n.media.map(without)})),
+  annotations:async night=>(await table('annotations')).filter(n=>night===undefined||n.night===night).map(n=>({...n,media:n.media.map(without)})),
   async media(sha256,signal){
    const item=(await table('annotations')).flatMap(n=>n.media).find(m=>m.sha256===sha256);
-   return item&&new Blob([await read(item.chunks,signal)]);
+   return item?.chunks&&new Blob([await read(item.chunks,signal)]);
   }
  };
 }

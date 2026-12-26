@@ -390,7 +390,7 @@ export function createArchive(backend){
  const alignRecording=(id,options)=>writing(()=>alignment.align(id,options));
  const importSensor=(files,options,{onProgress}={})=>writing(()=>sensors.add(files,options,onProgress));
  // La copia cifrata di tutto l'archivio; nessuna scrittura intanto.
- const exportArchive=(target,keys,parents)=>writing(()=>publish(backend,keys,target,parents));
+ const exportArchive=(target,keys,parents,options)=>writing(()=>publish(backend,keys,target,parents,options));
  const getExcluded=async()=>(await backend.excluded()).sort();
  const excludeNight=key=>writing(async()=>{
   const {revision}=await backend.state();

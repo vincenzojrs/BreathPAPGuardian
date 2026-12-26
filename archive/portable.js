@@ -34,7 +34,7 @@ export function openPortable({dataDir,docker}){
   saveGlasgow:(expected,result)=>api('POST','/api/glasgow',JSON.stringify({expected,result})),
   excluded:()=>json('GET','/api/excluded'),
   saveExcluded:(expected,key,excluded)=>api('POST','/api/excluded',JSON.stringify({expected,key,excluded})),
-  annotations:night=>json('GET','/api/annotations?'+new URLSearchParams({night})),
+  annotations:night=>json('GET','/api/annotations'+(night===undefined?'':'?'+new URLSearchParams({night}))),
   // Prima gli allegati, poi la nota che li nomina.
   async saveAnnotation(expected,row,files){
    for(const {sha256,blob} of files)await api('PUT',`/api/media/${sha256}`,blob);

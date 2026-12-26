@@ -153,7 +153,8 @@ class Store:
 
     def annotations(self, night):
         with self.transaction() as db:
-            rows = db.execute('SELECT payload FROM annotations WHERE night = ?', (night,))
+            rows = (db.execute('SELECT payload FROM annotations') if night is None
+                    else db.execute('SELECT payload FROM annotations WHERE night = ?', (night,)))
             return '[' + ','.join(row[0] for row in rows) + ']'
 
     def save_annotation(self, expected, row):
@@ -460,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
             self.store.save_excluded(request['expected'], request['key'], request['excluded'])
             return self.json({})
         if command == 'GET' and path == '/api/annotations':
-            return self.reply(200, self.store.annotations(query['night']).encode())
+            return self.reply(200, self.store.annotations(query.get('night')).encode())
         if command == 'POST' and path == '/api/annotations':
             request = self.request_json()
             self.store.save_annotation(request['expected'], request['row'])

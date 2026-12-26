@@ -132,7 +132,8 @@ export async function openArchive(name='sleep-guardian'){
    meta.put({...archive,revision:expected+1});
    await finished;
   },
-  annotations:night=>result(db.transaction('annotations').objectStore('annotations').index('night').getAll(night)),
+  // Senza notte, tutte.
+  annotations:night=>night===undefined?read('annotations','getAll'):result(db.transaction('annotations').objectStore('annotations').index('night').getAll(night)),
   saveAnnotation:(expected,row,files)=>writeNote(expected,row.id,row,files),
   removeAnnotation:(id,expected)=>writeNote(expected,id,null),
   media:async sha256=>(await read('media','get',sha256))?.blob,
