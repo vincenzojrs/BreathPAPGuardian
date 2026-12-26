@@ -2,6 +2,7 @@
 
 **Stato:** approvata
 **Sostituisce:** nessuna. Completa [0001](0001-contratto-e-formato-di-archivio.md) e [0002](0002-chiavi-e-modello-di-minaccia.md)
+**Completata da:** [0006](0006-cartella-sincronizzata.md)
 
 ## Contesto
 

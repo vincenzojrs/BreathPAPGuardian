@@ -80,6 +80,7 @@ export async function openSeal(header,master){
  };
  const params=head=>({name:'AES-GCM',iv:head.slice(6,18),additionalData:join(head.slice(0,6),id)});
  return {
+  name:nameOf,
   async seal(type,bytes){
    const head=join(utf8(MAGIC),Uint8Array.of(VERSION,type),random(12));
    const packed=await through(bytes,new CompressionStream('deflate'));

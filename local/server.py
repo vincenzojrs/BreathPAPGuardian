@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-SCHEMA = 9
+SCHEMA = 10
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css'}
 FILES = {'/' + f.relative_to(ROOT).as_posix(): f
@@ -33,6 +33,10 @@ FILES['/app/'] = FILES['/app/index.html']
 CSP = "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 JSON_LIMIT, SOURCE_LIMIT, MEDIA_LIMIT = 64 * 1024 * 1024, 512 * 1024 * 1024, 200 * 1024 * 1024
 CHUNK = 1024 * 1024
+# I soli file del formato pubblicato (ADR 0005): nella cartella sincronizzata non si tocca altro.
+FORMAT = re.compile(r'archive\.json|latest|revisions/[0-9a-f]{64}|blocks/([0-9a-f]{2})/\1[0-9a-f]{62}')
+HEX = re.compile(r'[0-9a-f]{64}')
+DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 
 
 class Refused(Exception):
@@ -107,7 +111,18 @@ class Store:
             # Versione 6: note sulle notti.
             db.execute('CREATE TABLE IF NOT EXISTS annotations (id TEXT PRIMARY KEY, night TEXT NOT NULL, '
                        'revision INTEGER NOT NULL, payload TEXT NOT NULL)')
+            # Versione 10: la cartella sincronizzata (ADR 0006). changes conta le modifiche, published quelle già pubblicate.
+            db.execute('CREATE TABLE IF NOT EXISTS publication (id INTEGER PRIMARY KEY CHECK (id = 1), folder TEXT, header TEXT, '
+                       'base TEXT, changes INTEGER NOT NULL, published INTEGER NOT NULL, blocked INTEGER NOT NULL)')
+            db.execute('INSERT OR IGNORE INTO publication VALUES (1, NULL, NULL, NULL, 0, 0, 0)')
+            # La dimensione dei blocchi che questo Mac sa di avere nella cartella, e i precedenti dei manifesti già letti.
+            db.execute('CREATE TABLE IF NOT EXISTS folder_blocks (name TEXT PRIMARY KEY, size INTEGER NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS folder_revisions (name TEXT PRIMARY KEY, parents TEXT NOT NULL)')
+            # Le versioni incomplete che l'utente ha lasciato da parte.
+            db.execute('CREATE TABLE IF NOT EXISTS folder_aside (name TEXT PRIMARY KEY)')
             db.execute(f'PRAGMA user_version = {SCHEMA}')
+        # La cartella scelta nella finestra, finché non è collegata.
+        self.candidate = None
         self.remove_temporary()
         # Resti di un salvataggio interrotto prima della nota.
         with self.transaction() as db:
@@ -128,6 +143,15 @@ class Store:
     def revision(self, db):
         row = db.execute('SELECT revision FROM meta').fetchone()
         return row[0] if row else 0
+
+    def refuse_if_blocked(self, db):
+        if db.execute('SELECT blocked FROM publication').fetchone()[0]:
+            raise Refused(409, 'NOT_EDITOR', 'La cartella ha una versione più recente di un altro Mac: caricala prima di modificare.')
+
+    def touch(self, db):
+        """Una modifica da pubblicare: nella stessa transazione che la scrive."""
+        self.refuse_if_blocked(db)
+        db.execute('UPDATE publication SET changes = changes + 1')
 
     def require(self, db, operation):
         row = db.execute('SELECT expected FROM pending WHERE operation = ?', (operation,)).fetchone()
@@ -153,7 +177,8 @@ class Store:
 
     def annotations(self, night):
         with self.transaction() as db:
-            rows = db.execute('SELECT payload FROM annotations WHERE night = ?', (night,))
+            rows = (db.execute('SELECT payload FROM annotations') if night is None
+                    else db.execute('SELECT payload FROM annotations WHERE night = ?', (night,)))
             return '[' + ','.join(row[0] for row in rows) + ']'
 
     def save_annotation(self, expected, row):
@@ -161,6 +186,7 @@ class Store:
             raise ValueError('Nota non valida.')
         with self.lock:
             with self.transaction() as db:
+                self.touch(db)
                 revision, before = self.note(db, row['id'])
                 if expected != revision:
                     raise Refused(409, 'CONFLICT', 'La nota è cambiata nel frattempo.')
@@ -179,6 +205,7 @@ class Store:
     def remove_annotation(self, ident, expected):
         with self.lock:
             with self.transaction() as db:
+                self.touch(db)
                 revision, before = self.note(db, ident)
                 if not revision or expected != revision:
                     raise Refused(409, 'CONFLICT', 'La nota è cambiata nel frattempo.')
@@ -228,7 +255,8 @@ class Store:
         with self.transaction() as db:
             device, serial = db.execute('SELECT device, serial FROM meta').fetchone() or ('', '')
             return {'app': 'sleep-guardian', 'version': SCHEMA, 'revision': self.revision(db), 'device': device,
-                    'serial': serial, 'dataDir': str(self.folder), 'docker': Path('/.dockerenv').exists()}
+                    'serial': serial, 'dataDir': str(self.folder), 'docker': Path('/.dockerenv').exists(),
+                    'picker': bool(shutil.which('osascript'))}
 
     def saved(self):
         # Solo le versioni definitive: quelle dell'operazione aperta non contano.
@@ -273,6 +301,7 @@ class Store:
     def save_polar(self, expected, row):
         # Solo una registrazione che c'è già: le nuove entrano con i loro originali.
         with self.transaction() as db:
+            self.touch(db)
             if expected != self.revision(db):
                 raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
             if not db.execute('SELECT 1 FROM polar WHERE id = ?', (row['id'],)).fetchone():
@@ -288,6 +317,7 @@ class Store:
         if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', key) or not isinstance(excluded, bool):
             raise ValueError('Richiesta non valida.')
         with self.transaction() as db:
+            self.touch(db)
             if expected != self.revision(db):
                 raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
             table = 'catalog' if excluded else 'excluded'
@@ -296,8 +326,11 @@ class Store:
             db.execute('INSERT OR IGNORE INTO excluded VALUES (?)' if excluded else 'DELETE FROM excluded WHERE key = ?', (key,))
             db.execute('UPDATE meta SET revision = revision + 1')
 
-    def begin(self, expected, size):
+    def begin(self, expected, size, adopt=False):
         with self.transaction() as db:
+            # Il caricamento di un'altra versione è proprio ciò che sblocca.
+            if not adopt:
+                self.refuse_if_blocked(db)
             current = self.revision(db)
             if expected != current:
                 raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
@@ -330,6 +363,8 @@ class Store:
                 self.require(db, operation)
                 raise Refused(404, 'MISSING', 'Originale non trovato.')
             file = self.sources / row[0]
+            if not file.is_file():
+                raise Refused(404, 'MISSING', 'L\'originale non è più sul disco.')
             if at is None and length is None:
                 return file.read_bytes()
             at, length = int(at), int(length)
@@ -346,6 +381,7 @@ class Store:
         if not sources or not all(day.fullmatch(key) for key in keys):
             raise ValueError('Conclusione incompleta.')
         with self.transaction() as db:
+            self.touch(db)
             expected = self.require(db, operation)
             if not request['expected'] == expected == self.revision(db):
                 raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
@@ -381,6 +417,194 @@ class Store:
             if db.execute('SELECT 1 FROM pending WHERE operation = ?', (operation,)).fetchone():
                 self.forget(db, operation)
 
+    # La cartella sincronizzata (ADR 0006). Il server sposta byte: non li interpreta.
+    def publication(self, db=None):
+        def read(db):
+            folder, header, base, changes, published, blocked = db.execute(
+                'SELECT folder, header, base, changes, published, blocked FROM publication').fetchone()
+            return {'folder': folder, 'header': header and json.loads(header), 'base': base, 'changes': changes,
+                    'published': published, 'blocked': bool(blocked)}
+        if db:
+            return read(db)
+        with self.transaction() as db:
+            return read(db)
+
+    def choose(self):
+        script = 'POSIX path of (choose folder with prompt "Scegli la cartella sincronizzata di Sleep Guardian")'
+        picker = shutil.which('osascript')
+        if not picker:
+            raise Refused(409, 'NO_PICKER', 'Qui non si può scegliere una cartella: serve il server di Sleep Guardian avviato sul Mac.')
+        found = subprocess.run([picker, '-e', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        if found.returncode:
+            if '-128' in found.stderr:
+                return {'folder': None}
+            raise Refused(409, 'BAD_FOLDER', 'La finestra di scelta non si è aperta: ' + found.stderr.strip())
+        chosen = Path(found.stdout.rstrip('\n')).resolve()
+        if chosen == self.folder or self.folder in chosen.parents or chosen in self.folder.parents or not chosen.is_dir():
+            raise Refused(409, 'BAD_FOLDER', 'Scegli una cartella diversa da quella dei dati, e che non la contenga.')
+        self.candidate = chosen
+        empty = all(name.startswith('.') or name == 'Icon\r' for name in os.listdir(chosen))
+        return {'folder': str(chosen), 'empty': empty}
+
+    def connect(self, header):
+        if not re.fullmatch(r'[0-9a-f]{32}', header['id']):
+            raise ValueError('Intestazione non valida.')
+        if not self.candidate:
+            raise Refused(409, 'NO_FOLDER', 'Scegli prima la cartella.')
+        with self.transaction() as db:
+            before = self.publication(db)['header']
+            db.execute('UPDATE publication SET folder = ?, header = ?', (str(self.candidate), json.dumps(header)))
+            # Lo stesso archivio in un posto nuovo riprende da dov'era.
+            if not before or before['id'] != header['id']:
+                db.execute('UPDATE publication SET base = NULL, published = -1, blocked = 0')
+                db.execute('DELETE FROM folder_blocks')
+                db.execute('DELETE FROM folder_revisions')
+                db.execute('DELETE FROM folder_aside')
+        self.candidate = None
+
+    def root(self, candidate=False):
+        if candidate:
+            folder = self.candidate
+        else:
+            state = self.publication()
+            folder = state['header'] and Path(state['folder'])
+        if not folder or not folder.is_dir():
+            raise Refused(409, 'NO_FOLDER', 'La cartella sincronizzata non è collegata o non si raggiunge.')
+        return folder
+
+    def folder_path(self, name, candidate=False):
+        if not FORMAT.fullmatch(name):
+            raise ValueError('File non previsto dal formato.')
+        path = self.root(candidate)
+        for part in name.split('/'):
+            path = path / part
+            if path.is_symlink():
+                raise ValueError('Nella cartella c\'è un collegamento simbolico: non si segue.')
+        return path
+
+    def folder_read(self, name, candidate):
+        path = self.folder_path(name, candidate)
+        if not path.is_file():
+            raise Refused(404, 'MISSING', 'Nella cartella manca un file: ' + name)
+        return path.read_bytes()
+
+    def folder_write(self, name, body):
+        path = self.folder_path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Il file compare intero o non compare: il cloud non ne vede uno a metà con il suo nome.
+        temporary = tempfile.NamedTemporaryFile(dir=path.parent, prefix='.tmp-', delete=False)
+        try:
+            size = 0
+            with temporary:
+                for block in body:
+                    temporary.write(block)
+                    size += len(block)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            os.replace(temporary.name, path)
+        finally:
+            if os.path.exists(temporary.name):
+                os.unlink(temporary.name)
+        if name.startswith('blocks/'):
+            with self.transaction() as db:
+                db.execute('INSERT OR REPLACE INTO folder_blocks VALUES (?, ?)', (path.name, size))
+
+    def folder_list(self):
+        root = self.root()
+        # Le copie in conflitto del cloud hanno un altro nome: non sono del formato e non si leggono.
+        def valid(pattern, prefix):
+            return [p for p in root.glob(pattern) if not p.is_symlink() and FORMAT.fullmatch(prefix(p))]
+        revisions = valid('revisions/*', lambda p: 'revisions/' + p.name)
+        blocks = valid('blocks/*/*', lambda p: f'blocks/{p.parent.name}/{p.name}')
+        with self.transaction() as db:
+            sizes = dict(db.execute('SELECT name, size FROM folder_blocks'))
+            parents = {name: json.loads(found) for name, found in db.execute('SELECT name, parents FROM folder_revisions')}
+            aside = [row[0] for row in db.execute('SELECT name FROM folder_aside ORDER BY name')]
+        return {'aside': aside, 'revisions': sorted(p.name for p in revisions), 'blocks': sorted(p.name for p in blocks),
+                'intact': sorted(p.name for p in blocks if sizes.get(p.name) == p.stat().st_size), 'parents': parents}
+
+    def save_parents(self, found):
+        with self.transaction() as db:
+            for name, parents in found.items():
+                if not all(HEX.fullmatch(value) for value in (name, *parents)):
+                    raise ValueError('Versione non valida.')
+                db.execute('INSERT OR REPLACE INTO folder_revisions VALUES (?, ?)', (name, json.dumps(parents)))
+
+    def set_aside(self, names):
+        if not all(HEX.fullmatch(name) for name in names):
+            raise ValueError('Versione non valida.')
+        with self.transaction() as db:
+            db.executemany('INSERT OR IGNORE INTO folder_aside VALUES (?)', [(name,) for name in names])
+
+    def mark_published(self, base, changes):
+        if not HEX.fullmatch(base):
+            raise ValueError('Versione non valida.')
+        with self.transaction() as db:
+            db.execute('UPDATE publication SET base = ?, published = ?', (base, int(changes)))
+
+    def set_blocked(self, blocked):
+        with self.transaction() as db:
+            db.execute('UPDATE publication SET blocked = ?', (int(bool(blocked)),))
+
+    def have(self):
+        with self.transaction() as db:
+            # Quelli di un caricamento interrotto spariscono al prossimo inizio: non contano.
+            rows = db.execute('SELECT DISTINCT sha256, size FROM sources WHERE operation NOT IN (SELECT operation FROM pending)').fetchall()
+        sources = [sha256 for sha256, size in rows if (self.sources / sha256).is_file() and (self.sources / sha256).stat().st_size == size]
+        return {'sources': sorted(sources), 'media': sorted(file.name for file in self.media.iterdir() if HEX.fullmatch(file.name))}
+
+    def adopt(self, operation, request):
+        """La versione di un altro Mac sostituisce l'archivio: tutta o niente."""
+        meta, tables = request['meta'], request['tables']
+        sources, notes = tables['sources'], tables['annotations']
+        hashes = [row['sha256'] for row in sources] + [media['sha256'] for note in notes for media in note['media']]
+        days = [row['key'] for row in tables['catalog'] + tables['glasgow']] + list(tables['excluded'])
+        if not (all(HEX.fullmatch(value) for value in hashes + [request['base']]) and all(DAY.fullmatch(key) for key in days)
+                and all(re.fullmatch(r'[0-9a-f-]{36}', note['id']) for note in notes)):
+            raise ValueError('Versione non valida.')
+
+        def encoded(value):
+            return json.dumps(value, allow_nan=False, separators=(',', ':'))
+        with self.lock:
+            with self.transaction() as db:
+                expected = self.require(db, operation)
+                state = self.publication(db)
+                if request['changes'] != state['changes'] or expected != self.revision(db):
+                    raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
+                # Ogni file che la versione contiene deve essere sul disco, salvo quelli dichiarati persi.
+                lost = set(request['lost'])
+                needed = [self.sources / row['sha256'] for row in sources if row['sha256'] not in lost]
+                needed += [self.media / media['sha256'] for note in notes for media in note['media'] if media['sha256'] not in lost]
+                if not all(file.is_file() for file in needed):
+                    raise Refused(409, 'MISSING', 'Manca un file della versione: riprova il caricamento.')
+                for table in ('sources', 'catalog', 'glasgow', 'polar', 'annotations', 'excluded', 'pending'):
+                    db.execute(f'DELETE FROM {table}')
+                db.executemany('INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                               [(row['operation'], row['path'], row['name'], int(row['size']), row['sha256'], row['reader'],
+                                 int(row['imported']), int(row['revision']), encoded(row['keys'])) for row in sources])
+                for name in ('catalog', 'glasgow'):
+                    db.executemany(f'INSERT INTO {name} VALUES (?, ?)', [(row['key'], encoded(row)) for row in tables[name]])
+                for row in tables['polar']:
+                    self.put_polar(db, row)
+                db.executemany('INSERT INTO annotations VALUES (?, ?, ?, ?)',
+                               [(note['id'], note['night'], int(note['revision']), encoded(note)) for note in notes])
+                db.executemany('INSERT INTO excluded VALUES (?)', [(key,) for key in tables['excluded']])
+                # Avanza oltre entrambe: ciò che la pagina ha letto prima non vale più.
+                db.execute('INSERT OR REPLACE INTO meta VALUES (1, ?, ?, ?, ?, ?)',
+                           (max(expected, int(meta['revision'])) + 1, operation, str(meta['device']), str(meta['serial']), int(meta['imported'])))
+                db.execute('UPDATE publication SET base = ?, changes = changes + 1, published = changes + 1, blocked = 0', (request['base'],))
+                if state['header']:
+                    for name in request['blocks']:
+                        file = Path(state['folder']) / 'blocks' / name[:2] / name
+                        if HEX.fullmatch(name) and file.is_file():
+                            db.execute('INSERT OR REPLACE INTO folder_blocks VALUES (?, ?)', (name, file.stat().st_size))
+            # Solo a transazione conclusa: i file che nessuna riga usa più.
+            kept = {row['sha256'] for row in sources}
+            for file in self.sources.iterdir():
+                if HEX.fullmatch(file.name) and file.name not in kept:
+                    file.unlink()
+            with self.transaction() as db:
+                self.remove_unused(db, [file.name for file in self.media.iterdir() if file.is_file()])
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 60
@@ -460,7 +684,7 @@ class Handler(BaseHTTPRequestHandler):
             self.store.save_excluded(request['expected'], request['key'], request['excluded'])
             return self.json({})
         if command == 'GET' and path == '/api/annotations':
-            return self.reply(200, self.store.annotations(query['night']).encode())
+            return self.reply(200, self.store.annotations(query.get('night')).encode())
         if command == 'POST' and path == '/api/annotations':
             request = self.request_json()
             self.store.save_annotation(request['expected'], request['row'])
@@ -478,10 +702,40 @@ class Handler(BaseHTTPRequestHandler):
             if not file.is_file():
                 raise Refused(404, 'MEDIA_LOST', 'L\'allegato non è più disponibile.')
             return self.reply(200, file.read_bytes(), 'application/octet-stream')
+        if command == 'GET' and path == '/api/folder':
+            return self.json(self.store.publication())
+        if command == 'POST' and path == '/api/folder/choose':
+            self.request_json()
+            return self.json(self.store.choose())
+        if command == 'POST' and path == '/api/folder/connect':
+            self.store.connect(self.request_json()['header'])
+            return self.json({})
+        if command == 'GET' and path == '/api/folder/file':
+            return self.reply(200, self.store.folder_read(query['path'], query.get('candidate') == '1'), 'application/octet-stream')
+        if command == 'PUT' and path == '/api/folder/file':
+            self.store.folder_write(query['path'], self.body())
+            return self.json({})
+        if command == 'GET' and path == '/api/folder/list':
+            return self.json(self.store.folder_list())
+        if command == 'GET' and path == '/api/folder/have':
+            return self.json(self.store.have())
+        if command == 'POST' and path == '/api/folder/parents':
+            self.store.save_parents(self.request_json())
+            return self.json({})
+        if command == 'POST' and path == '/api/folder/aside':
+            self.store.set_aside(self.request_json())
+            return self.json({})
+        if command == 'POST' and path == '/api/folder/published':
+            request = self.request_json()
+            self.store.mark_published(request['base'], request['changes'])
+            return self.json({})
+        if command == 'POST' and path == '/api/folder/blocked':
+            self.store.set_blocked(self.request_json()['blocked'])
+            return self.json({})
         if command == 'POST' and path == '/api/import':
             request = self.request_json()
-            return self.json(self.store.begin(request['expected'], request['size']))
-        match = re.fullmatch(r'/api/import/([0-9a-f]{32})(/source|/commit)?', path)
+            return self.json(self.store.begin(request['expected'], request['size'], bool(request.get('adopt'))))
+        match = re.fullmatch(r'/api/import/([0-9a-f]{32})(/source|/commit|/adopt)?', path)
         if match:
             operation, part = match.groups()
             if command == 'PUT' and part == '/source':
@@ -492,6 +746,9 @@ class Handler(BaseHTTPRequestHandler):
                                   'application/octet-stream')
             if command == 'POST' and part == '/commit':
                 self.store.commit(operation, self.request_json())
+                return self.json({})
+            if command == 'POST' and part == '/adopt':
+                self.store.adopt(operation, self.request_json())
                 return self.json({})
             if command == 'DELETE' and not part:
                 self.store.discard(operation)
