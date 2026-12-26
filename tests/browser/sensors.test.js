@@ -350,3 +350,23 @@ both('il confine tra due file contigui non è una pausa', async (page, choose) =
   await openNight(page);
   assert.equal(await page.getByRole('button', {name: /pausa/}).count(), 0);
 });
+
+test('il grafico non stacca la linea tra un tratto e quello che lo prosegue', async () => {
+  await withPage('browser', async page => {
+    // Quante volte la penna si posa, disegnando due tratti di due campioni.
+    const moves = joined => page.evaluate(async joined => {
+      const {createPlot} = await import('/app/plot.js');
+      const plot = createPlot({onZoom() {}, onPan() {}, onCursor() {}, onNote() {}});
+      document.body.append(plot.element);
+      let count = 0;
+      const moveTo = CanvasRenderingContext2D.prototype.moveTo;
+      CanvasRenderingContext2D.prototype.moveTo = function (...a) { count++; return moveTo.apply(this, a); };
+      const part = (start, more) => ({start, dt: .001, values: Float64Array.of(1, 2), ...more});
+      plot.show({start: 0, end: 10, overlay: null, events: [], notes: [], window: {lo: 1, hi: 2, segments: [part(0), part(5, joined && {joined: true})]}});
+      CanvasRenderingContext2D.prototype.moveTo = moveTo;
+      plot.element.remove();
+      return count;
+    }, joined);
+    assert.deepEqual([await moves(true), await moves(false)], [1, 2]);
+  });
+});
