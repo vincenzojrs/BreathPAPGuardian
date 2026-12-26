@@ -174,15 +174,18 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  function sensors(){
   $('night-sensors').hidden=!night.sensors.length;
   $('sensor-list').replaceChildren(...night.sensors.map(recording=>{
-   const {id,start,end,zone,shift,source,anchor,channels,events,warnings,offset,change}=recording,name=`${source.name} delle ${clock(start)}`;
+   const {id,start,end,zone,shift,source,anchor,channels,events,warnings,offset,change,pauses={count:0,list:[]}}=recording,name=`${source.name} delle ${clock(start)}`;
    const origin=anchor.kind==='manual'?'ora inserita a mano':anchor.deviationMs?`le due ore del logger differiscono di ${number(anchor.deviationMs)} ms`:'';
    const summary=channels.map(c=>`${c.name}: media ${number(c.summary.mean)} ${unitName(c.unit)}`+(c.summary.excluded?`, ${c.summary.excluded} campioni esclusi`:'')+(c.problemCount?`, ${c.problemCount} righe scartate o illeggibili`:''));
-   const li=item([source.name,`${clock(start)} - ${clock(end)}`,`fuso ${change?.zone??zone}`,shiftText(shift),offsetText(offset),clockText(change),origin,...summary,...warnings].filter(Boolean).join(' · ')+' ');
+   const more=pauses.count>pauses.list.length?`pause: ${pauses.count}, in elenco le prime ${pauses.list.length}`:'';
+   const li=item([source.name,`${clock(start)} - ${clock(end)}`,`fuso ${change?.zone??zone}`,shiftText(shift),offsetText(offset),clockText(change),origin,...summary,more,...warnings].filter(Boolean).join(' · ')+' ');
    timing(li,recording,name);
    li.append(button('Nascondi',`Nascondi ${name}`,()=>{if(confirm('Nascondere questa registrazione? Gli originali restano nell\'archivio.'))onHide(id);}));
-   if(events.length){
+   // Eventi e pause, in ordine di tempo: ognuno porta ai due minuti attorno.
+   const jumps=[...events.map(e=>[e.time,eventOf(e)]),...pauses.list.map(p=>[p.start,`pausa di ${number((p.end-p.start)/1000)} s`])].sort(([a],[b])=>a-b);
+   if(jumps.length){
     const list=document.createElement('ul');list.className='sensor-events';
-    list.append(...events.map(e=>item(button(`${clock(e.time)} · ${eventOf(e)}`,'',()=>go(e.time-60000,120000)))));
+    list.append(...jumps.map(([time,text])=>item(button(`${clock(time)} · ${text}`,'',()=>go(time-60000,120000)))));
     li.append(list);
    }
    return li;
