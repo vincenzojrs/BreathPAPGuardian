@@ -1,0 +1,25 @@
+{
+ "note": "Chiavi di prova, dati inventati: non usarle per nulla di vero.",
+ "master": "353ba90f8c0b3e0f355a3d6c960b7caed5f2c1412992277c0669a04a62e7dfd3",
+ "recovery": "PAQC-GM0W-7WKZ-PCX2-19H7-CJ1Y-GRVR-VS96-M06M-W6J0-APWA-GB40-NH4J-PPB7",
+ "header": {
+  "format": "sleep-guardian",
+  "version": 1,
+  "id": "f0bcfd81abefcdf9ae5e5de58d1a8683",
+  "key": "WlGtaiHxlDu2/tesCNCV2s5zDhiUTMa6O2PzaP50hsP22r+YAUJqKEeGEPWM+jF1jN8hVwhV7qTnMQFf"
+ },
+ "files": [
+  {
+   "type": 1,
+   "plain": "Blocco di prova del formato 1.\n",
+   "name": "2b650b5ba5e5036c6ec4f2377038a8c3089be1a41288b0d9f935b05cb0112fe8",
+   "data": "U0xHRAEBQ9kfhFEFinBvcnPy4oWvkAC3ISYKV/QdUO8L+kiaxgr4VbMMIuxfRtWRSfOK3z1jT6dCzAlhJjcrKkkEurCS+KmJ0w=="
+  },
+  {
+   "type": 2,
+   "plain": "{\"parents\":[]}",
+   "name": "eb426ea710f6a681c3778b66170060bd8fa54008b26589258a7435f3025d4800",
+   "data": "U0xHRAECxsuhSDfNEhY3efp1YRYOZUaTgMwwd//IwZ3k5qJjBWlknhwTplkHH2sYDTc1ubJgM/U="
+  }
+ ]
+}
