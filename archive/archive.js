@@ -17,6 +17,8 @@ import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
 import {interpret,identify,readerOf,isPhilips,encrypted} from './reader.js';
 import {publish} from './published.js';
 import * as synced from './folder.js';
+import * as backups from './backup.js';
+import {zipWriter} from '../engine/zip.js';
 
 const NO_FLOW=/_(PLD|SAD|EVE|CSL)\.EDF$/;
 // Circa cinque notti da 8 ore. Una da 24 ore occupa 38 MB: ci sta sempre.
@@ -400,6 +402,29 @@ export function createArchive(backend){
   describe:(master,name)=>synced.describe(backend,master,name),
   ...Object.fromEntries(['status','sync','republish','load','resolve'].map(name=>[name,(...args)=>writing(()=>synced[name](backend,...args))]))
  };
+ // Il backup indipendente (ADR 0007). sink: dove scrivere lo ZIP; senza, la cartella scelta con choose.
+ const backup={
+  header:backend.keys,
+  connect:header=>writing(()=>backend.setKeys(header)),
+  choose:backend.backup&&(()=>writing(backend.backup.choose)),info:backend.backup?.info,
+  estimate:()=>backups.estimate(backend),
+  // folder: quella mostrata all'utente. Un'altra scheda può averne scelta un'altra.
+  create:(keys,sink,{folder,...options}={})=>writing(async()=>{
+   // Anche alla fine: una finestra di scelta rimasta aperta risponde senza il lucchetto.
+   const same=async()=>{if(folder&&(await backend.backup.info()).folder!==folder)throw fail('CONFLICT','La cartella del backup è cambiata nel frattempo: ricomincia.');};
+   await same();
+   if(!sink){
+    const found=await backups.createBackup(backend,keys,await backups.folderTarget(backend.backup,keys),options);
+    await same();
+    return found;
+   }
+   const writer=zipWriter(sink),found=await backups.createBackup(backend,keys,backups.zipTarget(writer),options);
+   await writer.finish();
+   return found;
+  }),
+  versions:(master,source)=>backups.versions(source,master),
+  restore:(header,master,source,name,options)=>writing(()=>backups.restore(backend,{header,master},source,name,options))
+ };
  const getExcluded=async()=>(await backend.excluded()).sort();
  const excludeNight=key=>writing(async()=>{
   const {revision}=await backend.state();
@@ -451,5 +476,5 @@ export function createArchive(backend){
   return new Blob([bytes],{type});
  }
 
- return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,previewAlignment:alignment.preview,alignRecording,previewSensor:sensors.preview,importSensor,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,exportSignal,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,exportArchive,folder,where:backend.where,persist:backend.persist,close:backend.close};
+ return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,previewAlignment:alignment.preview,alignRecording,previewSensor:sensors.preview,importSensor,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,exportSignal,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,exportArchive,folder,backup,where:backend.where,persist:backend.persist,close:backend.close};
 }

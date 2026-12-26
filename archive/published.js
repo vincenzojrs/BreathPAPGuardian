@@ -40,7 +40,7 @@ async function publishedFiles(source,master,base){
 
 // Legge l'archivio locale e scrive la revisione: blocchi, manifesto, per ultimo il puntatore.
 // base: la versione da cui riusare i file già pubblicati. missing: riceve i file persi che non si sono potuti pubblicare.
-export async function publish(backend,{header,master},target,parents=[],{base,missing=[]}={}){
+export async function publish(backend,{header,master},target,parents=[],{base,missing=[],onProgress,signal}={}){
  const seal=await openSeal(header,master),state=await backend.state();
  const found=await target.read('archive.json');
  if(found){
@@ -58,6 +58,7 @@ export async function publish(backend,{header,master},target,parents=[],{base,mi
  const put=async bytes=>{
   const names=[];
   for(let at=0;at<bytes.byteLength;at+=SIZE){
+   signal?.throwIfAborted();
    const slice=bytes.subarray(at,at+SIZE),name=await seal.name(BLOCK,slice);
    if(!await has(name))await target.write(blockPath(name),(await seal.seal(BLOCK,slice)).data);
    names.push(name);
@@ -66,9 +67,14 @@ export async function publish(backend,{header,master},target,parents=[],{base,mi
  };
  const known=await publishedFiles(target,master,base);
  // Un file già pubblicato non si rilegge. Uno perso o cambiato sul disco si dichiara (chunks: null).
+ let done=0,total=0;
+ // Uno per volta: con un backup il controllo rilegge il blocco.
+ const all=async chunks=>{for(const name of chunks)if(!await has(name))return false;return true;};
  const file=async(what,sha256,size,read)=>{
+  await onProgress?.({phase:'files',done:done++,total});
+  signal?.throwIfAborted();
   const old=known.get(sha256);
-  if(old&&(await Promise.all(old.map(has))).every(Boolean))return old;
+  if(old&&await all(old))return old;
   let bytes;
   try{
    bytes=new Uint8Array(await read());
@@ -84,11 +90,13 @@ export async function publish(backend,{header,master},target,parents=[],{base,mi
  };
 
  const catalog=await backend.catalog();
+ const rows=await backend.sources(),notes=await backend.annotations(),before=missing.length;
+ total=rows.length+notes.reduce((sum,n)=>sum+n.media.length,0);
  const sources=[];
- for(const row of await backend.sources())
+ for(const row of rows)
   sources.push({...row,chunks:await file(row.path,row.sha256,row.size,()=>backend.load(row.operation,row.path))});
  const annotations=[];
- for(const note of await backend.annotations()){
+ for(const note of notes){
   const media=[];
   for(const item of note.media)
    media.push({...item,chunks:await file(item.name,item.sha256,item.size,async()=>(await backend.media(item.sha256)).arrayBuffer())});
@@ -106,6 +114,9 @@ export async function publish(backend,{header,master},target,parents=[],{base,mi
  for(const groups of Object.values(tables))
   for(const [group,rows] of Object.entries(groups))groups[group]=await put(utf8(JSON.stringify(rows)));
 
+ // Un allegato tolto proprio adesso non è perso: le note hanno una revisione propria.
+ if(missing.length>before&&JSON.stringify(await backend.annotations())!==JSON.stringify(notes))throw fail('CONFLICT','L\'archivio è cambiato durante la copia: ripeti.');
+ signal?.throwIfAborted();
  if((await backend.state()).revision!==state.revision)throw fail('CONFLICT','L\'archivio è cambiato durante la copia: ripeti.');
  // Solo questi tre campi: lo stato del server contiene anche il percorso della cartella.
  const {revision,device,serial}=state;

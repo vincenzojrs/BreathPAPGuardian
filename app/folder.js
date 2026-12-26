@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Riquadro della cartella sincronizzata: collegarla, pubblicare da sé, caricare e scegliere le versioni (ADR 0006).
-import {createKeys,unlock} from '../archive/seal.js';
-import {saveKey,loadKey} from '../archive/keys.js';
+import {loadKey} from '../archive/keys.js';
+import {askKey,newKey,button} from './keys.js';
 
 const $=id=>document.getElementById(id);
 const when=iso=>new Date(iso).toLocaleString('it-IT',{dateStyle:'medium',timeStyle:'short'});
 // Si pubblica dopo cinque secondi senza altre modifiche; si guarda ogni due.
 const QUIET=5000,EVERY=2000;
 
-function button(text,onclick){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=onclick;return b;}
 const element=(name,text)=>{const found=document.createElement(name);found.textContent=text;return found;};
 
 // Ciò che una versione ha e le altre no: notti, e note scritte o cambiate.
@@ -119,37 +118,15 @@ export async function createFolderPanel({archive,busy,done,failed}){
   render();
  }
 
- // Chiede la chiave di recupero. header: quello dell'archivio; then(master): cosa farne.
+ // Chiede la chiave di recupero. header: quello dell'archivio; then(): cosa farne.
  function ask(header=info.header,then){
-  clear();form=true;say('Scrivi la chiave di recupero di questo archivio.');
-  const field=document.createElement('input');field.id='sync-key';field.size=72;field.autocomplete='off';field.spellcheck=false;
-  const label=element('label','Chiave di recupero ');label.append(field);
-  actions(label,button('Apri',async()=>{
-   try{
-    const master=await unlock(header,field.value);
-    field.value='';
-    await saveKey(header.id,master);
-    if(then)await then();
-    await connected();
-   }catch(e){say(e.message);}
-  }),chooseAgain());
+  clear();form=true;
+  askKey({say,actions,prefix:'sync',header,cancel:chooseAgain(),async opened(){if(then)await then();await connected();}});
  }
 
- // Un archivio nuovo: la chiave si mostra una volta e si fa riscrivere.
  async function create(){
-  const keys=await createKeys();
-  clear();form=true;say('Conserva questa chiave nel gestore di password o su carta, fuori dalla cartella. Senza, e senza questo Mac, i dati cifrati sono persi.');
-  const shown=element('code',keys.recovery);shown.id='sync-recovery';
-  const field=document.createElement('input');field.id='sync-key';field.size=72;field.autocomplete='off';field.spellcheck=false;
-  const label=element('label','Riscrivila per conferma ');label.append(field);
-  actions(shown,label,button('Conferma',async()=>{
-   try{
-    const master=await unlock(keys.header,field.value);
-    await saveKey(keys.header.id,master);
-    await archive.folder.connect(keys.header);
-    await connected();
-   }catch(e){say(e.code==='WRONG_KEY'?'Non è la chiave mostrata: ricontrolla.':e.message);}
-  }),button('Annulla',render));
+  clear();form=true;
+  await newKey({say,actions,prefix:'sync',cancel:button('Annulla',render),async confirmed(header){await archive.folder.connect(header);await connected();}});
  }
 
  async function connected(){
@@ -168,6 +145,13 @@ export async function createFolderPanel({archive,busy,done,failed}){
    try{header=JSON.parse(new TextDecoder().decode(await archive.folder.read('archive.json',true)));}
    catch(e){if(e.code!=='MISSING')throw e;}
    if(!header){
+    info=await archive.folder.info();
+    // La chiave dell'archivio è una: se l'ha già creata un backup, si usa quella.
+    if(chosen.empty&&info.header&&!info.folder){
+     const connect=()=>archive.folder.connect(info.header);
+     if(await loadKey(info.header.id)){await connect();return connected();}
+     return ask(info.header,connect);
+    }
     if(chosen.empty)return create();
     form=false;say('La cartella non è vuota e non contiene un archivio: scegline una vuota.');return;
    }

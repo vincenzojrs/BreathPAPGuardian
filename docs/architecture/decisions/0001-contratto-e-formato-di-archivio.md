@@ -2,7 +2,7 @@
 
 **Stato:** approvata
 **Sostituisce:** nessuna
-**Completata da:** [0005](0005-formato-pubblicato.md), [0006](0006-cartella-sincronizzata.md)
+**Completata da:** [0005](0005-formato-pubblicato.md), [0006](0006-cartella-sincronizzata.md), [0007](0007-backup-e-ripristino.md)
 
 Chiavi, cifratura e minacce: [0002](0002-chiavi-e-modello-di-minaccia.md). Operazioni e invarianti dei dati: [specifica](../../superpowers/specs/2026-12-22-sleep-guardian-2.md).
 

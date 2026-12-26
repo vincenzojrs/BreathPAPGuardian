@@ -26,6 +26,23 @@ export function openPortable({dataDir,docker}){
   // expected: la revisione da cui parte la scrittura; il server rifiuta se l'archivio è andato avanti.
   // adopt: il caricamento di un'altra versione, ammesso anche con le modifiche bloccate.
   begin:async(size,expected,adopt)=>(await json('POST','/api/import',{expected,size,adopt})).operation,
+  keys:async()=>(await json('GET','/api/folder')).header,
+  setKeys:header=>json('POST','/api/folder/keys',{header}),
+  // La cartella del backup, scelta ogni volta.
+  backup:{
+   choose:()=>json('POST','/api/backup/choose',{}),
+   info:()=>json('GET','/api/backup'),
+   read:async path=>{
+    try{return new Uint8Array(await (await api('GET','/api/backup/file?'+new URLSearchParams({path}))).arrayBuffer());}
+    catch(e){if(e.code==='MISSING')return null;throw e;}
+   },
+   write:(path,bytes)=>api('PUT','/api/backup/file?'+new URLSearchParams({path}),bytes),
+   empty:async()=>(await json('GET','/api/backup')).empty
+  },
+  restore:{
+   media:(sha256,blob)=>api('PUT',`/api/media/${sha256}`,blob),
+   adopt:(operation,request)=>json('POST',`/api/import/${operation}/adopt`,request)
+  },
   folder:{
    info:()=>json('GET','/api/folder'),
    choose:()=>json('POST','/api/folder/choose',{}),
