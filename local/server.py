@@ -257,7 +257,7 @@ class Store:
             device, serial = db.execute('SELECT device, serial FROM meta').fetchone() or ('', '')
             return {'app': 'sleep-guardian', 'version': SCHEMA, 'revision': self.revision(db), 'device': device,
                     'serial': serial, 'dataDir': str(self.folder), 'docker': Path('/.dockerenv').exists(),
-                    'picker': bool(shutil.which('osascript'))}
+                    'picker': bool(shutil.which('osascript')), 'free': shutil.disk_usage(self.folder).free}
 
     def saved(self):
         # Solo le versioni definitive: quelle dell'operazione aperta non contano.
@@ -802,7 +802,8 @@ class Handler(BaseHTTPRequestHandler):
         if command == 'POST' and path == '/api/import':
             request = self.request_json()
             return self.json(self.store.begin(request['expected'], request['size'], bool(request.get('adopt'))))
-        match = re.fullmatch(r'/api/import/([0-9a-f]{32})(/source|/commit|/adopt)?', path)
+        # Con i trattini: gli originali di un backup fatto nel browser.
+        match = re.fullmatch(r'/api/import/([0-9a-f]{32}|[0-9a-f-]{36})(/source|/commit|/adopt)?', path)
         if match:
             operation, part = match.groups()
             if command == 'PUT' and part == '/source':

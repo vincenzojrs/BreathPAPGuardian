@@ -126,7 +126,7 @@ export async function openArchive(name='sleep-guardian'){
    await write('meta',s=>s.put({id:'pending',operation}));
    return operation;
   },
-  save:(operation,source,bytes)=>write('sources',s=>s.put({...source,blob:new Blob([bytes])})),
+  save:(operation,source,bytes)=>write('sources',s=>s.put({...source,operation,blob:new Blob([bytes])})),
   async load(operation,path,signal,range){
    const source=await read('sources','get',[operation,path]);
    // Senza blob: era già perso nella copia da cui si è ripristinato.
