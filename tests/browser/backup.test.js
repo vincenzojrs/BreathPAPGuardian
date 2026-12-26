@@ -332,3 +332,27 @@ test('"Annulla" ferma il backup e il ripristino senza lasciare niente a metà', 
     assert.deepEqual([...a.errors, ...b.errors], []);
   } finally { await a.close(); await b.close(); }
 });
+
+test('se il browser nega il file privato la pagina parte lo stesso', async () => {
+  const context = await newContext(browser);
+  const deny = "navigator.storage.getDirectory = () => Promise.reject(new DOMException('negato', 'UnknownError'));\n";
+  await context.addInitScript(deny);
+  await context.route(ORIGIN + '/app/backup-worker.js', route => route.fulfill({contentType: 'text/javascript',
+    body: "import './deny.js';\n" + fs.readFileSync(path.join(__dirname, '../../app/backup-worker.js'), 'utf8')}));
+  await context.route(ORIGIN + '/app/deny.js', route => route.fulfill({contentType: 'text/javascript', body: deny}));
+  try {
+    const page = await context.newPage();
+    await page.goto(ORIGIN + '/app/');
+    await page.locator('#folder:enabled').waitFor({timeout: 10000});
+    await page.locator('#backup-zip').waitFor({timeout: 10000});
+    await page.evaluate(async () => { window.archive = await (await import('/archive/open.js')).openArchive(); });
+    await seed(page);
+    await page.reload();
+    await page.getByRole('button', {name: 'Crea backup'}).click();
+    await page.getByRole('button', {name: 'Avvia il backup'}).click();
+    const key = await page.locator('#backup-recovery').textContent();
+    await page.locator('#backup-key').fill(key);
+    await page.getByRole('button', {name: 'Conferma'}).click();
+    await page.locator('#backup-status').filter({hasText: 'finestra privata'}).waitFor({timeout: 20000});
+  } finally { await context.close(); }
+});

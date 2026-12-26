@@ -8,8 +8,12 @@ const ZIP='backup.zip';
 let controller=null;
 
 async function zipped(create){
- const directory=await navigator.storage.getDirectory(),handle=await directory.getFileHandle(ZIP,{create:true});
- const access=await handle.createSyncAccessHandle();
+ let directory,handle,access;
+ try{
+  directory=await navigator.storage.getDirectory();
+  handle=await directory.getFileHandle(ZIP,{create:true});
+  access=await handle.createSyncAccessHandle();
+ }catch{throw Object.assign(Error('Il browser non permette di preparare il file: succede per esempio in una finestra privata.'),{code:'NO_ZIP'});}
  let at=0,found;
  try{
   access.truncate(0);

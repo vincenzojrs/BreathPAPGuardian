@@ -10,7 +10,7 @@ const size=bytes=>`${Math.max(1,Math.ceil(bytes/1e6)).toLocaleString('it-IT')} M
 const element=(name,text)=>{const found=document.createElement(name);found.textContent=text;return found;};
 const nightsText=n=>n===1?'1 notte':`${n} notti`;
 // Il file provvisorio dello ZIP (app/backup-worker.js).
-const dropZip=async()=>(await navigator.storage.getDirectory()).removeEntry('backup.zip').catch(()=>{});
+const dropZip=()=>navigator.storage.getDirectory().then(directory=>directory.removeEntry('backup.zip')).catch(()=>{});
 
 export async function createBackupPanel({archive,busy,done,failed}){
  const panel=$('backup');
