@@ -302,6 +302,8 @@ both('cambiando notte i grafici si svuotano e la risposta di prima non entra', a
 });
 
 both('segnali scelti e riordinati si ritrovano alla riapertura', async (page, env) => {
+  // Il trascinamento di prova vuole i due grafici nello schermo insieme.
+  await page.setViewportSize({width: 1200, height: 1100});
   await openNight(page, '2026-12-20');
   // Trascinando la maniglia: la limitazione di flusso prende il posto del flusso.
   await page.locator('.signal[data-signal="FlowLim.2s"] .handle').dragTo(page.locator('.signal[data-signal="Flow.40ms"]'));
