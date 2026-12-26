@@ -508,6 +508,51 @@ test('senza EPAP la pressione resta sola, e l\'EPAP ha anche il suo grafico', as
   }, {files: [...sample(), other(), alone]});
 });
 
+async function jump(page, time) {
+  await page.locator('#goto-time').fill(time);
+  await page.locator('#goto-time').press('Enter');
+  await settle(page);
+}
+both('"Vai all\'ora" porta i grafici sull\'orario scritto', async page => {
+  await openNight(page, '2026-12-20');
+  await jump(page, '23:23:20');
+  assert.equal(await text(page, 'range'), '23:18:20 - 23:28:20');
+  await page.locator('#undo-zoom').click();
+  assert.equal(await text(page, 'range'), '22:00:00 - 01:30:00');
+  await page.locator('#span').selectOption('120');
+  // Dopo mezzanotte, senza secondi.
+  await jump(page, '00:30');
+  assert.equal(await text(page, 'range'), '00:29:00 - 00:31:00');
+  await jump(page, '22:00:00');
+  assert.equal(await text(page, 'range'), '22:00:00 - 22:02:00');
+  await jump(page, '01:30:00');
+  assert.equal(await text(page, 'range'), '01:28:00 - 01:30:00');
+});
+
+test('un orario fuori dalla notte non sposta la vista e lo dice', async () => {
+  await withNights('browser', async page => {
+    await openNight(page, '2026-12-20');
+    await page.locator('#span').selectOption('120');
+    for (const time of ['12:00', '01:30:01']) {
+      await jump(page, time);
+      assert.equal(await text(page, 'range'), '22:00:00 - 22:02:00');
+      assert.equal(await text(page, 'night-status'), 'L\'orario non rientra in questa notte: va dalle 22:00:00 alle 01:30:00.');
+    }
+    await jump(page, '23:00');
+    assert.equal(await text(page, 'range'), '22:59:00 - 23:01:00');
+    assert.equal(await text(page, 'night-status'), '');
+    // Nella pausa tra le 23:00 e le 23:15 ci si va lo stesso.
+    await jump(page, '23:05');
+    assert.equal(await text(page, 'range'), '23:04:00 - 23:06:00');
+    assert.equal(await curve(page, 'Flow.40ms', 0.5), null);
+    // Nel campo le frecce restano sue, Esc vale come dagli altri comandi.
+    await page.locator('#goto-time').press('ArrowLeft');
+    assert.equal(await text(page, 'range'), '23:04:00 - 23:06:00');
+    await page.locator('#goto-time').press('Escape');
+    assert.equal(await text(page, 'range'), '22:00:00 - 01:30:00');
+  });
+});
+
 both('statistiche della notte intera, con gli zeri esclusi solo a richiesta', async page => {
   await openNight(page, '2026-12-20');
   await show(page, 'night-stats');
