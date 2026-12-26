@@ -32,4 +32,16 @@ function startServer({dir = tempDir(), args = ['--allow-unencrypted'], env = {},
   });
 }
 
-module.exports = {startServer, tempDir};
+// La finestra di scelta del Mac sostituita: risponde con il percorso scritto in SG_PICK (vuoto: annullata).
+const PICKER = `import os,shutil,subprocess
+_which=shutil.which
+shutil.which=lambda name,*a,**k: '/usr/bin/osascript' if name=='osascript' else _which(name,*a,**k)
+_run=subprocess.run
+def run(args,*a,**k):
+  if str(args[0]).endswith('osascript'):
+    picked=open(os.environ['SG_PICK']).read()
+    return subprocess.CompletedProcess(args,0 if picked else 1,stdout=picked,stderr='' if picked else 'User canceled. (-128)')
+  return _run(args,*a,**k)
+subprocess.run=run`;
+
+module.exports = {startServer, tempDir, PICKER};

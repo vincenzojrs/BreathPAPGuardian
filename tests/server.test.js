@@ -9,7 +9,7 @@ const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
 const {DatabaseSync} = require('node:sqlite');
-const {startServer, tempDir} = require('./server-helpers.js');
+const {startServer, tempDir, PICKER} = require('./server-helpers.js');
 
 function call(server, method, url, {body, headers = {}, agent} = {}) {
   const data = body === undefined || Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
@@ -171,7 +171,7 @@ test('spazio insufficiente all\'inizio, su un file o alla conclusione: NO_SPACE 
 });
 
 test('un archivio di un\'altra versione non parte e non viene toccato', async () => {
-  for (const [version, message] of [[10, /più recente/], [1, /versione di prova/]]) {
+  for (const [version, message] of [[11, /più recente/], [1, /versione di prova/]]) {
     const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
     const db = new DatabaseSync(file);
     db.exec('PRAGMA user_version=' + version);
@@ -393,7 +393,7 @@ test('un archivio di versione 3 si converte senza toccare il resto', async () =>
     assert.deepEqual(await catalog(server), [NIGHT]);
   }, {dir});
   db = new DatabaseSync(file, {readOnly: true});
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 10);
   db.close();
 });
 
@@ -422,7 +422,7 @@ sqlite3.connect=lambda *a,**k:real(*a,factory=Broken,**k)`;
   await assert.rejects(startServer({dir, wrapper}), e => /interrotta/.test(e.output));
   assert.deepEqual(read(), before);
   await withServer(async server => assert.deepEqual(await saved(server), []), {dir});
-  assert.deepEqual(read(), [...before.slice(0, 3), 9, 4]);
+  assert.deepEqual(read(), [...before.slice(0, 3), 10, 4]);
 });
 
 const excluded = async server => (await call(server, 'GET', '/api/excluded')).json;
@@ -580,6 +580,158 @@ test('un archivio di versione 7 si converte senza toccare il resto', async () =>
   db.close();
   await withServer(async server => assert.deepEqual(await catalog(server), [NIGHT]), {dir});
   db = new DatabaseSync(file, {readOnly: true});
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 10);
   db.close();
 });
+
+// La cartella sincronizzata (ADR 0006): il server sposta byte opachi e tiene lo stato di questo Mac.
+const HEADER = {format: 'sleep-guardian', version: 1, id: 'a'.repeat(32), key: 'x'};
+const NAME = 'ab' + '1'.repeat(62), BLOCK = `blocks/ab/${NAME}`, MANIFEST = 'revisions/' + '2'.repeat(64);
+
+async function withFolder(run, {data = tempDir()} = {}) {
+  const folder = tempDir(), pick = path.join(tempDir(), 'scelta');
+  fs.writeFileSync(pick, folder);
+  const options = {dir: data, wrapper: PICKER, env: {SG_PICK: pick}};
+  await withServer(server => run(server, {folder, pick, data, options}), options);
+}
+const choose = server => call(server, 'POST', '/api/folder/choose', {body: {}});
+const link = async (server, header = HEADER) => { await choose(server); return call(server, 'POST', '/api/folder/connect', {body: {header}}); };
+const fileUrl = (name, extra = '') => '/api/folder/file?path=' + encodeURIComponent(name) + extra;
+const put = (server, name, data) => call(server, 'PUT', fileUrl(name), {body: data});
+const folderState = async server => (await call(server, 'GET', '/api/folder')).json;
+const list = async server => (await call(server, 'GET', '/api/folder/list')).json;
+
+test('la cartella si sceglie, si collega e riceve solo i file del formato', () => withFolder(async (server, {folder, pick}) => {
+  assert.equal((await folderState(server)).folder, null);
+  fs.writeFileSync(path.join(folder, '.DS_Store'), '');
+  assert.deepEqual((await choose(server)).json, {folder: fs.realpathSync(folder), empty: true});
+  // Finché non è collegata non si scrive.
+  assert.equal((await put(server, BLOCK, DATA)).status, 409);
+  assert.equal((await call(server, 'POST', '/api/folder/connect', {body: {header: HEADER}})).status, 200);
+  assert.equal((await put(server, BLOCK, DATA)).status, 200);
+  assert.equal((await put(server, 'latest', Buffer.from('x'))).status, 200);
+  assert.equal((await put(server, MANIFEST, DATA)).status, 200);
+  assert.deepEqual(fs.readFileSync(path.join(folder, BLOCK)), DATA);
+  assert.deepEqual((await call(server, 'GET', fileUrl(BLOCK))).raw, DATA);
+  assert.equal((await call(server, 'GET', fileUrl('archive.json'))).status, 404);
+  for (const bad of ['../fuori', 'blocks/ab/../../x', `blocks/cd/${NAME}`, 'latest (1)', 'altro', '/etc/passwd', 'revisions/abc']) {
+    assert.equal((await put(server, bad, DATA)).status, 400, bad);
+    assert.equal((await call(server, 'GET', fileUrl(bad))).status, 400, bad);
+  }
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['.DS_Store', 'blocks', 'latest', 'revisions']);
+  assert.deepEqual(fs.readdirSync(path.join(folder, 'blocks/ab')), [NAME]);
+  assert.equal((await put(server, BLOCK, DATA)).status, 200);
+  // Annullata la finestra: nessuna scelta.
+  fs.writeFileSync(pick, '');
+  assert.deepEqual((await choose(server)).json, {folder: null});
+}));
+
+test('un collegamento simbolico nella cartella non si segue', () => withFolder(async (server, {folder}) => {
+  await link(server);
+  const outside = tempDir();
+  fs.symlinkSync(outside, path.join(folder, 'revisions'));
+  assert.equal((await put(server, MANIFEST, DATA)).status, 400);
+  assert.deepEqual(fs.readdirSync(outside), []);
+}));
+
+test('la cartella dei dati, o che la contiene, non si può scegliere', () => withFolder(async (server, {data, pick}) => {
+  for (const chosen of [data, path.join(data, 'sources'), path.dirname(data)]) {
+    fs.writeFileSync(pick, chosen);
+    assert.equal((await choose(server)).status, 409, chosen);
+  }
+}));
+
+test('la cartella scelta e i blocchi scritti restano dopo il riavvio; i blocchi alterati non contano', () => withFolder(async (server, {folder, options}) => {
+  await link(server);
+  await put(server, BLOCK, DATA);
+  await put(server, MANIFEST, DATA);
+  fs.writeFileSync(path.join(folder, 'revisions', '3'.repeat(64) + ' (conflicted copy)'), 'x');
+  assert.deepEqual(await list(server), {revisions: [MANIFEST.slice(10)], blocks: [NAME], intact: [NAME], parents: {}});
+  await server.stop();
+  await withServer(async second => {
+    assert.equal((await folderState(second)).folder, fs.realpathSync(folder));
+    fs.truncateSync(path.join(folder, BLOCK), 3);
+    assert.deepEqual((await list(second)).intact, []);
+    assert.deepEqual((await list(second)).blocks, [NAME]);
+    await call(second, 'POST', '/api/folder/parents', {body: {[MANIFEST.slice(10)]: []}});
+    assert.deepEqual((await list(second)).parents, {[MANIFEST.slice(10)]: []});
+  }, options);
+}));
+
+test('le modifiche si contano, e con la cartella bloccata si rifiutano tutte tranne Glasgow', () => withFolder(async server => {
+  await link(server);
+  await imported(server);
+  let state = await folderState(server);
+  assert.notEqual(state.changes, state.published);
+  await call(server, 'POST', '/api/folder/published', {body: {base: '2'.repeat(64), changes: state.changes}});
+  state = await folderState(server);
+  assert.deepEqual([state.base, state.changes === state.published], ['2'.repeat(64), true]);
+  await save(server, 1);
+  assert.equal((await folderState(server)).changes, state.changes, 'Glasgow non fa partire una pubblicazione');
+  await call(server, 'POST', '/api/folder/blocked', {body: {blocked: true}});
+  const refused = [await begin(server, {expected: 1, size: 1}), await exclude(server, 1),
+    await call(server, 'POST', '/api/annotations', {body: {expected: 0, row: NOTE}}),
+    await call(server, 'DELETE', `/api/annotations/${NOTE.id}?expected=1`), await savePolar(server, 1, ROW)];
+  for (const response of refused) assert.deepEqual([response.status, response.json.code], [409, 'NOT_EDITOR']);
+  assert.equal((await save(server, 1)).status, 200);
+  assert.equal((await folderState(server)).changes, state.changes);
+  await call(server, 'POST', '/api/folder/blocked', {body: {blocked: false}});
+  assert.equal((await exclude(server, 1)).status, 200);
+  assert.equal((await folderState(server)).changes, state.changes + 1);
+}));
+
+// Ciò che un altro Mac ha pubblicato, in forma di righe.
+const REMOTE = () => {
+  const night = {...NIGHT, key: '2026-12-21'};
+  const row = {operation: 'f'.repeat(32), path: 'DATALOG/20261221/B_BRP.EDF', name: 'B_BRP.edf', size: DATA.length, sha256: sha(DATA), reader: 'resmed-edf-v1', imported: 5, revision: 4, keys: [night.key]};
+  const lost = {...row, path: 'DATALOG/20261221/PERSO.EDF', sha256: 'c'.repeat(64)};
+  return {meta: {revision: 4, device: 'PAP', serial: 'S1', imported: 5}, base: '2'.repeat(64), blocks: [NAME],
+    tables: {sources: [row, lost], catalog: [night], glasgow: [], polar: [], annotations: [{...NOTE, night: night.key, revision: 3}], excluded: []}};
+};
+async function adopt(server, body, changes) {
+  const {json: {operation}} = await call(server, 'POST', '/api/import', {body: {expected: (await revision(server)), size: 1, adopt: true}});
+  await call(server, 'PUT', source(operation), {body: DATA});
+  await call(server, 'PUT', `/api/media/${sha(PHOTO)}`, {body: PHOTO});
+  return call(server, 'POST', `/api/import/${operation}/adopt`, {body: {...body, changes: changes ?? (await folderState(server)).changes}});
+}
+
+test('il caricamento sostituisce l\'archivio in un colpo solo, e solo se non è cambiato', () => withFolder(async (server, {folder, data}) => {
+  await link(server);
+  await imported(server);
+  await put(server, BLOCK, DATA);
+  await call(server, 'POST', '/api/folder/blocked', {body: {blocked: true}});
+  const before = await catalog(server);
+  assert.equal((await adopt(server, REMOTE(), -1)).json.code, 'CONFLICT');
+  assert.deepEqual(await catalog(server), before);
+  for (const bad of [{sources: [{...REMOTE().tables.sources[0], sha256: '../../x'}]}, {annotations: [{...NOTE, media: [{sha256: '..'}]}]}])
+    assert.equal((await adopt(server, {...REMOTE(), tables: {...REMOTE().tables, ...bad}})).status, 400);
+  assert.deepEqual(await catalog(server), before);
+  assert.equal((await adopt(server, REMOTE())).status, 200);
+  assert.deepEqual((await catalog(server)).map(n => n.key), ['2026-12-21']);
+  assert.equal(await revision(server), 5);
+  const state = await folderState(server);
+  assert.deepEqual([state.base, state.blocked, state.changes === state.published], ['2'.repeat(64), false, true]);
+  assert.deepEqual((await saved(server)), []);
+  assert.deepEqual((await call(server, 'GET', '/api/sources')).json.map(s => s.path), ['DATALOG/20261221/B_BRP.EDF', 'DATALOG/20261221/PERSO.EDF']);
+  assert.deepEqual((await call(server, 'GET', '/api/folder/have')).json, {sources: [sha(DATA)], media: [sha(PHOTO)]});
+  const lost = await call(server, 'GET', `/api/import/${'f'.repeat(32)}/source?path=DATALOG/20261221/PERSO.EDF`);
+  assert.deepEqual([lost.status, lost.json.code], [404, 'MISSING']);
+  assert.deepEqual(fs.readdirSync(path.join(data, 'sources')), [sha(DATA)]);
+  assert.deepEqual((await list(server)).intact, [NAME]);
+}));
+
+test('il caricamento interrotto lascia l\'archivio di prima', () => withFolder(async (server, {data, options}) => {
+  await link(server);
+  await imported(server);
+  const before = await catalog(server), state = await folderState(server);
+  const {json: {operation}} = await call(server, 'POST', '/api/import', {body: {expected: 1, size: 1, adopt: true}});
+  await call(server, 'PUT', source(operation), {body: DATA});
+  await server.stop('SIGKILL');
+  await withServer(async second => {
+    assert.deepEqual(await catalog(second), before);
+    assert.deepEqual(await folderState(second), state);
+    assert.equal((await adopt(second, REMOTE())).status, 200);
+    await second.stop('SIGKILL');
+  }, options);
+  await withServer(async third => assert.deepEqual((await catalog(third)).map(n => n.key), ['2026-12-21']), options);
+}));
