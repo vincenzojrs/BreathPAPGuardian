@@ -798,3 +798,86 @@ test('le versioni lasciate da parte si ricordano', () => withFolder(async server
   assert.equal((await call(server, 'POST', '/api/folder/aside', {body: [MANIFEST.slice(10)]})).status, 200);
   assert.deepEqual((await list(server)).aside, [MANIFEST.slice(10)]);
 }));
+
+// Il backup indipendente (ADR 0007).
+const backupUrl = name => '/api/backup/file?path=' + encodeURIComponent(name);
+const chooseBackup = server => call(server, 'POST', '/api/backup/choose', {body: {}});
+const HEADER2 = {...HEADER, id: 'b'.repeat(32)};
+
+test('il backup va nella cartella scelta, solo con i file del formato, e mostra lo spazio', () => withFolder(async (server, {folder, pick, data}) => {
+  assert.equal((await call(server, 'PUT', backupUrl('latest'), {body: DATA})).status, 409);
+  const chosen = (await chooseBackup(server)).json;
+  assert.deepEqual([chosen.folder, chosen.empty, chosen.same_disk, chosen.free > 0], [fs.realpathSync(folder), true, true, true]);
+  assert.equal((await call(server, 'PUT', backupUrl(BLOCK), {body: DATA})).status, 200);
+  assert.deepEqual((await call(server, 'GET', backupUrl(BLOCK))).raw, DATA);
+  assert.equal((await call(server, 'GET', backupUrl('latest'))).status, 404);
+  for (const bad of ['../fuori', '/etc/passwd', 'altro']) {
+    assert.equal((await call(server, 'PUT', backupUrl(bad), {body: DATA})).status, 400, bad);
+    assert.equal((await call(server, 'GET', backupUrl(bad))).status, 400, bad);
+  }
+  fs.symlinkSync(tempDir(), path.join(folder, 'revisions'));
+  assert.equal((await call(server, 'PUT', backupUrl(MANIFEST), {body: DATA})).status, 400);
+  // La cartella sincronizzata scelta intanto non sposta il backup.
+  const synced = tempDir();
+  fs.writeFileSync(pick, synced);
+  await link(server);
+  assert.equal((await call(server, 'PUT', backupUrl('latest'), {body: DATA})).status, 200);
+  assert.deepEqual([fs.existsSync(path.join(folder, 'latest')), fs.readdirSync(synced)], [true, []]);
+  assert.deepEqual((await list(server)).intact, []);
+  // Né la cartella sincronizzata né quella dei dati.
+  fs.mkdirSync(path.join(synced, 'dentro'));
+  for (const refused of [synced, path.join(synced, 'dentro'), data]) {
+    fs.writeFileSync(pick, refused);
+    assert.equal((await chooseBackup(server)).status, 409, refused);
+  }
+  fs.renameSync(folder, folder + '-staccato');
+  assert.equal((await call(server, 'PUT', backupUrl('latest'), {body: DATA})).json.code, 'NO_FOLDER');
+}));
+
+test('la chiave del backup resta dopo il riavvio e non sostituisce quella della cartella sincronizzata', () => withFolder(async (server, {options}) => {
+  assert.equal((await call(server, 'POST', '/api/backup/header', {body: {header: HEADER}})).status, 200);
+  await server.stop();
+  await withServer(async second => {
+    const state = (await call(second, 'GET', '/api/backup')).json;
+    assert.deepEqual([state.header, state.folder, state.free > 0], [HEADER, null, true]);
+    assert.equal((await call(second, 'GET', '/api/folder/list')).status, 409);
+    assert.equal((await link(second)).status, 200);
+    assert.equal((await call(second, 'POST', '/api/backup/header', {body: {header: HEADER2}})).json.code, 'OTHER_ARCHIVE');
+    assert.deepEqual((await folderState(second)).header, HEADER);
+  }, options);
+}));
+
+const restored = (server, header = HEADER) => adopt(server, {...REMOTE(), restore: header});
+test('un backup si ripristina solo in un archivio vuoto, e la cartella dello stesso archivio resta da confrontare', () => withFolder(async server => {
+  await link(server);
+  assert.equal((await restored(server, HEADER2)).json.code, 'OTHER_ARCHIVE');
+  assert.equal(await revision(server), 0);
+  assert.equal((await restored(server)).status, 200);
+  assert.deepEqual((await catalog(server)).map(n => n.key), ['2026-12-21']);
+  const state = await folderState(server);
+  assert.deepEqual([state.base, state.published, state.blocked, state.header], [null, -1, false, HEADER]);
+  assert.notEqual(state.changes, state.published);
+  const before = await catalog(server);
+  assert.equal((await restored(server)).json.code, 'NOT_EMPTY');
+  assert.deepEqual(await catalog(server), before);
+}));
+
+test('un ripristino annullato o interrotto lascia l\'archivio vuoto, senza file', () => withFolder(async (server, {data, options}) => {
+  const start = async server => {
+    const {json: {operation}} = await call(server, 'POST', '/api/import', {body: {expected: 0, size: 1, adopt: true}});
+    await call(server, 'PUT', source(operation), {body: DATA});
+    await call(server, 'PUT', `/api/media/${sha(PHOTO)}`, {body: PHOTO});
+    return operation;
+  };
+  const files = () => [...fs.readdirSync(path.join(data, 'sources')), ...fs.readdirSync(path.join(data, 'media'))];
+  await call(server, 'DELETE', `/api/import/${await start(server)}`);
+  assert.deepEqual(files(), []);
+  await start(server);
+  await server.stop('SIGKILL');
+  await withServer(async second => {
+    assert.deepEqual([await revision(second), await catalog(second)], [0, []]);
+    assert.equal((await restored(second)).status, 200);
+    await second.stop('SIGKILL');
+  }, options);
+  await withServer(async third => assert.deepEqual((await catalog(third)).map(n => n.key), ['2026-12-21']), options);
+}));

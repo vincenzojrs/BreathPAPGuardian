@@ -41,16 +41,20 @@ export async function openArchive(name='sleep-guardian'){
   if(from&&to)return IDBKeyRange.bound(from,to);
   return from?IDBKeyRange.lowerBound(from):to?IDBKeyRange.upperBound(to):null;
  }
- const pending=async()=>(await read('meta','get','pending'))?.operation;
+ const pending=()=>read('meta','get','pending');
  const remove=(tx,operation)=>{
   tx.objectStore('sources').delete(IDBKeyRange.bound([operation],[operation,[]]));
   tx.objectStore('meta').delete('pending');
  };
  // Solo l'operazione ancora aperta: quelle concluse non si toccano.
  async function discard(operation){
-  const tx=db.transaction(['meta','sources'],'readwrite'),finished=done(tx);
+  const tx=db.transaction(['meta','sources','media'],'readwrite'),finished=done(tx);
   const open=await result(tx.objectStore('meta').get('pending'));
-  if(open&&(!operation||open.operation===operation))remove(tx,open.operation);
+  if(open&&(!operation||open.operation===operation)){
+   remove(tx,open.operation);
+   // Un ripristino non concluso: le sue righe hanno già le operazioni definitive, e l'archivio era vuoto.
+   if(open.restore&&!await result(tx.objectStore('meta').get('archive')))for(const store of ['sources','media'])tx.objectStore(store).clear();
+  }
   await finished;
  }
 
@@ -81,21 +85,23 @@ export async function openArchive(name='sleep-guardian'){
   state:async()=>await read('meta','get','archive')??{revision:0,serial:'',device:''},
   async sources(){
    const open=await pending();
-   return (await read('sources','getAll')).filter(s=>s.operation!==open).map(({blob,...source})=>source);
+   // Finché un ripristino non si conclude non c'è niente.
+   if(open?.restore)return [];
+   return (await read('sources','getAll')).filter(s=>s.operation!==open?.operation).map(({blob,...source})=>source);
   },
-  async begin(size){
+  async begin(size,expected,restore=false){
    // Resti di un import interrotto.
    await discard();
    const {quota,usage}=await navigator.storage.estimate();
    if(size>quota-usage)throw fail('NO_SPACE',`Spazio insufficiente nel browser: servono ${Math.ceil(size/1e6)} MB.`);
    const operation=crypto.randomUUID();
-   await write('meta',s=>s.put({id:'pending',operation}));
+   await write('meta',s=>s.put({id:'pending',operation,restore}));
    return operation;
   },
   save:(operation,source,bytes)=>write('sources',s=>s.put({...source,blob:new Blob([bytes])})),
   async load(operation,path,signal,range){
    const source=await read('sources','get',[operation,path]);
-   if(!source)throw fail('NO_SOURCE','L\'originale non è più nell\'archivio.');
+   if(!source?.blob)throw fail('NO_SOURCE','L\'originale non è più nell\'archivio.');
    return (range?source.blob.slice(range.at,range.at+range.length):source.blob).arrayBuffer();
   },
   // Unica transazione che rende visibile ciò che è nuovo.
@@ -114,6 +120,37 @@ export async function openArchive(name='sleep-guardian'){
    await finished;
   },
   discard,
+  // Il ripristino di un backup (ADR 0007): solo in un archivio vuoto.
+  backup:{
+   async info(){
+    // Senza i resti di un ripristino interrotto, che occupano spazio.
+    await discard();
+    const {quota,usage}=await navigator.storage.estimate();
+    return {header:(await read('meta','get','backup'))?.header??null,folder:null,free:Math.max(0,quota-usage)};
+   },
+   remember:header=>write('meta',s=>s.put({id:'backup',header})),
+   have:async()=>({sources:[],media:[]}),
+   save:(operation,rows,bytes)=>write('sources',s=>{const blob=new Blob([bytes]);for(const row of rows)s.put({...row,blob});}),
+   media:(sha256,blob)=>write('media',s=>s.put({sha256,blob})),
+   async adopt(operation,{lost,meta:{revision,device,serial,imported},tables,restore}){
+    const stores=['sources','catalog','glasgow','polar','annotations','excluded'],tx=db.transaction(['meta','media',...stores],'readwrite'),finished=done(tx);
+    const store=name=>tx.objectStore(name),gone=new Set(lost);
+    try{
+     const [open,archive,files,media]=await Promise.all([result(store('meta').get('pending')),result(store('meta').get('archive')),result(store('sources').getAllKeys()),result(store('media').getAllKeys())]);
+     if(open?.operation!==operation||archive)throw fail('NOT_EMPTY','Questo archivio contiene già dati: un backup si ripristina solo in un archivio vuoto.');
+     const have=new Set([...files.map(key=>key.join('/')),...media]);
+     const wanted=[...tables.sources.map(r=>[r.sha256,r.operation+'/'+r.path]),...tables.annotations.flatMap(n=>n.media).map(m=>[m.sha256,m.sha256])];
+     if(wanted.some(([sha256,key])=>!gone.has(sha256)&&!have.has(key)))throw fail('MISSING','Manca un file del backup: riprova il ripristino.');
+     for(const row of tables.sources)if(gone.has(row.sha256))store('sources').put(row);
+     for(const name of stores.slice(1,-1))for(const row of tables[name])store(name).put(row);
+     for(const key of tables.excluded)store('excluded').put({key});
+     store('meta').put({id:'archive',revision:revision+1,operation,device,serial,imported});
+     store('meta').put({id:'backup',header:restore});
+     store('meta').delete('pending');
+    }catch(e){finished.catch(()=>{});tx.abort();throw e;}
+    await finished;
+   }
+  },
   glasgow:()=>read('glasgow','getAll'),
   // Solo sulla revisione da cui è partito il calcolo.
   async saveGlasgow(expected,row){
