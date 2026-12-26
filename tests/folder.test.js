@@ -37,7 +37,6 @@ function mac(shared) {
     },
     media: async name => new Blob([data.media.get(name)]),
     begin: async () => { const op = randomUUID(); data.pending.set(op, true); return op; },
-    save: async (operation, source, bytes) => { data.files.set(source.sha256, Buffer.from(bytes)); },
     discard: async operation => { data.pending.delete(operation); },
     folder: {
       info: async () => ({folder: 'x', header: shared.header, base: data.base, changes: data.changes, published: data.published, blocked: data.blocked}),
@@ -56,6 +55,7 @@ function mac(shared) {
       published: async (base, changes) => { data.base = base; data.published = changes; },
       block: async blocked => { data.blocked = blocked; },
       have: async () => ({sources: [...data.files.keys()], media: [...data.media.keys()]}),
+      save: async (operation, [{sha256}], bytes) => { data.files.set(sha256, Buffer.from(bytes)); },
       media: async (name, blob) => { data.media.set(name, Buffer.from(await blob.arrayBuffer())); },
       adopt: async (operation, request) => {
         assert.equal(request.changes, data.changes);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // La cartella sincronizzata (ADR 0006): quali versioni ci sono, pubblicare, caricare e scegliere.
-// backend.folder: info, read, write, list, parents, aside, published, block, have, media, adopt. master: la chiave del dispositivo.
+// backend.folder: info, read, write, list, parents, aside, published, block, have, save, media, adopt. master: la chiave del dispositivo.
 import {publish,publishedBackend} from './published.js';
 import {openSeal,MANIFEST} from './seal.js';
 import {hex} from '../engine/polar-blocks.js';
@@ -8,6 +8,7 @@ import {fail} from './archive.js';
 
 const TABLES=['catalog','sources','glasgow','polar','annotations','excluded'];
 const blockName=path=>path.split('/').at(-1);
+const without=({chunks,...row})=>row;
 const late=()=>fail('MISSING','Nella cartella mancano ancora dei file: aspetta che il cloud finisca di sincronizzare.');
 
 // Ciò che c'è nella cartella. names: le versioni leggibili; heads: quelle che nessun'altra cita.
@@ -111,7 +112,7 @@ export async function describe(backend,master,name){
 }
 
 // Le tabelle di una versione e tutti i blocchi che le servono, quelli di originali e allegati compresi.
-async function contents(source,master,name){
+export async function contents(source,master,name){
  const version=await publishedBackend(source,master,name),tables={};
  for(const table of TABLES)tables[table]=await version.table(table);
  const media=tables.annotations.flatMap(n=>n.media);
@@ -133,21 +134,32 @@ export async function load(backend,master,name,onProgress){
  const present=new Set(list.blocks);
  if(blocks.some(block=>!present.has(block)))throw late();
 
+ await bring(backend,io,{version,tables,media},revision,{changes:info.changes,base:name,blocks:()=>[...read]},onProgress);
+}
+
+// Copia nell'archivio locale i file di una versione che non ha, li verifica e conclude in un colpo solo.
+// io: have, save, media, adopt. Per il ripristino di un backup lo stesso percorso (ADR 0007).
+export async function bring(backend,io,{version,tables,media},revision,{blocks,...request},onProgress){
  const have=await io.have(),wanted=new Map();
- for(const row of tables.sources)if(row.chunks&&!have.sources.includes(row.sha256))wanted.set(row.sha256,{row,kind:'source'});
- for(const item of media)if(item.chunks&&!have.media.includes(item.sha256))wanted.set('m'+item.sha256,{row:item,kind:'media'});
- const operation=await backend.begin([...wanted.values()].reduce((sum,{row})=>sum+row.size,0),revision,true);
+ const want=(row,kind)=>{
+  const id=kind+row.sha256;
+  if(!row.chunks||have[kind].includes(row.sha256))return;
+  if(wanted.has(id))wanted.get(id).rows.push(row);else wanted.set(id,{rows:[row],kind});
+ };
+ for(const row of tables.sources)want(row,'sources');
+ for(const item of media)want(item,'media');
+ const operation=await backend.begin([...wanted.values()].reduce((sum,{rows:[row]})=>sum+row.size,0),revision,true);
  try{
   let done=0;
-  for(const {row,kind} of wanted.values()){
+  for(const {rows,kind} of wanted.values()){
    await onProgress?.({phase:'files',done:done++,total:wanted.size});
-   const bytes=kind==='source'?await version.load(row.operation,row.path):await (await version.media(row.sha256)).arrayBuffer();
+   const [row]=rows,bytes=kind==='sources'?await version.load(row.operation,row.path):await (await version.media(row.sha256)).arrayBuffer();
    if(bytes.byteLength!==row.size||await hex(bytes)!==row.sha256)throw fail('DAMAGED','Un file della cartella è alterato: non si carica niente.');
    if(kind==='media')await io.media(row.sha256,new Blob([bytes]));
-   else await backend.save(operation,{path:row.sha256,name:row.name,sha256:row.sha256,reader:row.reader,imported:row.imported},bytes);
+   else await io.save(operation,rows.map(without),bytes);
   }
-  const {state}=version.manifest,without=({chunks,...row})=>row;
-  await io.adopt(operation,{changes:info.changes,base:name,blocks:[...read],
+  const {state}=version.manifest;
+  await io.adopt(operation,{...request,blocks:blocks(),
    lost:[...tables.sources,...media].filter(file=>!file.chunks).map(file=>file.sha256),
    meta:{revision:state.revision,device:state.device,serial:state.serial,imported:Math.max(0,...tables.sources.map(s=>s.imported))||Date.now()},
    tables:{...tables,sources:tables.sources.map(without),annotations:tables.annotations.map(n=>({...n,media:n.media.map(without)}))}});

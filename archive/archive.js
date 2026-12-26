@@ -17,6 +17,7 @@ import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
 import {interpret,identify,readerOf,isPhilips,encrypted} from './reader.js';
 import {publish} from './published.js';
 import * as synced from './folder.js';
+import * as backups from './backup.js';
 
 const NO_FLOW=/_(PLD|SAD|EVE|CSL)\.EDF$/;
 // Circa cinque notti da 8 ore. Una da 24 ore occupa 38 MB: ci sta sempre.
@@ -400,6 +401,12 @@ export function createArchive(backend){
   describe:(master,name)=>synced.describe(backend,master,name),
   ...Object.fromEntries(['status','sync','republish','load','resolve'].map(name=>[name,(...args)=>writing(()=>synced[name](backend,...args))]))
  };
+ // Il backup indipendente (ADR 0007). Anche leggere lo spazio aspetta: toglie i resti di un ripristino interrotto.
+ const backup=backend.backup&&{
+  choose:backend.backup.choose,target:backend.backup.target,versions:backups.versions,inspect:backups.inspect,
+  info:()=>writing(backend.backup.info),remember:header=>writing(()=>backend.backup.remember(header)),
+  ...Object.fromEntries(['needed','exportBackup','restoreBackup'].map(name=>[name,(...args)=>writing(()=>backups[name](backend,...args))]))
+ };
  const getExcluded=async()=>(await backend.excluded()).sort();
  const excludeNight=key=>writing(async()=>{
   const {revision}=await backend.state();
@@ -451,5 +458,5 @@ export function createArchive(backend){
   return new Blob([bytes],{type});
  }
 
- return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,previewAlignment:alignment.preview,alignRecording,previewSensor:sensors.preview,importSensor,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,exportSignal,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,exportArchive,folder,where:backend.where,persist:backend.persist,close:backend.close};
+ return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,previewAlignment:alignment.preview,alignRecording,previewSensor:sensors.preview,importSensor,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,exportSignal,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,exportArchive,folder,backup,where:backend.where,persist:backend.persist,close:backend.close};
 }

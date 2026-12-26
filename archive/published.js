@@ -25,7 +25,7 @@ function grouped(rows,groupOf,idOf){
 }
 
 // Gli originali e gli allegati che la versione base ha già: impronta -> blocchi.
-async function publishedFiles(source,master,base){
+export async function publishedFiles(source,master,base){
  const known=new Map();
  if(base)try{
   const before=await publishedBackend(source,master,base);
@@ -40,7 +40,8 @@ async function publishedFiles(source,master,base){
 
 // Legge l'archivio locale e scrive la revisione: blocchi, manifesto, per ultimo il puntatore.
 // base: la versione da cui riusare i file già pubblicati. missing: riceve i file persi che non si sono potuti pubblicare.
-export async function publish(backend,{header,master},target,parents=[],{base,missing=[]}={}){
+// onProgress: prima di ogni file; se lancia, la copia si ferma.
+export async function publish(backend,{header,master},target,parents=[],{base,missing=[],onProgress}={}){
  const seal=await openSeal(header,master),state=await backend.state();
  const found=await target.read('archive.json');
  if(found){
@@ -66,7 +67,10 @@ export async function publish(backend,{header,master},target,parents=[],{base,mi
  };
  const known=await publishedFiles(target,master,base);
  // Un file già pubblicato non si rilegge. Uno perso o cambiato sul disco si dichiara (chunks: null).
+ const rows=await backend.sources(),notes=await backend.annotations(),total=rows.length+notes.reduce((sum,n)=>sum+n.media.length,0);
+ let done=0;
  const file=async(what,sha256,size,read)=>{
+  await onProgress?.({done:done++,total});
   const old=known.get(sha256);
   if(old&&(await Promise.all(old.map(has))).every(Boolean))return old;
   let bytes;
@@ -85,10 +89,10 @@ export async function publish(backend,{header,master},target,parents=[],{base,mi
 
  const catalog=await backend.catalog();
  const sources=[];
- for(const row of await backend.sources())
+ for(const row of rows)
   sources.push({...row,chunks:await file(row.path,row.sha256,row.size,()=>backend.load(row.operation,row.path))});
  const annotations=[];
- for(const note of await backend.annotations()){
+ for(const note of notes){
   const media=[];
   for(const item of note.media)
    media.push({...item,chunks:await file(item.name,item.sha256,item.size,async()=>(await backend.media(item.sha256)).arrayBuffer())});
@@ -106,7 +110,9 @@ export async function publish(backend,{header,master},target,parents=[],{base,mi
  for(const groups of Object.values(tables))
   for(const [group,rows] of Object.entries(groups))groups[group]=await put(utf8(JSON.stringify(rows)));
 
- if((await backend.state()).revision!==state.revision)throw fail('CONFLICT','L\'archivio è cambiato durante la copia: ripeti.');
+ // Un allegato tolto con la sua nota mentre si copiava non è perso.
+ const changed=missing.length&&JSON.stringify(await backend.annotations())!==JSON.stringify(notes);
+ if(changed||(await backend.state()).revision!==state.revision)throw fail('CONFLICT','L\'archivio è cambiato durante la copia: ripeti.');
  // Solo questi tre campi: lo stato del server contiene anche il percorso della cartella.
  const {revision,device,serial}=state;
  const manifest=await seal.seal(MANIFEST,utf8(JSON.stringify({created:new Date().toISOString(),parents,state:{revision,device,serial},tables})));
