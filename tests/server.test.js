@@ -11,7 +11,8 @@ const path = require('node:path');
 const {DatabaseSync} = require('node:sqlite');
 const {startServer, tempDir, PICKER} = require('./server-helpers.js');
 
-function call(server, method, url, {body, headers = {}, agent} = {}) {
+// Una connessione per richiesta: dopo un rifiuto il server chiude la sua, e riusarla dà ECONNRESET.
+function call(server, method, url, {body, headers = {}, agent = false} = {}) {
   const data = body === undefined || Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
   return new Promise((resolve, reject) => {
     const request = http.request({host: '127.0.0.1', port: server.port, method, path: url, agent, headers: {
