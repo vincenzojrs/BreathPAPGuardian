@@ -78,7 +78,7 @@ const prepare = (page, {zip, recovery}) => page.evaluate(async ([zip, recovery])
   const file = new File([Uint8Array.from(atob(zip), c => c.charCodeAt(0))], 'b.zip');
   const source = await M.openSource([{path: 'b.zip', file}]);
   const header = JSON.parse(new TextDecoder().decode(await source.read('archive.json')));
-  window.restore = async ({key = recovery, damage, abort} = {}) => {
+  window.restore = async ({key = recovery, damage, abort, meanwhile} = {}) => {
     try {
       const master = await M.unlock(header, key), [version] = await window.archive.backup.versions(master, source);
       const stop = new AbortController();
@@ -97,7 +97,18 @@ const prepare = (page, {zip, recovery}) => page.evaluate(async ([zip, recovery])
           },
         };
       }
-      await window.archive.backup.restore(header, master, from, version.name, {signal: stop.signal, onProgress: () => { if (abort) stop.abort(); }});
+      await window.archive.backup.restore(header, master, from, version.name, {signal: stop.signal, async onProgress() {
+        if (abort) stop.abort();
+        // Dati comparsi dopo il primo controllo: solo la transazione finale può accorgersene.
+        if (meanwhile) await new Promise(resolve => {
+          const request = indexedDB.open('sleep-guardian');
+          request.onsuccess = () => {
+            const tx = request.result.transaction('meta', 'readwrite');
+            tx.objectStore('meta').put({id: 'archive', revision: 1, serial: '', device: ''});
+            tx.oncomplete = () => { request.result.close(); resolve(); };
+          };
+        });
+      }});
       return 'fatto';
     } catch (e) { return typeof e.code === 'string' ? e.code : `${e.name}: ${e.message}`; }
   };
@@ -148,6 +159,18 @@ for (const name of Object.keys(BACKENDS)) {
     } finally { await from.close(); await to.close(); }
   });
 }
+
+test('dati comparsi durante il ripristino: la transazione finale rifiuta', async () => {
+  const from = await BACKENDS.browser(browser), to = await BACKENDS.browser(browser);
+  try {
+    const first = await open(from);
+    await seed(first);
+    const second = await open(to);
+    await prepare(second, await pack(first));
+    assert.equal(await restore(second, {meanwhile: true}), 'NOT_EMPTY');
+    assert.deepEqual([await second.evaluate(async () => (await window.archive.listNights()).length), await stored(second)], [0, 0]);
+  } finally { await from.close(); await to.close(); }
+});
 
 test('quota esaurita durante la copia o nella transazione finale: archivio vuoto', async () => {
   const from = await BACKENDS.browser(browser), to = await BACKENDS.browser(browser);
