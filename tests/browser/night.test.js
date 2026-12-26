@@ -10,6 +10,7 @@ const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEDF} = require('../synthetic/edf.js');
+const {writeRegular} = require('../synthetic/sensor.js');
 const {philipsCard, flow, events: philipsEvents, later, laterSummary} = require('../synthetic/philips-card.js');
 const {brp, expected} = require('../synthetic/flow.js');
 
@@ -819,3 +820,66 @@ test('una finestra ECG in ritardo non compare sulla notte scelta dopo', async ()
     assert.equal(await page.locator('#night-polar').isVisible(), false);
   });
 });
+
+// Esportazione CSV (SG-25). La finestra "Salva con nome" non si può pilotare: al suo posto un file nello spazio privato del browser.
+const fakePicker = page => page.evaluate(() => {
+  window.showSaveFilePicker = async ({suggestedName}) => {
+    window.suggested = suggestedName;
+    return (await navigator.storage.getDirectory()).getFileHandle('uscita.csv', {create: true});
+  };
+});
+const written = page => page.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('uscita.csv')).getFile()).text());
+const card = page => page.locator('.signal[data-signal="Flow.40ms"]');
+const exportNote = (page, pattern) => page.waitForFunction(source => new RegExp(source).test(document.querySelector('.signal[data-signal="Flow.40ms"] .export [role=status]').textContent), pattern.source);
+
+both('da ogni grafico si scarica il CSV della finestra o del segnale intero', async page => {
+  await openNight(page, '2026-12-20');
+  await fakePicker(page);
+  await page.locator('#span').selectOption('30');
+  await card(page).getByRole('button', {name: 'CSV della finestra: Flusso'}).click();
+  await exportNote(page, /CSV salvato/);
+  assert.equal((await written(page)).split('\n').length, 750 + 2);
+  assert.equal(await page.evaluate(() => window.suggested), '2026-12-20_Flusso_finestra.csv');
+  await card(page).getByRole('button', {name: 'CSV del segnale intero: Flusso'}).click();
+  await exportNote(page, /CSV salvato: [\d.]{6,} righe/);
+  assert.ok((await written(page)).split('\n').length > 100000);
+  assert.equal(await page.evaluate(() => window.suggested), '2026-12-20_Flusso_intero.csv');
+});
+
+both('senza "Salva con nome" il file si scarica dal browser', async page => {
+  await openNight(page, '2026-12-20');
+  await page.evaluate(() => { delete window.showSaveFilePicker; });
+  await page.locator('#span').selectOption('30');
+  const [download] = await Promise.all([page.waitForEvent('download'), card(page).getByRole('button', {name: 'CSV della finestra: Flusso'}).click()]);
+  assert.equal(download.suggestedFilename(), '2026-12-20_Flusso_finestra.csv');
+  assert.equal(fs.readFileSync(await download.path(), 'utf8').split('\n').length, 750 + 2);
+});
+
+both('l\'esportazione si annulla e il file resta com\'era', async page => {
+  await openNight(page, '2026-12-20');
+  await fakePicker(page);
+  // La risposta del worker resta trattenuta: l'annullamento arriva a esportazione in corso.
+  await page.evaluate(() => { window.hold = m => m.method === 'exportSignal'; });
+  const cancel = card(page).getByRole('button', {name: 'Annulla l\'esportazione: Flusso'});
+  assert.equal(await cancel.isVisible(), false);
+  await card(page).getByRole('button', {name: 'CSV del segnale intero: Flusso'}).click();
+  await cancel.click();
+  await exportNote(page, /Esportazione annullata/);
+  assert.ok((await page.evaluate(() => window.posted)).some(m => m.cancel));
+  assert.equal(await cancel.isVisible(), false);
+  assert.ok(await card(page).getByRole('button', {name: 'CSV della finestra: Flusso'}).isEnabled());
+});
+
+test('senza "Salva con nome" oltre due milioni di righe non si scarica', () => withNights('portatile', async (page, env) => {
+  await page.evaluate(async ([module, files]) => {
+    const archive = await (await import(module)).openArchive();
+    await archive.importSensor(files.map(({path, data}) => new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], path)), {night: '2026-12-20'});
+    archive.close();
+  }, [env.module, encode(writeRegular({start: START, seconds: 2100}))]);
+  await openApp(page, env);
+  await openNight(page, '2026-12-20');
+  await page.evaluate(() => { delete window.showSaveFilePicker; });
+  const sensor = page.locator('.signal[data-signal="sensor:mV:EMG massetere"]');
+  await sensor.getByRole('button', {name: 'CSV del segnale intero: EMG massetere'}).click();
+  await sensor.locator('.export [role=status]').filter({hasText: 'Chrome o Edge'}).waitFor();
+}));
