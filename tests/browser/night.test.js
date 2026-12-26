@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {chromium} = require('playwright');
-const {encode, BACKENDS} = require('./helpers.js');
+const {encode, settle, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEDF} = require('../synthetic/edf.js');
 const {writeRegular} = require('../synthetic/sensor.js');
@@ -69,8 +69,6 @@ async function openApp(page, env) {
   await page.goto(env.origin + '/app/');
   await page.locator('#folder:enabled').waitFor();
 }
-// Ogni richiesta partita ha avuto risposta e i disegni sono fatti.
-const settle = page => page.evaluate(async () => { for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame); });
 const text = (page, id) => page.locator('#' + id).textContent();
 async function openNight(page, key) {
   const steps = {'2026-12-21': 0, '2026-12-20': 1, '2026-12-19': 2}[key];
@@ -349,7 +347,7 @@ both('segnali scelti e riordinati si ritrovano alla riapertura', async (page, en
 test('un originale perso è nominato e il resto si vede', async () => {
   await withNights('portatile', async (page, env) => {
     const {DatabaseSync} = require('node:sqlite');
-    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true});
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true, timeout: 5000});
     for (const {sha256} of db.prepare("SELECT sha256 FROM sources WHERE path LIKE '%20261220_231500_BRP.EDF' OR path LIKE '%20261220%_EVE.EDF'").all())
       fs.rmSync(path.join(env.server.dir, 'sources', sha256));
     db.close();
@@ -506,6 +504,60 @@ test('senza EPAP la pressione resta sola, e l\'EPAP ha anche il suo grafico', as
     near(await curve(page, 'Press.2s', 0.5, '--epap'), [140, 140], 'EPAP sovrapposta');
     assert.match((await hover(page, 'Press.2s', 0.5))['EprPress.2s'], / · 4 cmH2O$/);
   }, {files: [...sample(), other(), alone]});
+});
+
+async function jump(page, time) {
+  await page.locator('#goto-time').fill(time);
+  await page.locator('#goto-time').press('Enter');
+  await settle(page);
+}
+both('"Vai all\'ora" porta i grafici sull\'orario scritto', async page => {
+  await openNight(page, '2026-12-20');
+  await jump(page, '23:23:20');
+  assert.equal(await text(page, 'range'), '23:18:20 - 23:28:20');
+  await page.locator('#undo-zoom').click();
+  assert.equal(await text(page, 'range'), '22:00:00 - 01:30:00');
+  await page.locator('#span').selectOption('120');
+  // Dopo mezzanotte, senza secondi.
+  await jump(page, '00:30');
+  assert.equal(await text(page, 'range'), '00:29:00 - 00:31:00');
+  await jump(page, '22:00:00');
+  assert.equal(await text(page, 'range'), '22:00:00 - 22:02:00');
+  await jump(page, '01:30:00');
+  assert.equal(await text(page, 'range'), '01:28:00 - 01:30:00');
+});
+
+test('un orario fuori dalla notte non sposta la vista e lo dice', async () => {
+  await withNights('browser', async page => {
+    await openNight(page, '2026-12-20');
+    await page.locator('#span').selectOption('120');
+    // Il messaggio sta accanto al campo e un disegno in ritardo non lo toglie.
+    await page.evaluate(() => { window.hold = ({method}) => method === 'getSignalWindow'; });
+    await page.locator('#span').selectOption('300');
+    await jump(page, '12:00');
+    await page.evaluate(() => { window.hold = null; window.held.splice(0).forEach(run => run()); });
+    await settle(page);
+    assert.match(await text(page, 'goto-note'), /non rientra/);
+    await page.locator('#undo-zoom').click();
+    assert.equal(await text(page, 'goto-note'), '');
+    for (const time of ['12:00', '01:30:01']) {
+      await jump(page, time);
+      assert.equal(await text(page, 'range'), '22:00:00 - 22:02:00');
+      assert.equal(await text(page, 'goto-note'), 'L\'orario non rientra in questa notte: va dalle 22:00:00 alle 01:30:00.');
+    }
+    await jump(page, '23:00');
+    assert.equal(await text(page, 'range'), '22:59:00 - 23:01:00');
+    assert.equal(await text(page, 'goto-note'), '');
+    // Nella pausa tra le 23:00 e le 23:15 ci si va lo stesso.
+    await jump(page, '23:05');
+    assert.equal(await text(page, 'range'), '23:04:00 - 23:06:00');
+    assert.equal(await curve(page, 'Flow.40ms', 0.5), null);
+    // Nel campo le frecce restano sue, Esc vale come dagli altri comandi.
+    await page.locator('#goto-time').press('ArrowLeft');
+    assert.equal(await text(page, 'range'), '23:04:00 - 23:06:00');
+    await page.locator('#goto-time').press('Escape');
+    assert.equal(await text(page, 'range'), '22:00:00 - 01:30:00');
+  });
 });
 
 both('statistiche della notte intera, con gli zeri esclusi solo a richiesta', async page => {
@@ -787,6 +839,21 @@ test('un originale della fascia perso si dice nel suo grafico, gli altri restano
     assert.match(shown['polar:hr'], /60 bpm$/);
     assert.match(shown['polar:ecg'], /nessun dato$/);
     assert.equal(await text(page, 'night-status'), '');
+  });
+});
+
+// Una macchina carica legge l'originale in più tempo di quanto dura l'attesa dei disegni.
+test('una lettura lenta dell\'ECG si aspetta, poi la curva c\'è', async () => {
+  await withNights('portatile', async (page, env) => {
+    await storeBand(page, env.module);
+    await openApp(page, env);
+    await openNight(page, '2026-12-20');
+    let slow = 0;
+    await env.context.route(/\/source\?/, async route => { slow++; await new Promise(r => setTimeout(r, 600)); await route.continue(); });
+    await page.locator('#span').selectOption('120');
+    await settle(page);
+    assert.ok(await curve(page, 'polar:ecg', 0.5));
+    assert.ok(slow);
   });
 });
 
