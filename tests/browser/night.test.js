@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {chromium} = require('playwright');
-const {encode, BACKENDS} = require('./helpers.js');
+const {encode, settle, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
 const {writeEDF} = require('../synthetic/edf.js');
 const {writeRegular} = require('../synthetic/sensor.js');
@@ -69,8 +69,6 @@ async function openApp(page, env) {
   await page.goto(env.origin + '/app/');
   await page.locator('#folder:enabled').waitFor();
 }
-// Ogni richiesta partita ha avuto risposta e i disegni sono fatti.
-const settle = page => page.evaluate(async () => { for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame); });
 const text = (page, id) => page.locator('#' + id).textContent();
 async function openNight(page, key) {
   const steps = {'2026-12-21': 0, '2026-12-20': 1, '2026-12-19': 2}[key];
@@ -349,7 +347,7 @@ both('segnali scelti e riordinati si ritrovano alla riapertura', async (page, en
 test('un originale perso è nominato e il resto si vede', async () => {
   await withNights('portatile', async (page, env) => {
     const {DatabaseSync} = require('node:sqlite');
-    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true});
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true, timeout: 5000});
     for (const {sha256} of db.prepare("SELECT sha256 FROM sources WHERE path LIKE '%20261220_231500_BRP.EDF' OR path LIKE '%20261220%_EVE.EDF'").all())
       fs.rmSync(path.join(env.server.dir, 'sources', sha256));
     db.close();
@@ -841,6 +839,21 @@ test('un originale della fascia perso si dice nel suo grafico, gli altri restano
     assert.match(shown['polar:hr'], /60 bpm$/);
     assert.match(shown['polar:ecg'], /nessun dato$/);
     assert.equal(await text(page, 'night-status'), '');
+  });
+});
+
+// Una macchina carica legge l'originale in più tempo di quanto dura l'attesa dei disegni.
+test('una lettura lenta dell\'ECG si aspetta, poi la curva c\'è', async () => {
+  await withNights('portatile', async (page, env) => {
+    await storeBand(page, env.module);
+    await openApp(page, env);
+    await openNight(page, '2026-12-20');
+    let slow = 0;
+    await env.context.route(/\/source\?/, async route => { slow++; await new Promise(r => setTimeout(r, 600)); await route.continue(); });
+    await page.locator('#span').selectOption('120');
+    await settle(page);
+    assert.ok(await curve(page, 'polar:ecg', 0.5));
+    assert.ok(slow);
   });
 });
 

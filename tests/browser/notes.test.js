@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
-const {encode, BACKENDS} = require('./helpers.js');
+const {encode, settle, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
 const {writePolar} = require('../synthetic/polar.js');
 const {markers} = require('../synthetic/media.js');
@@ -42,7 +42,6 @@ async function withNight(name, run) {
 }
 const both = (title, run) => { for (const name of Object.keys(BACKENDS)) test(`${name}: ${title}`, () => withNight(name, run)); };
 
-const settle = page => page.evaluate(async () => { for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame); });
 async function open(page, env) {
   await page.goto(env.origin + '/app/');
   await page.locator('#folder:enabled').waitFor();
