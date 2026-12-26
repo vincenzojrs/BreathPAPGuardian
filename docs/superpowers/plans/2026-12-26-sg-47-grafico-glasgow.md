@@ -59,11 +59,11 @@ createPlot({onZoom, onPan, onCursor, onNote, height = 180, paint})
 // Orari, eventi, note, cursore e selezione restano in plot.js, uguali per tutti.
 
 // app/glasgow-plot.js (nuovo)
-createGlasgowPlot({onZoom, onPan, onCursor, onNote, onMode, mode, series})
-// -> {element, show({start, end, answer, events, notes}), cursor(time), notes, clear, columns(span)}
+createGlasgowPlot({onZoom, onPan, onCursor, onNote, choice: {mode, series}, onChoice})
+// -> {element, show({start, end, bins | note, events, notes}), cursor(time, ora), notes, clear, pixels, columns(span)}
 ```
 
-`columns(span)`: per la mappa un pixel CSS per colonna; per le curve `max(1, min(floor(pixel / 4), floor(secondi / 30)))`, come nella v1.
+`columns(span)`: per la mappa un pixel CSS per colonna, ma mai meno di 10 secondi (deciso durante il lavoro: da vicino, tra un respiro e l'altro comparivano pause inesistenti); per le curve `max(1, min(floor(pixel / 4), floor(secondi / 30)))`, come nella v1.
 
 ## File
 
@@ -83,8 +83,8 @@ createGlasgowPlot({onZoom, onPan, onCursor, onNote, onMode, mode, series})
 
 ### 1. Motore
 
-- [ ] Ramo `feat/sg-47-grafico-glasgow` da `origin/main` aggiornato, con questo piano. Commit `docs: plan the nightly Glasgow chart (SG-47)`.
-- [ ] Prove in `tests/glasgow.test.js`, con `channel()` e `start` già presenti:
+- [x] Ramo `feat/sg-47-grafico-glasgow` da `origin/main` aggiornato, con questo piano. Commit `docs: plan the nightly Glasgow chart (SG-47)`.
+- [x] Prove in `tests/glasgow.test.js`, con `channel()` e `start` già presenti:
 
 ```js
 test('le colonne contano ogni inspirazione una volta e lasciano vuote le pause', () => {
@@ -99,46 +99,46 @@ test('le statistiche per respiro contano i difetti di ogni inspirazione', ...);
 // minimo e media uguali a quelli calcolati nella prova su sessions[].breaths[].indices.overall; null se 'unavailable'
 ```
 
-- [ ] `node --test tests/glasgow.test.js`: fallisce, le funzioni non esistono. Portare `heatBins` senza cambiarne il calcolo; `breathStats` usa `stats` di `engine/stats.js` con un campione per inspirazione. Ripetere: verde.
-- [ ] In `tools/check-v1.js`, per ogni caso di `sameGlasgow` confrontare `heatBins` su tutta la durata con 1.000 colonne, e su due minuti. `node tools/check-v1.js` verde. Commit `feat: group Glasgow breaths over time (SG-47)`.
+- [x] `node --test tests/glasgow.test.js`: fallisce, le funzioni non esistono. Portare `heatBins` senza cambiarne il calcolo; `breathStats` usa `stats` di `engine/stats.js` con un campione per inspirazione. Ripetere: verde.
+- [x] In `tools/check-v1.js`, per ogni caso di `sameGlasgow` confrontare `heatBins` su tutta la durata con 1.000 colonne, e su due minuti. `node tools/check-v1.js` verde. Commit `feat: group Glasgow breaths over time (SG-47)`.
 
 ### 2. Letture dall'archivio
 
-- [ ] Prove sui due archivi, con `brp(20)`: le colonne della notte intera coincidono con `heatBins(analyzeChannel(...))`; uno zoom e le statistiche dopo la prima lettura non riaprono originali; dopo l'import di `brp(20, 2)` arrivano i valori nuovi; con uno dei due BRP perso si ottiene `{status: 'unavailable', reason: 'Manca una parte del flusso.'}`; una notte di solo PLD dà il motivo del motore.
-- [ ] Vederle fallire, poi implementare. Il flusso è completo se i campioni finiti sono almeno `stats['Flow.40ms'].all.count` del catalogo, la regola di `analyzeGlasgow`. Verde. Commit `feat: read Glasgow detail for a night (SG-47)`.
+- [x] Prove sui due archivi, con `brp(20)`: le colonne della notte intera coincidono con `heatBins(analyzeChannel(...))`; uno zoom e le statistiche dopo la prima lettura non riaprono originali; dopo l'import di `brp(20, 2)` arrivano i valori nuovi; con uno dei due BRP perso si ottiene `{status: 'unavailable', reason: 'Manca una parte del flusso.'}`; una notte di solo PLD dà il motivo del motore.
+- [x] Vederle fallire, poi implementare. Il flusso è completo se i campioni finiti sono almeno `stats['Flow.40ms'].all.count` del catalogo, la regola di `analyzeGlasgow`. Verde. Commit `feat: read Glasgow detail for a night (SG-47)`.
 
 ### 3. Mappa nella notte
 
-- [ ] Rendere `height` e `paint` parametri di `createPlot` senza cambiare gli altri grafici: le prove esistenti di `night.test.js` restano verdi. Commit `refactor: let a plot choose its height and drawing (SG-47)`.
-- [ ] Prove dalla pagina, sui due archivi:
+- [x] Rendere `height` e `paint` parametri di `createPlot` senza cambiare gli altri grafici: le prove esistenti di `night.test.js` restano verdi. Commit `refactor: let a plot choose its height and drawing (SG-47)`.
+- [x] Prove dalla pagina, sui due archivi:
   - `glasgow` è tra i segnali, si nasconde, si sposta e si ritrova alla riapertura; con scelte salvate prima di SG-47 compare una volta;
   - con `brp(21, 1)` la riga Flat Top è colorata e la riga Spike no; nel vuoto tra `brp(20)` e `brp(20, 0, 1)` la colonna ha il colore di fondo;
   - lo zoom su un segnale cambia anche la mappa, e trascinare sulla mappa cambia i segnali;
   - il cursore sta alla stessa x su mappa e flusso, senza ridisegni (`window.draws` invariato);
   - casi 2, 3, 4 e 5 dell'elenco sopra, trattenendo le risposte del worker come nelle prove di SG-18;
   - Philips: la voce non c'è.
-- [ ] Vederle fallire, poi implementare:
+- [x] Vederle fallire, poi implementare:
   - `labels()` aggiunge `glasgow` se la notte ha `Flow.40ms`; `needed()` e `getSamples` lo escludono; niente pulsanti CSV sulla sua scheda;
   - la richiesta parte quando `draw()` ha mostrato i segnali, con lo stesso `signal` di annullamento, e solo se `glasgow(key, night.revision)` ha stato `ok`; altrimenti il grafico mostra il testo di `figures()`;
   - `glasgow()` della vista, chiamata all'arrivo dei risultati, ridisegna anche il grafico;
   - dieci righe: "Totale" e le nove componenti nell'ordine di `COMPONENTS`. Il nome sta sopra la sua striscia, così il margine sinistro resta 60 px e gli orari sono allineati agli altri grafici;
   - intensità `0,08 + 0,92 × valore`, con il totale diviso per 9, colore `--glasgow: rgb(105 56 170)`. Colonna vuota: colore di fondo;
   - etichetta del cursore: ora e "Glasgow medio 1,3" della colonna, oppure "nessuna inspirazione";
-  - testo sotto il titolo: "Più scuro: più respiri con quel difetto. Vuoto: nessuna inspirazione."
-- [ ] Verde. Commit `feat: map Glasgow components over the night (SG-47)`.
+  - testo sotto il titolo: "Più scuro: più respiri con quel difetto. Grigio: nessuna inspirazione."
+- [x] Verde. Commit `feat: map Glasgow components over the night (SG-47)`.
 
 ### 4. Curve e statistiche per respiro
 
-- [ ] Prove: scegliendo "Curve" compaiono totale, Flat Top e Top Heavy, e le altre si accendono una per una; la curva si interrompe nella pausa; senza serie si legge "Scegli almeno una curva."; tipo e serie si ritrovano alla riapertura; la tabella mostra minimo, mediana, 95%, 99,5% e media uguali a `breathStats`, e resta uguale con lo zoom.
-- [ ] Vederle fallire, poi implementare: totale sulla scala 0-9 a sinistra, componenti 0-1 scritte dentro il bordo destro; dieci colori della v1 come variabili CSS; scelte salvate in `sleep-guardian:night` accanto a `shown` e `order`. La tabella "Difetti per inspirazione" sta nel riquadro Glasgow e si legge dopo i grafici, anche se il grafico è nascosto.
-- [ ] Verde. Commit `feat: add Glasgow curves and per-breath statistics (SG-47)`.
+- [x] Prove: scegliendo "Curve" compaiono totale, Flat Top e Top Heavy, e le altre si accendono una per una; la curva si interrompe nella pausa; senza serie si legge "Scegli almeno una curva."; tipo e serie si ritrovano alla riapertura; la tabella mostra minimo, mediana, 95%, 99,5% e media uguali a `breathStats`, e resta uguale con lo zoom.
+- [x] Vederle fallire, poi implementare: totale sulla scala 0-9 a sinistra, componenti 0-1 scritte dentro il bordo destro; dieci colori della v1 come variabili CSS; scelte salvate in `sleep-guardian:night` accanto a `shown` e `order`. La tabella "Difetti per inspirazione" sta nel riquadro Glasgow e si legge dopo i grafici, anche se il grafico è nascosto.
+- [x] Verde. Commit `feat: add Glasgow curves and per-breath statistics (SG-47)`.
 
 ### 5. Documenti, misure e consegna
 
-- [ ] README, `docs/glasgow-index.md` (la 2.0 mostra ora il dettaglio e non lo salva) e roadmap. Commit `docs: describe the nightly Glasgow chart (SG-47)`.
-- [ ] Prova di sensibilità in locale: colonna vuota come 0, campioni non contati, risposta vecchia accettata, stato non controllato. Le prove devono fallire.
-- [ ] Misure nella PR, su una notte sintetica di 8 ore: tempo fino al primo grafico PAP prima e dopo, tempo fino alla mappa, tempo di uno zoom.
-- [ ] Eseguire i comandi di `verify.yml` dalla radice, poi `verification-before-completion`.
+- [x] README, `docs/glasgow-index.md` (la 2.0 mostra ora il dettaglio e non lo salva) e roadmap. Commit `docs: describe the nightly Glasgow chart (SG-47)`.
+- [x] Prova di sensibilità in locale: colonna vuota come 0, campioni non contati, risposta vecchia accettata, stato non controllato. Le prove devono fallire.
+- [x] Misure nella PR, su una notte sintetica di 8 ore: tempo fino al primo grafico PAP prima e dopo, tempo fino alla mappa, tempo di uno zoom.
+- [x] Eseguire i comandi di `verify.yml` dalla radice, poi `verification-before-completion`.
 - [ ] PR con schermate sintetiche di mappa e curve e `Closes #80`. Revisore indipendente con `ponytail-review` sul commit finale, massimo tre cicli.
 
 ## Fuori perimetro
