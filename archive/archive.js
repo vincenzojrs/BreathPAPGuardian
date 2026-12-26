@@ -394,7 +394,9 @@ export function createArchive(backend){
  const exportArchive=(target,keys,parents,options)=>writing(()=>publish(backend,keys,target,parents,options));
  // La cartella sincronizzata: c'è solo dove il backend la sa scrivere (ADR 0006).
  const folder=backend.folder&&{
-  info:backend.folder.info,choose:backend.folder.choose,connect:backend.folder.connect,read:backend.folder.read,
+  info:backend.folder.info,choose:backend.folder.choose,read:backend.folder.read,
+  // Aspetta la pubblicazione in corso: finirebbe nella cartella nuova con la chiave della vecchia.
+  connect:header=>writing(()=>backend.folder.connect(header)),
   describe:(master,name)=>synced.describe(backend,master,name),
   ...Object.fromEntries(['status','sync','republish','load','resolve'].map(name=>[name,(...args)=>writing(()=>synced[name](backend,...args))]))
  };

@@ -66,7 +66,9 @@ export async function createFolderPanel({archive,busy,done,failed}){
   }else if(state==='diverged'){
    say(`Nella cartella ci sono ${versions.length} versioni modificate in parallelo. Scegline una: le altre restano nella cartella, ma ciò che hanno solo loro non passa in quella scelta.`);
    $('sync-versions').replaceChildren(...versions.map(version=>{
-    const li=element('li',`${version.name===result.base?'Questo Mac':'Altro Mac'}, ${when(version.created)}, ${version.nights.length} notti. ${onlyIn(version,versions.filter(v=>v!==version))} `);
+    const who=version.name===result.base?'Questo Mac':'Altro Mac';
+    if(version.broken)return element('li',`${who}: versione non ancora arrivata per intero. Resta nella cartella.`);
+    const li=element('li',`${who}, ${when(version.created)}, ${version.nights.length} notti. ${onlyIn(version,versions.filter(v=>v!==version&&!v.broken))} `);
     li.append(button('Scegli questa',()=>work('resolve',[version.name],'Versione scelta.')));
     return li;
    }));
@@ -74,7 +76,8 @@ export async function createFolderPanel({archive,busy,done,failed}){
   }else if(state==='waiting'||state==='behind'){
    say(state==='waiting'?'La cartella è arrivata a metà: aspetta che il cloud finisca di sincronizzare. Nel frattempo non si pubblica.'
     :'La cartella mostra una versione più vecchia o incompleta di quella di questo Mac: non si pubblica.');
-   actions(button('Ricontrolla',()=>sync(true)),data&&button(state==='waiting'?'Continua da questo Mac':'Ripubblica da questo Mac',()=>work('republish',[],'Ripubblicato.')),chooseAgain());
+   const onward=data?(state==='waiting'?'Continua da questo Mac':'Ripubblica da questo Mac'):state==='waiting'&&'Ignora ciò che è incompleto';
+   actions(button('Ricontrolla',()=>sync(true)),onward&&button(onward,()=>work('republish',[],data?'Ripubblicato.':'Versioni incomplete lasciate da parte.')),chooseAgain());
   }else{
    say(state==='empty'?'Cartella collegata: si pubblica dopo il primo import.':dirty&&data?'Modifiche da pubblicare.':`Pubblicato nella cartella ${info.folder}.${last&&' Ultima pubblicazione: '+last+'.'}`);
    actions(data&&publish,chooseAgain());
@@ -87,8 +90,10 @@ export async function createFolderPanel({archive,busy,done,failed}){
   const changes=info.changes;
   if(asked)say('Controllo della cartella.');
   try{
-   result=await call('sync');
-   tried=changes;
+   const found=await call('sync');
+   // Intanto si è aperto un modulo: non si ridisegna.
+   if(form)return;
+   result=found;tried=changes;
    if(result.published)last=when(new Date().toISOString());
    info=await archive.folder.info();
   }catch(e){
@@ -96,7 +101,7 @@ export async function createFolderPanel({archive,busy,done,failed}){
    if(e.code==='LOCKED')return ask();
    tried=changes;result={error:e.message};
   }
-  if(!stopped)render();
+  if(!stopped&&!form)render();
  }
 
  // Un'azione dell'utente: ferma import e calcoli, poi rilegge la pagina.
@@ -153,6 +158,8 @@ export async function createFolderPanel({archive,busy,done,failed}){
  async function choose(){
   if(worker)return;
   try{
+   // Tornando dalla finestra il riquadro non si ridisegna.
+   form=true;
    say('Scegli la cartella nella finestra del Mac.');
    const chosen=await archive.folder.choose();
    if(!chosen.folder)return render();
@@ -161,14 +168,14 @@ export async function createFolderPanel({archive,busy,done,failed}){
    catch(e){if(e.code!=='MISSING')throw e;}
    if(!header){
     if(chosen.empty)return create();
-    say('La cartella non è vuota e non contiene un archivio: scegline una vuota.');return;
+    form=false;say('La cartella non è vuota e non contiene un archivio: scegline una vuota.');return;
    }
    const hasData=(await archive.getRevision())>0;
-   if(hasData&&header.id!==info.header?.id){say('La cartella contiene un altro archivio e su questo Mac ci sono già dati: non viene toccata.');return;}
+   if(hasData&&header.id!==info.header?.id){form=false;say('La cartella contiene un altro archivio e su questo Mac ci sono già dati: non viene toccata.');return;}
    const connect=()=>archive.folder.connect(header);
    if(await loadKey(header.id)){await connect();return connected();}
    ask(header,connect);
-  }catch(e){say(e.message);}
+  }catch(e){form=false;say(e.message);}
  }
 
  // Ogni due secondi: solo lo stato di questo Mac. La cartella si rilegge dopo una pausa nelle modifiche.
@@ -176,6 +183,7 @@ export async function createFolderPanel({archive,busy,done,failed}){
   if(worker||stopped||form||!info?.folder)return;
   let now;
   try{now=await archive.folder.info();}catch{return;}
+  if(form)return;
   if(now.changes!==seen.changes)seen={changes:now.changes,at:Date.now()};
   const changed=now.changes!==info.changes;
   info=now;

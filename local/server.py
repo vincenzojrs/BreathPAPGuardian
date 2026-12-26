@@ -118,6 +118,8 @@ class Store:
             # La dimensione dei blocchi che questo Mac sa di avere nella cartella, e i precedenti dei manifesti già letti.
             db.execute('CREATE TABLE IF NOT EXISTS folder_blocks (name TEXT PRIMARY KEY, size INTEGER NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS folder_revisions (name TEXT PRIMARY KEY, parents TEXT NOT NULL)')
+            # Le versioni incomplete che l'utente ha lasciato da parte.
+            db.execute('CREATE TABLE IF NOT EXISTS folder_aside (name TEXT PRIMARY KEY)')
             db.execute(f'PRAGMA user_version = {SCHEMA}')
         # La cartella scelta nella finestra, finché non è collegata.
         self.candidate = None
@@ -457,6 +459,7 @@ class Store:
                 db.execute('UPDATE publication SET base = NULL, published = -1, blocked = 0')
                 db.execute('DELETE FROM folder_blocks')
                 db.execute('DELETE FROM folder_revisions')
+                db.execute('DELETE FROM folder_aside')
         self.candidate = None
 
     def root(self, candidate=False):
@@ -516,7 +519,8 @@ class Store:
         with self.transaction() as db:
             sizes = dict(db.execute('SELECT name, size FROM folder_blocks'))
             parents = {name: json.loads(found) for name, found in db.execute('SELECT name, parents FROM folder_revisions')}
-        return {'revisions': sorted(p.name for p in revisions), 'blocks': sorted(p.name for p in blocks),
+            aside = [row[0] for row in db.execute('SELECT name FROM folder_aside ORDER BY name')]
+        return {'aside': aside, 'revisions': sorted(p.name for p in revisions), 'blocks': sorted(p.name for p in blocks),
                 'intact': sorted(p.name for p in blocks if sizes.get(p.name) == p.stat().st_size), 'parents': parents}
 
     def save_parents(self, found):
@@ -525,6 +529,12 @@ class Store:
                 if not all(HEX.fullmatch(value) for value in (name, *parents)):
                     raise ValueError('Versione non valida.')
                 db.execute('INSERT OR REPLACE INTO folder_revisions VALUES (?, ?)', (name, json.dumps(parents)))
+
+    def set_aside(self, names):
+        if not all(HEX.fullmatch(name) for name in names):
+            raise ValueError('Versione non valida.')
+        with self.transaction() as db:
+            db.executemany('INSERT OR IGNORE INTO folder_aside VALUES (?)', [(name,) for name in names])
 
     def mark_published(self, base, changes):
         if not HEX.fullmatch(base):
@@ -538,7 +548,8 @@ class Store:
 
     def have(self):
         with self.transaction() as db:
-            rows = db.execute('SELECT DISTINCT sha256, size FROM sources').fetchall()
+            # Quelli di un caricamento interrotto spariscono al prossimo inizio: non contano.
+            rows = db.execute('SELECT DISTINCT sha256, size FROM sources WHERE operation NOT IN (SELECT operation FROM pending)').fetchall()
         sources = [sha256 for sha256, size in rows if (self.sources / sha256).is_file() and (self.sources / sha256).stat().st_size == size]
         return {'sources': sorted(sources), 'media': sorted(file.name for file in self.media.iterdir() if HEX.fullmatch(file.name))}
 
@@ -560,6 +571,12 @@ class Store:
                 state = self.publication(db)
                 if request['changes'] != state['changes'] or expected != self.revision(db):
                     raise Refused(409, 'CONFLICT', 'L\'archivio è cambiato nel frattempo.')
+                # Ogni file che la versione contiene deve essere sul disco, salvo quelli dichiarati persi.
+                lost = set(request['lost'])
+                needed = [self.sources / row['sha256'] for row in sources if row['sha256'] not in lost]
+                needed += [self.media / media['sha256'] for note in notes for media in note['media'] if media['sha256'] not in lost]
+                if not all(file.is_file() for file in needed):
+                    raise Refused(409, 'MISSING', 'Manca un file della versione: riprova il caricamento.')
                 for table in ('sources', 'catalog', 'glasgow', 'polar', 'annotations', 'excluded', 'pending'):
                     db.execute(f'DELETE FROM {table}')
                 db.executemany('INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -704,6 +721,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(self.store.have())
         if command == 'POST' and path == '/api/folder/parents':
             self.store.save_parents(self.request_json())
+            return self.json({})
+        if command == 'POST' and path == '/api/folder/aside':
+            self.store.set_aside(self.request_json())
             return self.json({})
         if command == 'POST' and path == '/api/folder/published':
             request = self.request_json()

@@ -646,7 +646,7 @@ test('la cartella scelta e i blocchi scritti restano dopo il riavvio; i blocchi 
   await put(server, BLOCK, DATA);
   await put(server, MANIFEST, DATA);
   fs.writeFileSync(path.join(folder, 'revisions', '3'.repeat(64) + ' (conflicted copy)'), 'x');
-  assert.deepEqual(await list(server), {revisions: [MANIFEST.slice(10)], blocks: [NAME], intact: [NAME], parents: {}});
+  assert.deepEqual(await list(server), {revisions: [MANIFEST.slice(10)], blocks: [NAME], intact: [NAME], parents: {}, aside: []});
   await server.stop();
   await withServer(async second => {
     assert.equal((await folderState(second)).folder, fs.realpathSync(folder));
@@ -685,7 +685,7 @@ const REMOTE = () => {
   const night = {...NIGHT, key: '2026-12-21'};
   const row = {operation: 'f'.repeat(32), path: 'DATALOG/20261221/B_BRP.EDF', name: 'B_BRP.edf', size: DATA.length, sha256: sha(DATA), reader: 'resmed-edf-v1', imported: 5, revision: 4, keys: [night.key]};
   const lost = {...row, path: 'DATALOG/20261221/PERSO.EDF', sha256: 'c'.repeat(64)};
-  return {meta: {revision: 4, device: 'PAP', serial: 'S1', imported: 5}, base: '2'.repeat(64), blocks: [NAME],
+  return {meta: {revision: 4, device: 'PAP', serial: 'S1', imported: 5}, base: '2'.repeat(64), blocks: [NAME], lost: [lost.sha256],
     tables: {sources: [row, lost], catalog: [night], glasgow: [], polar: [], annotations: [{...NOTE, night: night.key, revision: 3}], excluded: []}};
 };
 async function adopt(server, body, changes) {
@@ -771,5 +771,29 @@ for (const [place, suffix] of PROVIDERS) test(`cartella di ${place.split('/').at
   await put(server, BLOCK, DATA);
   await put(server, MANIFEST, DATA);
   for (const name of ['latest', BLOCK, MANIFEST]) fs.copyFileSync(path.join(chosen, name), path.join(chosen, name + suffix));
-  assert.deepEqual(await list(server), {revisions: [MANIFEST.slice(10)], blocks: [NAME], intact: [NAME], parents: {}});
+  assert.deepEqual(await list(server), {revisions: [MANIFEST.slice(10)], blocks: [NAME], intact: [NAME], parents: {}, aside: []});
+}));
+
+test('un originale di un caricamento interrotto non conta come presente, e senza i file la versione non si adotta', () => withFolder(async server => {
+  await link(server);
+  await imported(server);
+  const {json: {operation}} = await call(server, 'POST', '/api/import', {body: {expected: 1, size: 1, adopt: true}});
+  const other = Buffer.from('altro originale');
+  await call(server, 'PUT', source(operation, other), {body: other});
+  assert.ok(!(await call(server, 'GET', '/api/folder/have')).json.sources.includes(sha(other)));
+  const before = await catalog(server);
+  const request = REMOTE();
+  request.tables.sources[0] = {...request.tables.sources[0], sha256: sha(other), size: other.length};
+  const {json: {operation: second}} = await call(server, 'POST', '/api/import', {body: {expected: 1, size: 1, adopt: true}});
+  await call(server, 'PUT', `/api/media/${sha(PHOTO)}`, {body: PHOTO});
+  const refused = await call(server, 'POST', `/api/import/${second}/adopt`, {body: {...request, changes: (await folderState(server)).changes}});
+  assert.deepEqual([refused.status, refused.json.code], [409, 'MISSING']);
+  assert.deepEqual(await catalog(server), before);
+}));
+
+test('le versioni lasciate da parte si ricordano', () => withFolder(async server => {
+  await link(server);
+  assert.equal((await call(server, 'POST', '/api/folder/aside', {body: ['../x']})).status, 400);
+  assert.equal((await call(server, 'POST', '/api/folder/aside', {body: [MANIFEST.slice(10)]})).status, 200);
+  assert.deepEqual((await list(server)).aside, [MANIFEST.slice(10)]);
 }));

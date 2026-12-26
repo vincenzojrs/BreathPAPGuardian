@@ -34,6 +34,7 @@ export function openPortable({dataDir,docker}){
    write:(path,bytes)=>api('PUT','/api/folder/file?'+new URLSearchParams({path}),bytes),
    list:()=>json('GET','/api/folder/list'),
    parents:found=>json('POST','/api/folder/parents',found),
+   aside:names=>json('POST','/api/folder/aside',names),
    published:(base,changes)=>json('POST','/api/folder/published',{base,changes}),
    block:blocked=>json('POST','/api/folder/blocked',{blocked}),
    have:()=>json('GET','/api/folder/have'),

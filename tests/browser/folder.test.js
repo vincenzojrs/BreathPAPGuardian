@@ -29,7 +29,7 @@ async function mac() {
     await page.locator('#folder:enabled').waitFor();
   };
   await open();
-  return {folder, server, page, errors, open, close: async () => { await context.close(); await server.stop(); }};
+  return {folder, pick, server, page, errors, open, close: async () => { await context.close(); await server.stop(); }};
 }
 // Il cloud consegna i file di una cartella nell'altra: chi arriva sovrascrive, niente si cancella.
 const deliver = (from, to, filter) => fs.cpSync(from.folder, to.folder, {recursive: true, filter});
@@ -205,4 +205,18 @@ test('una versione arrivata a metà non cambia niente; una cartella tornata indi
     await published(a);
     assert.deepEqual([...a.errors, ...b.errors], []);
   } finally { await a.close(); await b.close(); }
+});
+
+test('tornando dalla finestra del Mac la chiave appena mostrata resta', async () => {
+  const a = await mac();
+  try {
+    await seed(a);
+    await create(a);
+    fs.writeFileSync(a.pick, fs.realpathSync(tempDir()));
+    await press(a, 'Cambia cartella');
+    await a.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await a.page.locator('#sync-recovery').waitFor({timeout: 10000});
+    await a.page.waitForTimeout(3000);
+    assert.equal(await a.page.locator('#sync-recovery').count(), 1);
+  } finally { await a.close(); }
 });

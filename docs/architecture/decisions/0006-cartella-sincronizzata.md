@@ -32,6 +32,12 @@ Le versioni attuali sono i manifesti che nessun altro cita in `parents`. `latest
 
 In una divergenza si pubblica prima la versione locale, così le versioni stanno tutte nella cartella. L'utente ne sceglie una e il nuovo manifesto le cita tutte in `parents`.
 
+### Continuare senza ciò che manca
+
+Se il file non arriva, l'utente può continuare da questo Mac ("Ripubblica" se la cartella è tornata indietro). La nuova versione cita solo `base` e le versioni da cui `base` discende: il lavoro di un altro Mac non si scavalca, resta una versione da scegliere. Ciò che era incompleto o illeggibile si ricorda come lasciato da parte e non fa più aspettare. Di una versione incompleta l'app lo dice, e non la si può scegliere.
+
+Un caricamento non parte se su questo Mac ci sono modifiche non pubblicate, e una scelta si ferma se nel frattempo le versioni sono cambiate.
+
 ### Differenze
 
 - Un originale o un allegato con la stessa impronta di uno già in `base` riusa i suoi `chunks`, senza essere riletto.

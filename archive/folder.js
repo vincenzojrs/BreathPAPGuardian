@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // La cartella sincronizzata (ADR 0006): quali versioni ci sono, pubblicare, caricare e scegliere.
-// backend.folder: info, read, write, list, parents, published, block, have, media, adopt. master: la chiave del dispositivo.
+// backend.folder: info, read, write, list, parents, aside, published, block, have, media, adopt. master: la chiave del dispositivo.
 import {publish,publishedBackend} from './published.js';
 import {openSeal,MANIFEST} from './seal.js';
 import {hex} from '../engine/polar-blocks.js';
@@ -13,7 +13,8 @@ const late=()=>fail('MISSING','Nella cartella mancano ancora dei file: aspetta c
 // Ciò che c'è nella cartella. names: le versioni leggibili; heads: quelle che nessun'altra cita.
 async function look(backend,master){
  const io=backend.folder,info=await io.info(),list=await io.list(),parents=new Map(Object.entries(list.parents)),learned={};
- let seal,unreadable=false;
+ const unread=[];
+ let seal;
  for(const name of list.revisions){
   if(parents.has(name))continue;
   try{
@@ -23,15 +24,17 @@ async function look(backend,master){
   }catch(e){
    // Arrivata a metà: si rilegge la prossima volta.
    if(!['DAMAGED','MISSING'].includes(e.code))throw e;
-   unreadable=true;
+   unread.push(name);
   }
  }
  if(Object.keys(learned).length)await io.parents(learned);
- const names=list.revisions.filter(name=>parents.has(name)),cited=new Set(names.flatMap(name=>parents.get(name)));
+ const names=list.revisions.filter(name=>parents.has(name)&&!unread.includes(name)),cited=new Set(names.flatMap(name=>parents.get(name)));
  const heads=names.filter(name=>!cited.has(name));
  const {revision}=await backend.state(),data=revision>0,dirty=data&&info.changes!==info.published;
- const waiting=unreadable||heads.some(name=>parents.get(name).some(parent=>!names.includes(parent)));
- return {info,list,names,heads,data,dirty,waiting};
+ // Ciò che l'utente ha lasciato da parte non fa più aspettare: resta una versione tra le altre, se si legge.
+ const aside=new Set(list.aside),incomplete=heads.filter(name=>parents.get(name).some(parent=>!names.includes(parent)));
+ const pending=[...unread,...incomplete].filter(name=>!aside.has(name));
+ return {info,list,parents,names,heads,data,dirty,pending,waiting:pending.length>0};
 }
 
 // La riga della tabella dell'ADR 0006 in cui si trova questo Mac.
@@ -81,12 +84,21 @@ export async function sync(backend,master){
  return {...await status(backend,master),published,missing};
 }
 
-// Le due uscite da una cartella incompleta o tornata indietro: la versione di questo Mac, sopra quelle presenti.
+// Le due uscite da una cartella incompleta o tornata indietro: ciò che manca si lascia da parte.
+// Si cita solo ciò che questo Mac aveva già: il lavoro di un altro resta una versione da scegliere.
 export async function republish(backend,master){
- const found=await look(backend,master);
- if(!found.data)throw fail('NO_NIGHTS','Su questo Mac non c\'è ancora niente da pubblicare.');
- const {missing}=await write(backend,master,found,found.heads);
- return {...await status(backend,master),published:true,missing};
+ const found=await look(backend,master),{base}=found.info,known=new Set(),queue=base?[base]:[];
+ while(queue.length){
+  const name=queue.pop();
+  if(!known.has(name)){known.add(name);queue.push(...found.parents.get(name)??[]);}
+ }
+ if(found.pending.length)await backend.folder.aside(found.pending);
+ let missing=[],published=false;
+ if(found.data){
+  const parents=found.names.filter(name=>name===base||found.heads.includes(name)&&known.has(name));
+  ({missing}=await write(backend,master,await look(backend,master),parents));published=true;
+ }
+ return {...await status(backend,master),published,missing};
 }
 
 // Cosa contiene una versione, per farla scegliere.
@@ -94,13 +106,19 @@ export async function describe(backend,master,name){
  const version=await publishedBackend(backend.folder,master,name),excluded=new Set(await version.table('excluded'));
  return {name,created:version.manifest.created,
   nights:(await version.table('catalog')).map(n=>n.key).filter(key=>!excluded.has(key)),
-  notes:(await version.table('annotations')).map(({id,night,title,text,start,revision})=>({id,night,title,text,start,revision}))};
+  notes:(await version.table('annotations')).map(({id,night,title,text,start,end,revision,media})=>({id,night,title,text,start,end,revision,media:media.map(m=>m.sha256)}))};
 }
 
 // Sostituisce l'archivio locale con una versione: solo se c'è tutta, e tutta o niente.
 export async function load(backend,master,name,onProgress){
  const io=backend.folder,info=await io.info(),list=await io.list();
- const version=await publishedBackend(io,master,name),tables={};
+ const {revision}=await backend.state();
+ // Ciò che non è ancora nella cartella non si sostituisce.
+ if(revision>0&&info.changes!==info.published)throw fail('CONFLICT','Ci sono modifiche non ancora pubblicate: ricontrolla e riprova.');
+ // Solo di un blocco letto e autenticato si ricorda che è intero.
+ const read=new Set();
+ const source={async read(path){const bytes=await io.read(path);if(path.startsWith('blocks/'))read.add(blockName(path));return bytes;}};
+ const version=await publishedBackend(source,master,name),tables={};
  for(const table of TABLES)tables[table]=await version.table(table);
  const media=tables.annotations.flatMap(n=>n.media);
  const blocks=[...Object.values(version.manifest.tables).flatMap(groups=>Object.values(groups).flat()),
@@ -111,7 +129,6 @@ export async function load(backend,master,name,onProgress){
  const have=await io.have(),wanted=new Map();
  for(const row of tables.sources)if(row.chunks&&!have.sources.includes(row.sha256))wanted.set(row.sha256,{row,kind:'source'});
  for(const item of media)if(item.chunks&&!have.media.includes(item.sha256))wanted.set('m'+item.sha256,{row:item,kind:'media'});
- const {revision}=await backend.state();
  const operation=await backend.begin([...wanted.values()].reduce((sum,{row})=>sum+row.size,0),revision,true);
  try{
   let done=0;
@@ -123,7 +140,8 @@ export async function load(backend,master,name,onProgress){
    else await backend.save(operation,{path:row.sha256,name:row.name,sha256:row.sha256,reader:row.reader,imported:row.imported},bytes);
   }
   const {state}=version.manifest,without=({chunks,...row})=>row;
-  await io.adopt(operation,{changes:info.changes,base:name,blocks:[...new Set(blocks)],
+  await io.adopt(operation,{changes:info.changes,base:name,blocks:[...read],
+   lost:[...tables.sources,...media].filter(file=>!file.chunks).map(file=>file.sha256),
    meta:{revision:state.revision,device:state.device,serial:state.serial,imported:Math.max(0,...tables.sources.map(s=>s.imported))||Date.now()},
    tables:{...tables,sources:tables.sources.map(without),annotations:tables.annotations.map(n=>({...n,media:n.media.map(without)}))}});
  }catch(e){
@@ -137,7 +155,8 @@ export async function resolve(backend,master,choice,onProgress){
  // Prima la versione locale nella cartella: dopo il caricamento non ci sarebbe più.
  await sync(backend,master);
  const before=await look(backend,master);
- if(before.waiting)throw late();
+ // Solo se le versioni sono ancora lì tutte, la locale compresa.
+ if(stateOf(before)!=='diverged')throw fail('CONFLICT','La cartella è cambiata nel frattempo: ricontrolla le versioni.');
  if(!before.heads.includes(choice))throw fail('CONFLICT','La cartella è cambiata nel frattempo: ricontrolla le versioni.');
  if(choice!==before.info.base)await load(backend,master,choice,onProgress);
  const {missing}=await write(backend,master,await look(backend,master),before.heads);

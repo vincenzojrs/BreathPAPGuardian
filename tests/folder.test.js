@@ -19,13 +19,13 @@ const cloud = () => ({files: new Map(), header: null});
 // Un Mac: l'archivio locale in memoria, come il server, e la sua vista della cartella.
 function mac(shared) {
   const data = {revision: 0, changes: 0, published: -1, base: null, blocked: false, sources: [], notes: [], catalog: [], excluded: [],
-    files: new Map(), media: new Map(), sizes: new Map(), parents: {}, pending: new Map()};
+    files: new Map(), media: new Map(), sizes: new Map(), parents: {}, aside: [], pending: new Map()};
   const self = {data, shared, failWrite: null};
   const list = () => {
     const names = [...shared.files.keys()];
     const revisions = names.filter(p => p.startsWith('revisions/')).map(p => p.slice(10)).sort();
     const blocks = names.filter(p => p.startsWith('blocks/')).map(p => p.slice(-64));
-    return {revisions, blocks, intact: blocks.filter(n => data.sizes.get(n) === shared.files.get(`blocks/${n.slice(0, 2)}/${n}`).length), parents: {...data.parents}};
+    return {revisions, blocks, intact: blocks.filter(n => data.sizes.get(n) === shared.files.get(`blocks/${n.slice(0, 2)}/${n}`).length), parents: {...data.parents}, aside: [...data.aside]};
   };
   self.backend = {
     state: async () => ({revision: data.revision, device: 'PAP', serial: 'S1'}),
@@ -52,6 +52,7 @@ function mac(shared) {
         if (path.startsWith('blocks/')) data.sizes.set(path.slice(-64), bytes.length);
       },
       parents: async found => { Object.assign(data.parents, found); },
+      aside: async names => { data.aside.push(...names); },
       published: async (base, changes) => { data.base = base; data.published = changes; },
       block: async blocked => { data.blocked = blocked; },
       have: async () => ({sources: [...data.files.keys()], media: [...data.media.keys()]}),
@@ -271,4 +272,101 @@ test('ciò che si scrive dopo aver visto le versioni finisce nella cartella prim
   for (const path of shared.files.keys())
     if (path.startsWith('revisions/')) found.push(...(await F.describe(a.backend, master, path.slice(10))).notes.map(n => n.title));
   assert.ok(found.includes('ultima'));
+});
+
+// Rilievi della revisione indipendente.
+const revisions = shared => [...shared.files.keys()].filter(p => p.startsWith('revisions/')).map(p => p.slice(10));
+async function noteTitles(m, master, shared) {
+  const found = [];
+  for (const name of revisions(shared))
+    try { found.push(...(await F.describe(m.backend, master, name)).notes.map(n => n.title)); } catch {}
+  return found;
+}
+
+test('un caricamento non sostituisce modifiche non ancora pubblicate', async () => {
+  const {a, b, master} = await pair();
+  writeNote(a, 'di A2');
+  await F.sync(a.backend, master);
+  const head = (await F.status(b.backend, master)).heads[0];
+  writeNote(b, 'appena scritta');
+  await assert.rejects(F.load(b.backend, master, head), code('CONFLICT'));
+  assert.deepEqual(notes(b), ['appena scritta', 'di A']);
+});
+
+test('se la versione di questo Mac sparisce, la scelta dell\'altra si ferma', async () => {
+  const {a, b, shared, master} = await pair();
+  writeNote(a, 'solo A');
+  writeNote(b, 'solo B');
+  await F.sync(b.backend, master);
+  const split = await F.sync(a.backend, master);
+  shared.files.delete('revisions/' + a.data.base);
+  writeNote(a, 'ultima');
+  await assert.rejects(F.resolve(a.backend, master, split.heads.find(h => h !== a.data.base)), code('CONFLICT'));
+  assert.deepEqual(notes(a), ['di A', 'solo A', 'ultima']);
+});
+
+test('continuare da questo Mac non scavalca il lavoro dell\'altro: restano due versioni', async () => {
+  const {a, b, shared, master} = await pair();
+  writeNote(a, 'primo');
+  await F.sync(a.backend, master);
+  const middle = a.data.base;
+  writeNote(a, 'secondo');
+  await F.sync(a.backend, master);
+  shared.files.delete('revisions/' + middle);
+  assert.equal((await F.status(b.backend, master)).state, 'waiting');
+  const done = await F.republish(b.backend, master);
+  assert.deepEqual([done.state, done.heads.length], ['diverged', 2]);
+  assert.ok(done.heads.includes(a.data.base));
+});
+
+test('un manifesto rovinato si può lasciare da parte, anche da un Mac senza dati', async () => {
+  const {a, shared, master} = await pair();
+  shared.files.set('revisions/' + 'e'.repeat(64), Buffer.from('rovinato'));
+  writeNote(a, 'dopo');
+  assert.equal((await F.sync(a.backend, master)).state, 'waiting');
+  assert.equal((await F.republish(a.backend, master)).state, 'same');
+  writeNote(a, 'ancora');
+  assert.equal((await F.sync(a.backend, master)).published, true);
+  const c = mac(shared);
+  assert.equal((await F.status(c.backend, master)).state, 'waiting');
+  const carried = await F.republish(c.backend, master);
+  assert.deepEqual([carried.state, carried.published], ['remote', false]);
+});
+
+test('il confronto tra versioni vede orario di fine e allegati', async () => {
+  const {a, master} = await pair();
+  const before = await F.describe(a.backend, master, a.data.base);
+  const photo = randomBytes(100);
+  a.data.media.set(sha(photo), photo);
+  a.data.notes[0] = {...a.data.notes[0], end: 9, media: [{name: 'f.png', type: 'image/png', size: photo.length, sha256: sha(photo)}]};
+  a.data.changes++;
+  await F.sync(a.backend, master);
+  const [note] = (await F.describe(a.backend, master, a.data.base)).notes;
+  assert.notDeepEqual(note, before.notes[0]);
+  assert.deepEqual([note.end, note.media], [9, [sha(photo)]]);
+});
+
+test('un blocco mai letto non si dà per intero: alla pubblicazione dopo si ripara', async () => {
+  const {a, shared, master} = await pair();
+  const row = a.data.sources[0];
+  const seal = await S.openSeal(shared.header, master);
+  const name = await seal.name(S.BLOCK, a.data.files.get(row.sha256));
+  const path = `blocks/${name.slice(0, 2)}/${name}`, good = shared.files.get(path).length;
+  // C ha già l'originale, e nella cartella il suo blocco è troncato.
+  const c = mac(shared);
+  c.data.files.set(row.sha256, a.data.files.get(row.sha256));
+  shared.files.set(path, shared.files.get(path).subarray(0, 10));
+  await F.load(c.backend, master, a.data.base);
+  writeNote(c, 'di C');
+  await F.sync(c.backend, master);
+  assert.equal(shared.files.get(path).length, good);
+});
+
+test('il collegamento aspetta la pubblicazione in corso', async () => {
+  const {createArchive} = await import('../archive/archive.js');
+  let held = false, during = null;
+  Object.defineProperty(globalThis, 'navigator', {value: {locks: {request: async (name, run) => { held = true; try { return await run(); } finally { held = false; } }}}, configurable: true});
+  const archive = createArchive({lock: 'x', folder: {connect: async () => { during = held; }}});
+  await archive.folder.connect({});
+  assert.equal(during, true);
 });
