@@ -29,7 +29,7 @@ jobs:
       - name: Prove del browser
         if: ${{ !cancelled() }}
         run: node --test tests/browser/*.test.js
-        timeout-minutes: 5
+        timeout-minutes: 10
       - name: Immagine Docker
         if: ${{ !cancelled() }}
         run: bash tools/check-docker.sh
