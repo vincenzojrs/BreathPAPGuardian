@@ -12,7 +12,7 @@ import {createCache} from './cache.js';
 import {createPolar,labelsOf,PREFIX} from './polar.js';
 import {createSensors,sensorLabels,SENSOR} from './sensors.js';
 import {createAlignment} from './alignment.js';
-import {analyzeChannel,VERSION as GLASGOW} from '../engine/glasgow.js';
+import {analyzeChannel,heatBins,breathStats,VERSION as GLASGOW} from '../engine/glasgow.js';
 import {ignored as hidden,isData,isProperties} from '../engine/philips.js';
 import {interpret,identify,readerOf,isPhilips,encrypted} from './reader.js';
 import {publish} from './published.js';
@@ -246,6 +246,8 @@ export function createArchive(backend){
  // Risultati Glasgow salvati, solo quelli dell'algoritmo di oggi. Nessun originale letto.
  const getGlasgow=async()=>(await backend.glasgow()).filter(r=>r.version===GLASGOW);
  const getRevision=async()=>(await backend.state()).revision;
+ const PARTIAL_FLOW='Manca una parte del flusso.';
+ const finite=channel=>{let count=0;for(const {values} of channel?.segments??[])for(const v of values)if(Number.isFinite(v))count++;return count;};
  // Calcola e salva le notti con flusso senza risultato, dalla più recente. onNight riceve {key, result} oppure {key, error}.
  async function analyzeGlasgow(onNight){
   const {revision}=await backend.state(),done=new Set((await getGlasgow()).map(r=>r.key));
@@ -254,10 +256,8 @@ export function createArchive(backend){
   const files=latest((await papSources()).filter(v=>!isSummary(v.name)&&!NO_FLOW.test(v.path)));
   for(const {key,channels} of nights){
    const {own,missing:[lost]}=await originals(key,files),channel=buildNight(key,own)?.channels['Flow.40ms'];
-   let samples=0;
-   for(const segment of channel?.segments??[])for(const v of segment.values)if(Number.isFinite(v))samples++;
    // Un totale su una parte del flusso non si salva. Nel browser un file sparito si riconosce dai campioni in meno.
-   if(lost||samples<(channels['Flow.40ms'].all?.count??0)){await onNight({key,error:lost?.message??'Manca una parte del flusso.'});continue;}
+   if(lost||finite(channel)<(channels['Flow.40ms'].all?.count??0)){await onNight({key,error:lost?.message??PARTIAL_FLOW});continue;}
    const {sessions,...summary}=analyzeChannel(channel),result={key,...summary};
    await backend.saveGlasgow(revision,result);
    await onNight({key,result});
@@ -302,7 +302,7 @@ export function createArchive(backend){
   if(now!==revision){
    const versions=await papSources();
    signal?.throwIfAborted();
-   cache.clear();polar.forget();sensors.forget();files=latest(versions.filter(v=>!isSummary(v.name)));summaries=versions.filter(v=>isSummary(v.name));revision=now;
+   cache.clear();polar.forget();sensors.forget();breaths=null;files=latest(versions.filter(v=>!isSummary(v.name)));summaries=versions.filter(v=>isSummary(v.name));revision=now;
   }
   signal?.throwIfAborted();
  }
@@ -327,6 +327,23 @@ export function createArchive(backend){
    return {vendor:'ResMed',settings:night.settings,summary:night.summary};
   }catch(e){signal?.throwIfAborted();throw Error(`${source.path}: ${e.message}`);}
  }
+ // Il dettaglio per respiro non è salvato: si ricalcola dal flusso della notte aperta e resta solo quello dell'ultima.
+ let breaths=null;
+ async function breathsOf(key,signal){
+  await renew(signal);
+  if(breaths?.key===key)return breaths.result;
+  const from=revision,{channels,summary}=await openNight(key,signal),channel=channels['Flow.40ms'];
+  if(finite(channel)<(summary.stats['Flow.40ms']?.all?.count??0))return {status:'unavailable',reason:PARTIAL_FLOW};
+  const result=analyzeChannel(channel);
+  // Come per la notte: letto prima di un import, non vale per dopo.
+  if(from===revision)breaths={key,result};
+  return result;
+ }
+ const detail=async(key,signal,ok)=>{const result=await breathsOf(key,signal);return result.status==='ok'?{status:'ok',...ok(result)}:{status:result.status,reason:result.reason};};
+ // Difetti per inspirazione, sulla notte intera.
+ const getGlasgowDetail=(key,signal)=>detail(key,signal,result=>({stats:breathStats(result)}));
+ // Le colonne del grafico Glasgow in un intervallo.
+ const getGlasgowBins=(key,start,end,width,signal)=>detail(key,signal,result=>({bins:heatBins(result,start,end,width)}));
  async function channelOf(key,label,start,end,signal,pixels){
   if(label.startsWith('polar:'))return polar.channel(key,label,start,end,signal);
   if(label.startsWith('sensor:'))return sensors.channel(key,label,start,end,pixels,signal);
@@ -451,5 +468,5 @@ export function createArchive(backend){
   return new Blob([bytes],{type});
  }
 
- return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,previewAlignment:alignment.preview,alignRecording,previewSensor:sensors.preview,importSensor,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,exportSignal,getSamples,episodes,getGlasgow,getRevision,analyzeGlasgow,importSources,exportArchive,folder,where:backend.where,persist:backend.persist,close:backend.close};
+ return {getAnnotations,saveAnnotation,removeAnnotation,loadMedia,previewPolar:polar.preview,importPolar,getPolar:polar.rows,hidePolar,previewAlignment:alignment.preview,alignRecording,previewSensor:sensors.preview,importSensor,getExcluded,excludeNight,restoreNight,listNights,getTrend,getNight,getSettings,getSignalWindow,exportSignal,getSamples,episodes,getGlasgow,getGlasgowDetail,getGlasgowBins,getRevision,analyzeGlasgow,importSources,exportArchive,folder,where:backend.where,persist:backend.persist,close:backend.close};
 }
