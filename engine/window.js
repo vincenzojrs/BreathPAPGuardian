@@ -6,7 +6,7 @@ import {excluded,BIN} from './regular.js';
 // Come nella v1: quanto lontano il cursore cerca un campione Polar.
 const NEAR={ecg:20,hr:2000,rr:2500};
 // Primo indice con times[i]>=t.
-function lower(times,t){
+export function lower(times,t){
  let a=0,b=times.length;
  while(a<b){const m=a+b>>1;if(times[m]<t)a=m+1;else b=m;}
  return a;

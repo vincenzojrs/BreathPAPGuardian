@@ -19,6 +19,7 @@ summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 .signal { margin-top: calc(var(--space) * 2); }
 .signal header { display: flex; align-items: center; gap: var(--space); }
 .signal h3 { font-size: 1em; margin: 0; }
+.export { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space); margin: 0 0 0 60px; }
 .signal.target { outline: 2px solid var(--curve); }
 .handle { cursor: grab; padding: 0 var(--space); }
 .plot { position: relative; height: 180px; cursor: crosshair; touch-action: pan-y; user-select: none; color: var(--ink); }

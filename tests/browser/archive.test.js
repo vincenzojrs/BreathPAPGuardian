@@ -1814,3 +1814,95 @@ both('due registrazioni sovrapposte con lo stesso canale restano due linee', asy
   // I due blocchi della prima restano un tratto solo, poi la seconda.
   assert.deepEqual(got.map(([at, n]) => [at - T0, n]), [[59899, 6103], [60000, 6002]]);
 });
+
+// Esportazione CSV (SG-25). Il file passa da un destinatario a pezzi, che qui li conta e li riunisce.
+const csvExport = (page, label, from = null, to = null, key = '2026-12-20') => page.evaluate(async ([key, label, from, to]) => {
+  const parts = [], steps = [];
+  let closed = 0, aborted = 0;
+  const sink = {write: async text => { parts.push(text); }, close: async () => { closed++; }, abort: async () => { aborted++; }};
+  const {rows} = await window.archive.exportSignal(key, label, from, to, sink, done => steps.push(done));
+  const lines = parts.join('').split('\n');
+  return {rows, closed, aborted, steps, pieces: parts.length, longest: Math.max(...parts.map(p => p.split('\n').length)), lines: lines.slice(1, -1).map(l => l.split(','))};
+}, [key, label, from, to]);
+
+both('l\'esportazione del flusso ha ogni campione originale, intera o della finestra', async (env, page) => {
+  await importFiles(page, sample());
+  const night = await openNight(page, '2026-12-20');
+  const whole = await csvExport(page, 'Flow.40ms');
+  const counts = night.stats['Flow.40ms'].all.count;
+  assert.equal(whole.rows, counts);
+  assert.equal(whole.lines.length, counts);
+  assert.equal(new Set(whole.lines.map(l => l[0])).size, counts);
+  assert.equal(whole.closed, 1);
+  assert.equal(whole.steps.at(-1), 1);
+  // Un pezzo per minuto al più: 1.500 campioni a 25 Hz.
+  assert.ok(whole.longest <= 1502, String(whole.longest));
+  const seen = await windowOf(page, 'Flow.40ms', 0, 1, 1000);
+  const second = await csvExport(page, 'Flow.40ms', T0, T0 + 1000);
+  assert.equal(second.rows, 25);
+  assert.deepEqual(second.lines.map(l => Number(l[2])), seen.segments[0].values.slice(0, 25));
+  assert.deepEqual(second.lines[1].slice(0, 2), ['2026-12-20T22:00:00.040000', '0.040000']);
+  assert.deepEqual(second.lines[1].slice(3), ['"L/min"', '"Flow.40ms"', '', '', '0']);
+});
+
+both('l\'esportazione di un sensore binario ha pause, scarto e anche ciò che va oltre il ventilatore', async (env, page) => {
+  await importFiles(page, sample());
+  // Due tratti di 100 s con una pausa di 50 s, spostati di 2 s.
+  await sensor(page, binary({pieces: [{at: 0, count: 100000}, {at: 150000, count: 100000}]}), {offset: 2000});
+  await nightOf(page);
+  const {rows, lines} = await csvExport(page, LABEL);
+  assert.equal(rows, 200000);
+  assert.deepEqual(lines.map(l => Number(l[2])), Array.from({length: 200000}, (_, i) => i % 1000));
+  assert.deepEqual([lines[0], lines[100000]].map(l => [l[0], l[7], l[4]]), [['2026-12-20T22:00:02.000000', '2', '"EMG massetere"'], ['2026-12-20T22:02:32.000000', '2', '"EMG massetere"']]);
+  // Una registrazione che comincia a fine notte: il grafico si ferma, il file no.
+  const night = await openNight(page, '2026-12-20');
+  await sensor(page, writeRegular({start: T0 - 3600000 + (night.end - T0) - 1000, seconds: 10, change: m => ({...m, id: 'oltre'})}));
+  assert.equal((await csvExport(page, LABEL)).rows, 210000);
+});
+
+both('l\'esportazione dell\'ECG ha gli stessi campioni e tempi della vista, anche oltre dieci minuti di richiesta', async (env, page) => {
+  await importFiles(page, sample());
+  await attach(page, writePolar({night: 0, start: T0 - 3600000, fragments: 1, fragmentSeconds: 540, timeZone: 'Europe/Rome'}));
+  const {rows, lines} = await csvExport(page, 'polar:ecg');
+  assert.equal(rows, 70200);
+  assert.deepEqual(lines.map(l => Number(l[2])), Array.from({length: 70200}, (_, i) => S.sample(0, 'ecg', i)));
+  assert.equal(new Set(lines.map(l => l[0])).size, 70200);
+});
+
+both('un\'esportazione annullata o fallita non chiude il file', async (env, page) => {
+  await importFiles(page, sample());
+  const result = await page.evaluate(async () => {
+    const state = {writes: 0, closed: 0, aborted: 0};
+    const controller = new AbortController();
+    const sink = {write: async () => { if (++state.writes === 3) controller.abort(); }, close: async () => { state.closed++; }, abort: async () => { state.aborted++; }};
+    const cancelled = await window.archive.exportSignal('2026-12-20', 'Flow.40ms', null, null, sink, () => {}, controller.signal).then(() => false, e => e.name);
+    const full = await window.archive.exportSignal('2026-12-20', 'Flow.40ms', null, null, {...sink, write: async () => { throw Error('disco pieno'); }}, () => {}).then(() => false, e => e.message);
+    return {...state, cancelled, full};
+  });
+  assert.deepEqual(result, {writes: 3, closed: 0, aborted: 2, cancelled: 'AbortError', full: 'disco pieno'});
+});
+
+both('l\'esportazione tiene tutto l\'ECG anche se la sessione dichiara una fine troppo presto', async (env, page) => {
+  await importFiles(page, sample());
+  const night = await openNight(page, '2026-12-20');
+  const files = writePolar({night: 0, start: night.end - 3600000 - 60000, fragments: 1, fragmentSeconds: 540, timeZone: 'Europe/Rome'}).map(f => {
+    if (f.path !== 'session.json') return f;
+    const session = JSON.parse(f.data);
+    session.end_unix_ns = String(BigInt(session.start_unix_ns) + 120n * 1000000000n);
+    return {path: f.path, data: Buffer.from(JSON.stringify(session))};
+  });
+  await attach(page, files);
+  assert.equal((await csvExport(page, 'polar:ecg')).rows, 70200);
+});
+
+both('l\'esportazione dice se al segnale esportato mancano campioni, non agli altri', async (env, page) => {
+  await importFiles(page, sample());
+  const partial = (tab, label) => tab.evaluate(label => window.archive.exportSignal('2026-12-20', label, null, null, {write() {}, close() {}, abort() {}}, () => {}).then(r => r.partial), label);
+  assert.equal(await partial(page, 'Press.2s'), false);
+  await lose(env, page, `DATALOG/20261220/${stamp(moment(4500))}_PLD.EDF`);
+  // Una pagina nuova: quella di prima ha ancora la notte in memoria.
+  await page.close();
+  const again = await open(env);
+  assert.equal(await partial(again, 'Press.2s'), true);
+  assert.equal(await partial(again, 'Flow.40ms'), false);
+});

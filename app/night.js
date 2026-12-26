@@ -6,6 +6,7 @@ import {number,duration,clock,eventName,unitName,glasgowText,shiftText,sensorNam
 import {offsetText,clockText,milliseconds} from './alignment.js';
 import {settingRows,rawRows} from './settings.js';
 import {COMPONENTS} from '../engine/glasgow.js';
+import {removeEmpty} from '../engine/export.js';
 
 const $=id=>document.getElementById(id);
 const STORE='sleep-guardian:night',FIRST=['Flow.40ms','Press.2s','Leak.2s','FlowLim.2s','PRS1.Flow','PRS1.Pressure','PRS1.TotalLeak','polar:ecg','polar:hr','polar:rr','polar:hrv'],SHORTEST=200;
@@ -34,15 +35,17 @@ function createClient(){
  const waiting=new Map();let worker=null,last=0;
  function start(){
   worker=new Worker(new URL('night-worker.js',import.meta.url),{type:'module'});
-  worker.onmessage=({data:{id,result,error}})=>{const w=waiting.get(id);waiting.delete(id);if(error!==undefined)w?.reject(Error(error));else w?.resolve(result);};
+  worker.onmessage=({data:{id,result,error,progress}})=>{const w=waiting.get(id);if(progress!==undefined)return w?.progress?.(progress);waiting.delete(id);if(error!==undefined)w?.reject(Error(error));else w?.resolve(result);};
   worker.onerror=e=>{worker.terminate();worker=null;for(const w of waiting.values())w.reject(Error(e.message||'Lettura della notte non avviata.'));waiting.clear();};
  }
+ // Un'ultima funzione tra gli argomenti riceve l'avanzamento.
  return (signal,method,...args)=>new Promise((resolve,reject)=>{
+  const progress=typeof args.at(-1)==='function'?args.pop():null;
   if(!worker)start();
   const id=++last,cancel=()=>{if(waiting.delete(id)){worker?.postMessage({cancel:id});reject(signal.reason);}};
   // A risposta arrivata non si ascolta più: il cursore fa molte domande nella stessa notte.
   const ending=settle=>value=>{signal.removeEventListener('abort',cancel);settle(value);};
-  waiting.set(id,{resolve:ending(resolve),reject:ending(reject)});worker.postMessage({id,method,args});
+  waiting.set(id,{progress,resolve:ending(resolve),reject:ending(reject)});worker.postMessage({id,method,args});
   signal.addEventListener('abort',cancel);
  });
 }
@@ -120,7 +123,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   opening.abort();drawing.abort();closeAlignment();
   night=view=cursor=answered=null;history=[];
   notes.clear();$('night-notes').hidden=true;
-  for(const {plot} of cards.values())plot.clear();
+  for(const {plot,csv} of cards.values()){plot.clear();csv.clear();}
   $('night-body').hidden=true;$('night-summary').textContent='';$('night-problems').replaceChildren();
   $('night-stats').hidden=true;$('night-glasgow').hidden=true;$('night-polar').hidden=true;$('night-sensors').hidden=true;clearSettings('');
  }
@@ -258,6 +261,44 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   all.splice(all.indexOf(source),1);all.splice(to,0,source);order.splice(0,Infinity,...all);
   save();arrange();
  }
+ // I due CSV di un grafico. L'esportazione finisce con la notte da cui è partita.
+ function exporter(name){
+  const bar=document.createElement('p'),note=document.createElement('span');
+  bar.className='export';note.role='status';
+  let stop=null;
+  const run=async whole=>{
+   const wanted=key,{signal}=opening,range=whole?[null,null]:[view.start,view.end];
+   const file=`${wanted}_${nameOf(name)}_${whole?'intero':'finestra'}`.replace(/[^\p{L}\p{N}-]+/gu,'_')+'.csv';
+   let handle=null;
+   // Va chiesto subito, finché vale il clic.
+   if(window.showSaveFilePicker){
+    try{handle=await showSaveFilePicker({suggestedName:file,types:[{description:'CSV',accept:{'text/csv':['.csv']}}]});}
+    catch(e){if(e.name!=='AbortError')note.textContent=e.message;return;}
+    if(signal.aborted)return removeEmpty(handle);
+   }
+   stop=new AbortController();
+   const both=AbortSignal.any([signal,stop.signal]);
+   starters.forEach(b=>{b.disabled=true;});cancel.hidden=false;
+   note.textContent='Scrittura del CSV.';
+   try{
+    const {rows,partial,blob}=await ask(both,'exportSignal',wanted,name,...range,handle,done=>{note.textContent=`Scrittura del CSV: ${Math.floor(done*100)}%.`;});
+    if(blob){
+     const link=document.createElement('a'),url=URL.createObjectURL(blob);
+     link.href=url;link.download=file;link.click();
+     setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }
+    note.textContent=`CSV ${blob?'pronto':'salvato'}: ${number(rows)} righe.`+(partial?' Attenzione: mancano dati di questo segnale, il file può essere incompleto.':'');
+   }catch(e){
+    note.textContent=stop.signal.aborted?'Esportazione annullata.':!signal.aborted?`CSV non scritto. ${e.message}`:key===wanted?'Esportazione interrotta: la notte è stata riletta.':'';
+   }
+   starters.forEach(b=>{b.disabled=false;});cancel.hidden=true;
+  };
+  const starters=[['CSV della finestra',false],['CSV del segnale intero',true]].map(([text,whole])=>button(text,`${text}: ${nameOf(name)}`,()=>run(whole)));
+  const cancel=button('Annulla',`Annulla l'esportazione: ${nameOf(name)}`,()=>stop.abort());
+  cancel.hidden=true;
+  bar.append(...starters,cancel,note);
+  return {bar,clear(){note.textContent='';}};
+ }
  function card(name){
   if(cards.has(name))return cards.get(name);
   const element=document.createElement('section'),header=document.createElement('header'),title=document.createElement('h3'),handle=document.createElement('span');
@@ -270,8 +311,8 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   element.ondragover=e=>{if(dragged){e.preventDefault();element.classList.add('target');}};
   element.ondragleave=e=>{if(!element.contains(e.relatedTarget))element.classList.remove('target');};
   element.ondrop=e=>{if(!dragged)return;e.preventDefault();element.classList.remove('target');move(dragged,name);};
-  header.append(handle,title,step('↑','Sposta su',-1),step('↓','Sposta giù',1));element.append(header,plot.element);
-  cards.set(name,{element,plot,title});
+  header.append(handle,title,step('↑','Sposta su',-1),step('↓','Sposta giù',1));const csv=exporter(name);element.append(header,plot.element,csv.bar);
+  cards.set(name,{element,plot,title,csv});
   return cards.get(name);
  }
  function arrange(){
