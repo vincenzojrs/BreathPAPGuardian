@@ -3,6 +3,7 @@
 import {createPlot} from './plot.js';
 import {createNotes} from './notes.js';
 import {number,duration,clock,eventName,unitName,glasgowText,shiftText,sensorName,NAMES} from './format.js';
+import {offsetText,clockText,milliseconds} from './alignment.js';
 import {settingRows,rawRows} from './settings.js';
 import {COMPONENTS} from '../engine/glasgow.js';
 
@@ -46,7 +47,7 @@ function createClient(){
  });
 }
 
-export function createNight({archive,onClose,glasgow,onHide,onExclude}){
+export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  const ask=createClient(),{shown,order}=saved(),cards=new Map();
  let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,dragged=null,width=0,marks=[];
  const notes=createNotes({archive,
@@ -64,15 +65,66 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
  const unitOf=name=>night.channels.find(c=>c.label===name).unit;
  const save=()=>{try{localStorage.setItem(STORE,JSON.stringify({shown:[...shown],order}));}catch{}};
 
+ // La registrazione che si sta correggendo: {id, from: il pulsante, turn}. held: lo zoom da ritrovare dopo.
+ let aligning=null,held=null;
+ async function apply(id,options){
+  held=view;
+  await onAlign(id,options);
+  held=null;
+ }
+ function closeAlignment(){
+  const from=aligning?.from;aligning=null;$('align').hidden=true;
+  return from;
+ }
+ async function lookAlignment(){
+  const mine=aligning,turn=++mine.turn,{signal}=opening,offset=milliseconds($('align-offset'));
+  $('align-confirm').disabled=true;
+  let found;
+  try{found=await ask(signal,'previewAlignment',mine.id,offset);}
+  catch(e){if(!signal.aborted&&aligning===mine&&turn===mine.turn)$('align-times').textContent=e.message;return;}
+  if(signal.aborted||aligning!==mine||turn!==mine.turn)return;
+  const {start,end,zone,shift,nights,night:best}=found;
+  const chosen=nights.some(n=>n.key===key)?key:best;
+  $('align-times').textContent=[`Orologio del ventilatore: dalle ${clock(start)} alle ${clock(end)}`,`fuso ${zone}`,shiftText(shift),offsetText(offset),
+   nights.length?'':'con questo scarto nessuna notte si sovrappone'].filter(Boolean).join(' · ');
+  $('align-night').replaceChildren(...nights.map(n=>new Option(`${n.key} · in comune circa ${duration(n.overlapSeconds/3600)}`,n.key,n.key===chosen,n.key===chosen)));
+  $('align-confirm').disabled=!nights.length;
+ }
+ function correct(recording,name,from){
+  aligning={id:recording.id,from,turn:0};
+  $('align-legend').textContent=`Correggere l'orario di ${name}`;
+  $('align-offset').value=recording.offset/1000;$('align-night').replaceChildren();$('align-times').textContent='';
+  $('align').hidden=false;$('align-offset').focus();
+  lookAlignment();
+ }
+ // Di nuovo i tempi iniziali: nella notte aperta se si sovrappone ancora, altrimenti in quella proposta.
+ async function restore(recording){
+  const {signal}=opening;
+  let found;
+  try{found=await ask(signal,'previewAlignment',recording.id,0);}
+  catch(e){if(!signal.aborted)$('night-status').textContent=e.message;return;}
+  if(signal.aborted)return;
+  if(!found.nights.length)return void($('night-status').textContent='Con i tempi iniziali nessuna notte si sovrappone: non è cambiato nulla.');
+  const target=found.nights.some(n=>n.key===key)?key:found.night;
+  if(confirm(`Ripristinare i tempi iniziali${target===key?'':` e spostare la registrazione alla notte del ${target}`}?`))apply(recording.id,{offset:0,night:target});
+ }
+ // I comandi sull'orario di una registrazione, accanto a "Nascondi".
+ function timing(li,recording,name){
+  const correcting=button('Correggi l\'orario',`Correggi l'orario di ${name}`,()=>correct(recording,name,correcting));
+  li.append(correcting);
+  if(recording.offset)li.append(' ',button('Ripristina i tempi iniziali',`Ripristina i tempi iniziali di ${name}`,()=>restore(recording)));
+  li.append(' ');
+ }
+
  function wipe(){
-  opening.abort();drawing.abort();
+  opening.abort();drawing.abort();closeAlignment();
   night=view=cursor=answered=null;history=[];
   notes.clear();$('night-notes').hidden=true;
   for(const {plot} of cards.values())plot.clear();
   $('night-body').hidden=true;$('night-summary').textContent='';$('night-problems').replaceChildren();
   $('night-stats').hidden=true;$('night-glasgow').hidden=true;$('night-polar').hidden=true;$('night-sensors').hidden=true;clearSettings('');
  }
- async function open(wanted,focus=true){
+ async function open(wanted,focus=true,keep=null){
   wipe();key=wanted;
   const {signal}=opening=new AbortController(),i=keys.indexOf(key);
   $('night').hidden=false;$('night-title').textContent='Notte del '+key;if(focus)$('night-title').focus();
@@ -88,7 +140,8 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
   $('night-notes').hidden=false;notes.open(night);
   if(night.channels.length){
    $('night-body').hidden=false;
-   meet();choices();events();arrange();go(night.origin,night.end-night.origin,false).then(()=>settings(signal));
+   meet();choices();events();arrange();
+   (keep?go(keep.start,keep.end-keep.start,false):go(night.origin,night.end-night.origin,false)).then(()=>settings(signal));
   }else settings(signal);
  }
  function describe(){
@@ -102,9 +155,12 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
  }
  function band(){
   $('night-polar').hidden=!night.polar.length;
-  $('polar-list').replaceChildren(...night.polar.map(({id,start,end,zone,shift,summary})=>{
-   const li=item(`${clock(start)} - ${clock(end)} · fuso ${zone} · ${shiftText(shift)} · FC media ${number(summary.meanHR)} bpm · RMSSD media ${number(summary.meanRMSSD)} ms · in comune con il ventilatore circa ${duration(summary.overlapSeconds/3600)} `);
-   li.append(button('Nascondi',`Nascondi la registrazione delle ${clock(start)}`,()=>{if(confirm('Nascondere questa registrazione Polar? Gli originali restano nell\'archivio.'))onHide(id);}));
+  $('polar-list').replaceChildren(...night.polar.map(recording=>{
+   const {id,start,end,zone,shift,summary,offset,change}=recording,name=`la registrazione delle ${clock(start)}`;
+   const li=item([`${clock(start)} - ${clock(end)}`,`fuso ${change?.zone??zone}`,shiftText(shift),offsetText(offset),clockText(change),`FC media ${number(summary.meanHR)} bpm`,
+    `RMSSD media ${number(summary.meanRMSSD)} ms`,`in comune con il ventilatore circa ${duration(summary.overlapSeconds/3600)}`].filter(Boolean).join(' · ')+' ');
+   timing(li,recording,name);
+   li.append(button('Nascondi',`Nascondi ${name}`,()=>{if(confirm('Nascondere questa registrazione Polar? Gli originali restano nell\'archivio.'))onHide(id);}));
    return li;
   }));
  }
@@ -117,11 +173,13 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
  }
  function sensors(){
   $('night-sensors').hidden=!night.sensors.length;
-  $('sensor-list').replaceChildren(...night.sensors.map(({id,start,end,zone,shift,source,anchor,channels,events,warnings})=>{
+  $('sensor-list').replaceChildren(...night.sensors.map(recording=>{
+   const {id,start,end,zone,shift,source,anchor,channels,events,warnings,offset,change}=recording,name=`${source.name} delle ${clock(start)}`;
    const origin=anchor.kind==='manual'?'ora inserita a mano':anchor.deviationMs?`le due ore del logger differiscono di ${number(anchor.deviationMs)} ms`:'';
    const summary=channels.map(c=>`${c.name}: media ${number(c.summary.mean)} ${unitName(c.unit)}`+(c.summary.excluded?`, ${c.summary.excluded} campioni esclusi`:'')+(c.problemCount?`, ${c.problemCount} righe scartate o illeggibili`:''));
-   const li=item([source.name,`${clock(start)} - ${clock(end)}`,`fuso ${zone}`,shiftText(shift),origin,...summary,...warnings].filter(Boolean).join(' · ')+' ');
-   li.append(button('Nascondi',`Nascondi ${source.name} delle ${clock(start)}`,()=>{if(confirm('Nascondere questa registrazione? Gli originali restano nell\'archivio.'))onHide(id);}));
+   const li=item([source.name,`${clock(start)} - ${clock(end)}`,`fuso ${change?.zone??zone}`,shiftText(shift),offsetText(offset),clockText(change),origin,...summary,...warnings].filter(Boolean).join(' · ')+' ');
+   timing(li,recording,name);
+   li.append(button('Nascondi',`Nascondi ${name}`,()=>{if(confirm('Nascondere questa registrazione? Gli originali restano nell\'archivio.'))onHide(id);}));
    if(events.length){
     const list=document.createElement('ul');list.className='sensor-events';
     list.append(...events.map(e=>item(button(`${clock(e.time)} · ${eventOf(e)}`,'',()=>go(e.time-60000,120000)))));
@@ -301,6 +359,14 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
  $('night-exclude').onclick=()=>{if(confirm(`Escludere la notte del ${key}? Non comparirà più, nemmeno reimportando la scheda SD. I suoi dati restano nell'archivio e puoi ripristinarla dalla pagina iniziale.`))onExclude(key);};
  $('night-previous').onclick=()=>open(keys[keys.indexOf(key)-1]);
  $('night-next').onclick=()=>open(keys[keys.indexOf(key)+1]);
+ $('align-offset').onchange=()=>{if(aligning)lookAlignment();};
+ $('align-cancel').onclick=()=>closeAlignment()?.focus();
+ $('align-confirm').onclick=async()=>{
+  // Un secondo clic salverebbe due volte.
+  $('align-confirm').disabled=true;
+  await apply(aligning.id,{offset:milliseconds($('align-offset')),night:$('align-night').value});
+  if(aligning)$('align-confirm').disabled=false;
+ };
  $('stats-zeros').onchange=stats;
  $('span').onchange=()=>go(view.start,$('span').value==='all'?Infinity:$('span').value*1000);
  $('earlier').onclick=()=>shift(-1);
@@ -328,7 +394,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude}){
    if(!keys.includes(key))return close();
    // Durante la lettura i comandi spariscono e perdono il fuoco: si restituisce, o va al titolo se non si può più.
    const focused=document.activeElement;
-   await open(key,false);
+   await open(key,false,held);
    if([document.body,focused].includes(document.activeElement))(focused.isConnected&&!focused.disabled?focused:$('night-title')).focus();
   }
  };

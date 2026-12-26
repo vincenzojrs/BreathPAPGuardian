@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Dati di un sensore esterno: anteprima, mappatura di colonne e unità, conferma dei canali e import.
 import {clock,duration,number,shiftText} from './format.js';
+import {alignmentFields,offsetText,droppedText,changeText} from './alignment.js';
 
 const $=id=>document.getElementById(id);
 const KINDS={manifest:'Registrazione con manifest',logger:'CSV del logger',plain:'CSV'};
@@ -19,11 +20,12 @@ export function createSensorImport({run,status,busy,done,failed}){
 
  // Ciò che si è scritto: vale dalla seconda anteprima.
  function options(){
-  if(!found){const zone=$('sensor-zone').value.trim();return zone?{zone}:{};}
+  if(!found){const zone=$('sensor-zone').value.trim();return {...(zone&&{zone}),...fields.options()};}
   const zone=$('sensor-zone').value.trim(),start=$('sensor-start').value,rate=$('sensor-rate').value;
-  return {zone,...(start&&{start:Date.parse(start+'Z')}),...(found.kind!=='manifest'&&{rate:Number(rate)>0?Number(rate):null}),
+  return {zone,...fields.options(),...(start&&{start:Date.parse(start+'Z')}),...(found.kind!=='manifest'&&{rate:Number(rate)>0?Number(rate):null}),
    ...(found.kind==='plain'&&{time:{column:$('sensor-time').value,unit:$('sensor-time-unit').value}})};
  }
+ const fields=alignmentFields('sensor',()=>look());
  async function look(){
   const mine=++turn,asked=options();
   current=false;
@@ -56,17 +58,19 @@ export function createSensorImport({run,status,busy,done,failed}){
  }
  const selected=()=>(found?.channels??[]).filter(c=>!c.error&&edits.get(c.column).checked)
   .map(c=>({column:c.column,name:edits.get(c.column).name.trim()||c.column,unit:edits.get(c.column).unit.trim()}));
- function ready(){$('sensor-confirm').disabled=!current||!found.nights.length||!selected().length;}
+ const open=()=>!!found.change&&!found.change.choice;
+ function ready(){$('sensor-confirm').disabled=!current||!found.nights.length||open()||!selected().length;}
  function render(){
-  const {kind,zone,start,end,shift,anchor,needsStart,warnings,events,channels,nights,night,known,columns,time}=found;
+  const {kind,zone,start,end,shift,anchor,needsStart,warnings,events,channels,nights,night,known,columns,time,change,offset,dropped}=found;
   const manual=anchor.kind==='manual';
   $('sensor-times').textContent=[KINDS[kind],
    needsStart?'manca l\'ora: scrivi quando è iniziata la registrazione':start===null?'nessun campione leggibile':`orologio del ventilatore: dalle ${clock(start)} alle ${clock(end)}`,
-   shiftText(shift),
+   shiftText(shift),offsetText(offset),droppedText(dropped),open()?changeText(change):'',
    !needsStart&&manual?'ora inserita a mano':'',
    anchor.deviationMs?`le due ore del logger differiscono di ${number(anchor.deviationMs)} ms: vale la prima`:'',
    events?`eventi: ${events}`:'',
    known?`già collegata alla notte del ${known.night}: si aggiorna`:''].filter(Boolean).join(' · ');
+  fields.show(found);
   $('sensor-warnings').replaceChildren(...warnings.map(item));
   show('sensor-zone',!manual);show('sensor-start',manual);show('sensor-rate',kind!=='manifest');show('sensor-time',kind==='plain');show('sensor-unit',kind==='plain');
   $('sensor-zone').value=zone;
@@ -83,7 +87,7 @@ export function createSensorImport({run,status,busy,done,failed}){
   files=[...input.files];input.value='';found=null;current=false;edits=new Map();lock(false);
   for(const id of ['sensor-zone','sensor-start','sensor-rate'])$(id).value='';
   $('sensor-times').textContent='';$('sensor-warnings').replaceChildren();$('sensor-channels').tBodies[0].replaceChildren();$('sensor-night').replaceChildren();
-  $('sensor-preview').hidden=false;show('sensor-zone',true);
+  $('sensor-preview').hidden=false;show('sensor-zone',true);fields.reset();
   look();
  };
  for(const id of ['sensor-zone','sensor-start','sensor-rate','sensor-time','sensor-time-unit'])$(id).onchange=look;

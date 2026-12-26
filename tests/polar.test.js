@@ -146,3 +146,36 @@ test('metadati incoerenti e fuso del dispositivo', async () => {
   const record = await prepare(filesOf(sample()), 'UTC');
   assert.deepEqual([record.info.zone, record.info.start], ['UTC', wall - 3600000]);
 });
+
+// Il cambio d'ora: a Roma il 29 marzo 2026 e il 25 ottobre 2026, sempre alle 01:00 UTC.
+const around = day => ({...sample(), 'session.json': session({start_unix_ns: ns(day + 'T00:30:00Z'), end_unix_ns: ns(day + 'T01:20:00Z')}),
+  '000_hr.csv': hr([ns(day + 'T00:30:00Z'), 60, true], [ns(day + 'T01:10:00Z'), 70, true])});
+const hours = async (day, clock) => {
+  const record = await prepare(filesOf(around(day)), 'Europe/Rome', clock);
+  const {hr: read} = await channels({...record, zone: record.info.zone}, ['hr']);
+  return read.segments.flatMap(s => [...s.times]).map(t => new Date(t).toISOString().slice(11, 16));
+};
+
+test('al cambio d\'ora l\'orologio del ventilatore è rimasto vecchio, era già nuovo o è cambiato', async () => {
+  for (const [day, before, after, follow] of [['2026-03-29', ['01:30', '02:10'], ['02:30', '03:10'], ['01:30', '03:10']],
+    ['2026-10-25', ['02:30', '03:10'], ['01:30', '02:10'], null]]) {
+    assert.deepEqual(await hours(day, 'before'), before);
+    assert.deepEqual(await hours(day, 'after'), after);
+    if (follow) assert.deepEqual(await hours(day, 'follow'), follow);
+    else await assert.rejects(() => hours(day, 'follow'), /not monotonic/);
+  }
+  const {info} = await prepare(filesOf(around('2026-10-25')), 'Europe/Rome');
+  assert.deepEqual(info.change, {zone: 'Europe/Rome', at: Date.parse('2026-10-25T01:00:00Z'), before: '+02:00', after: '+01:00', choice: null});
+  // Senza scelta si legge come sempre; gli orari mostrati sono quelli dell'orologio di prima, che non ripete ore.
+  assert.deepEqual([info.zone, info.start - Date.UTC(2026, 9, 25, 2, 30)], ['Europe/Rome', 0]);
+  await assert.rejects(() => hours('2026-10-25'), /not monotonic/);
+});
+
+test('il cambio d\'ora si chiede se cade nelle 12 ore prima o durante la registrazione', async () => {
+  const change = async (start, zone = 'Europe/Rome') => (await prepare(filesOf({...sample(),
+    'session.json': session({start_unix_ns: ns(start), end_unix_ns: ns(start, 600000000000n)})}), zone, 'before')).info.change ?? null;
+  assert.equal((await change('2026-10-25T12:00:00Z')).before, '+02:00');
+  assert.equal(await change('2026-10-25T14:00:00Z'), null);
+  assert.equal(await change('2026-12-20T21:00:00Z'), null);
+  assert.equal(await change('2026-10-25T01:00:00Z', 'UTC'), null);
+});

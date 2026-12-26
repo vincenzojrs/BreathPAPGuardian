@@ -74,7 +74,8 @@ Una colonna di tempo, una o più di valori, `quality` facoltativa. Il tempo è U
 
 - Un campione che raggiunge un limite dichiarato è di qualità insufficiente: si conserva e si vede, non entra in minimo, massimo, media e scala.
 - La linea si interrompe con un evento `persi`, un salto di `campione`, una riga scartata o un intervallo oltre il periodo più il maggiore tra 5 ms e mezzo periodo. Senza frequenza dichiarata si disegnano solo punti.
-- Una registrazione si collega a una notte; senza sovrapposizione non si salva. Un'ora ripetuta sull'orologio PAP la fa rifiutare.
+- Una registrazione si collega a una notte; senza sovrapposizione non si salva. Al cambio d'ora si chiede come si è comportato l'orologio del ventilatore; un'ora ripetuta su quell'orologio la fa rifiutare.
+- Uno scarto scritto a mano si somma in lettura: i tempi del file restano quelli.
 - Al massimo 128 MB di file per registrazione.
 
 ## Motivazione
@@ -83,7 +84,7 @@ Il logger funziona com'è, e chi arriva dopo ha un contratto controllabile. L'in
 
 ## Conseguenze
 
-- Le registrazioni portano l'archivio al formato 7.
+- Le registrazioni portano l'archivio al formato 7, lo scarto a mano al formato 8.
 - Gli originali si conservano compressi senza perdita; i campioni indicizzati si possono rigenerare da quelli.
 
 ## Test

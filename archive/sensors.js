@@ -4,7 +4,8 @@
 import {readSensor,packIndex,unpackIndex} from '../engine/sensor.js';
 import {hex,through} from '../engine/polar-blocks.js';
 import {createCache} from './cache.js';
-import {visible,overlaps,mostShared} from './polar.js';
+import {visible} from './polar.js';
+import {propose,aligned,clockChosen} from './alignment.js';
 import {fail} from './archive.js';
 
 export const SENSOR='SENSOR/';
@@ -29,15 +30,17 @@ export function createSensors(backend){
  const night=async key=>(await(held??=rows().catch(e=>{forget();throw e;}))).filter(r=>r.night===key);
 
  async function read(row,key){
-  const bytes=await inflate(await backend.load(row.index.operation,`${SENSOR}${row.id}/${INDEX}`));
+  const offset=row.offset??0,bytes=await inflate(await backend.load(row.index.operation,`${SENSOR}${row.id}/${INDEX}`));
   if(await hex(bytes)!==row.index.sha256)throw Error('Indice del sensore alterato: reimporta la registrazione.');
   const found=unpackIndex(bytes);
+  // Canali con gli stessi tempi ne condividono il vettore: lo scarto si somma una volta.
+  if(offset)for(const times of new Set(found.map(c=>c.times)))for(let i=0;i<times.length;i++)times[i]+=offset;
   // Tutti i vettori sono viste dello stesso blocco.
   cache.set(key,found,found[0].times.buffer.byteLength);
   return found;
  }
  async function index(row,signal){
-  const key=`${row.id}/${row.index.operation}`;
+  const key=`${row.id}/${row.index.operation}/${row.offset??0}`;
   let found=cache.get(key);
   if(!found){
    if(!loading.has(key))loading.set(key,read(row,key).finally(()=>loading.delete(key)));
@@ -65,25 +68,29 @@ export function createSensors(backend){
   return {unit,sensor:true,points:!rate,near:rate?1500/rate:1000,segments:segments.sort((a,b)=>a.start-b.start)};
  }
 
- async function inspect(files,options){
-  const record=await readSensor(files,options);
-  const nights=record.needsStart||record.start===null?[]:await overlaps(backend,record.start,record.end);
-  return {record,nights};
+ async function inspect(files,{offset,...options}){
+  const record=await readSensor(files,options),{change,shift}=record,zone=change?.zone??record.zone;
+  const previous=(await backend.polar()).find(r=>r.id===record.id);
+  const base=JSON.stringify([zone,shift.offsetNs,change?.choice??null,record.start,record.time??null]);
+  const known=!record.needsStart&&record.start!==null;
+  const found=await propose(backend,{previous,base,asked:offset,change,start:known?record.start:null,end:known?record.end:null});
+  return {record,previous,base,found:{...found,zone}};
  }
  async function preview(files,options={}){
-  const {record,nights}=await inspect(files,options),known=(await backend.polar()).find(r=>r.id===record.id);
-  const {files:_,events,channels,...found}=record;
-  return {...found,events:events.length,channels:channels.map(described),nights,night:nights.length?mostShared(nights):null,known:known?{night:known.night}:null};
+  const {record,found}=await inspect(files,options);
+  const {files:_,events,channels,...read}=record;
+  // Senza l'ora restano quelle lette, che non si mostrano.
+  return {...read,...found,start:found.start??record.start,end:found.end??record.end,events:events.length,channels:channels.map(described)};
  }
 
  async function add(files,options,onProgress){
-  const state=await backend.state(),{record,nights}=await inspect(files,options);
+  const state=await backend.state(),{record,previous,base,found}=await inspect(files,options),{nights}=found;
   if(record.needsStart)throw fail('SENSOR','Manca l\'ora di inizio: scrivila prima di collegare la registrazione.');
   const channels=record.channels.filter(c=>!c.error);
   if(!channels.length)throw fail('SENSOR','Nessun canale leggibile da salvare.');
+  clockChosen(record.change);
   const chosen=nights.find(n=>n.key===options.night);
   if(!chosen)throw fail('NO_OVERLAP',nights.length?`La registrazione non si sovrappone alla notte ${options.night}.`:'Nessuna notte dell\'archivio si sovrappone alla registrazione: non è stata salvata.');
-  const previous=(await backend.polar()).find(r=>r.id===record.id);
 
   // Tutto si prepara prima di scrivere: un errore non lascia niente.
   const parts=[...record.files,{name:INDEX,blob:new Blob([packIndex(channels)])}],stored=[];
@@ -98,7 +105,7 @@ export function createSensors(backend){
    stored.push({file:{name,sha256,size:bytes.byteLength},data});
   }
   const built=stored.map(s=>s.file);
-  const row={type:'sensor',id:record.id,night:chosen.key,hidden:false,kind:record.kind,zone:record.zone,start:record.start,end:record.end,shift:record.shift,source:record.source,
+  const row={type:'sensor',id:record.id,night:chosen.key,hidden:false,kind:record.kind,zone:record.zone,start:record.start,end:record.end,offset:found.offset,base,...(record.change&&{change:record.change}),shift:record.shift,source:record.source,
    anchor:record.anchor,warnings:record.warnings,events:record.events,channels:channels.map(described),files:built.slice(0,-1),index:built.at(-1)};
   const fresh=stored.filter(s=>s.data);
   if(!fresh.length){await backend.savePolar(state.revision,row);return row;}
@@ -119,5 +126,6 @@ export function createSensors(backend){
   }
  }
 
- return {night,forget,channel,preview,add};
+ const current=async key=>(await night(key)).map(aligned).sort((a,b)=>a.start-b.start);
+ return {night,current,forget,channel,preview,add};
 }

@@ -8,14 +8,36 @@ export function parseNs(value){
  if(typeof value!=='string'||! /^-?\d+$/.test(value))throw Error('Invalid nanosecond timestamp');
  return BigInt(value);
 }
+// Un orologio che non segue l'ora legale: '+02:00'.
+const FIXED=/^([+-])(\d\d):(\d\d)$/;
 export function localWallMilliseconds(ns, zone){
  const n=parseNs(ns), ms=Number(n/1000000n), fraction=Number(n%1000000n)/1e6;
  if(!Number.isFinite(ms))throw Error('Invalid timestamp');
+ const fixed=FIXED.exec(zone);
+ if(fixed)return ms+fraction+(fixed[1]==='-'?-60000:60000)*(fixed[2]*60+ +fixed[3]);
  let formatter;
  try{formatter=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});}catch{throw Error('Invalid time zone');}
  const p=Object.fromEntries(formatter.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
  const wall=Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second)+((ms%1000)+1000)%1000+fraction;
  return wall;
+}
+// Il cambio d'ora che cade tra 12 ore prima e la fine, in istanti UTC: l'orologio del ventilatore può averlo seguito o no.
+export function clockChange(start,end,zone){
+ const clock=zoneClock(zone),offset=minute=>Math.round((clock(minute*60000)-minute*60000)/60000);
+ let lo=Math.floor((start-12*3600000)/60000),hi=Math.ceil(end/60000);
+ const before=offset(lo),after=offset(hi);
+ if(before===after)return null;
+ while(hi-lo>1){const mid=Math.floor((lo+hi)/2);if(offset(mid)===before)lo=mid;else hi=mid;}
+ const text=m=>(m<0?'-':'+')+[Math.floor(Math.abs(m)/60),Math.abs(m)%60].map(n=>String(n).padStart(2,'0')).join(':');
+ return {at:hi*60000,before:text(before),after:text(after)};
+}
+// choice: 'before' | 'after' (orologio fermo su un'ora) | 'follow' (cambiato durante la notte).
+// zone: con che orologio leggere; senza scelta resta il fuso, e l'ora ripetuta si rifiuta come sempre.
+// shown: con che orologio mostrare gli orari in anteprima; senza scelta quello di prima, che non salta e non ripete ore.
+export function applyChange(change,zone,choice){
+ if(!change)return {zone,shown:zone,change:null};
+ const chosen=['before','after','follow'].includes(choice)?choice:null,fixed=chosen==='before'||chosen==='after';
+ return {zone:fixed?change[chosen]:zone,shown:fixed?change[chosen]:chosen?zone:change.before,change:{zone,...change,choice:chosen}};
 }
 // Lo scarto già applicato dall'esportatore si legge soltanto: start_unix_ns lo contiene già.
 function shiftInfo(session){
@@ -70,11 +92,16 @@ async function readFragment(type,blob,zone,signal){
  }
  finish();return {channel,first,last:first&&{ns:lastNs,wall:last}};
 }
-export async function prepare(files,deviceZone){
+export async function prepare(files,deviceZone,choice){
  let entries=[];for(const file of files){if(/\.zip$/i.test(file.name))entries.push(...await zipEntries(file,{include:p=>/(^|\/)(session\.json|\d{3}_(ecg|hr|rr|hrv|events|clock)\.csv)$/i.test(p),maxEntry:1500*1024**2}));else entries.push(file);}
  const byName=new Map();for(const f of entries){const name=f.name.toLowerCase();if(!/^(session\.json|\d{3}_(ecg|hr|rr|hrv|events|clock)\.csv)$/.test(name))continue;if(byName.has(name))throw Error('Duplicate file name in Polar recording: '+name);byName.set(name,f);}
  if(!byName.has('session.json'))throw Error('PolarPAP session.json not found. Select one complete session folder or ZIP.');
- const session=JSON.parse(await byName.get('session.json').text()),info=checkSession(session,deviceZone);
+ const session=JSON.parse(await byName.get('session.json').text());
+ let info=checkSession(session,deviceZone);
+ const utc=ns=>Number(parseNs(ns)/1000000n),from=utc(session.start_unix_ns),to=utc(session.end_unix_ns),{zone,shown,change}=applyChange(clockChange(from,to,info.zone),info.zone,choice);
+ // Seguendo il cambio d'autunno un'ora si ripete: lo dice subito, non solo alla lettura dei campioni.
+ if(change?.choice==='follow'&&from<change.at&&to>=change.at&&zoneClock(zone)(change.at-60000)>zoneClock(zone)(change.at)-60000)throw Error(NOT_MONOTONIC);
+ if(change)info={...checkSession(session,shown),zone,change};
  const blobs={};for(const [name,f] of byName){if(name==='session.json')continue;blobs[name]=f instanceof Blob?f:new Blob([await f.arrayBuffer()],{type:'text/csv'});}
  for(const kind of ['ecg','hr','rr','hrv'])if(!Object.keys(blobs).some(x=>x.endsWith('_'+kind+'.csv')))throw Error('Missing '+kind+' CSV in PolarPAP session.');
  return {session,info,blobs,source:byName.get('session.json') instanceof Blob?byName.get('session.json'):new Blob([await byName.get('session.json').arrayBuffer()])};

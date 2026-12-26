@@ -281,7 +281,7 @@ only('browser', 'senza spazio non si salva nulla', async (env, page) => {
 only('browser', 'un archivio di una versione più recente non si apre e non si tocca', async (env, page) => {
   await page.evaluate(() => new Promise(resolve => {
     window.archive.close();
-    const request = indexedDB.open('sleep-guardian', 8);
+    const request = indexedDB.open('sleep-guardian', 9);
     request.onsuccess = () => { request.result.close(); resolve(); };
   }));
   const error = await page.evaluate(async () => (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code));
@@ -945,7 +945,7 @@ const band = (start = T0 - 3600000, fragments = 9) => writePolar({night: 0, star
 const replaced = (files, name, body) => files.map(f => f.path === name ? {path: name, data: Buffer.from(body)} : f);
 const polar = (page, method, files, options) => page.evaluate(([method, list, options]) => window.archive[method](window.toFiles(list).map(f => f.file), options)
   .then(result => ({result}), ({code, message}) => ({code, message})), [method, encode(files), options]);
-const preview = (page, files, zone = 'Europe/Rome') => polar(page, 'previewPolar', files, zone);
+const preview = (page, files, zone = 'Europe/Rome', options = {}) => polar(page, 'previewPolar', files, {zone, ...options});
 const attach = (page, files, night = '2026-12-20') => polar(page, 'importPolar', files, {zone: 'Europe/Rome', night});
 const recordings = (page, key) => page.evaluate(key => window.archive.getPolar(key), key);
 const revisionOf = page => page.evaluate(() => window.archive.getRevision());
@@ -955,7 +955,7 @@ both('una registrazione Polar si collega alla notte che sovrappone, da cartella 
   const stored = (await env.dump(page)).sources.length;
   const {result: seen} = await preview(page, band());
   assert.deepEqual(seen, {zone: 'Europe/Rome', start: T0, end: T0 + 540000, shift: {applied: false, offsetNs: '0', originalStartNs: String(BigInt(T0 - 3600000) * 1000000n)},
-    night: '2026-12-20', nights: [{key: '2026-12-20', overlapSeconds: 540}]});
+    change: null, offset: 0, dropped: 0, known: null, night: '2026-12-20', nights: [{key: '2026-12-20', overlapSeconds: 540}]});
   assert.equal(await revisionOf(page), 1);
   assert.equal((await env.dump(page)).sources.length, stored);
 
@@ -990,7 +990,7 @@ both('le medie Polar escludono la FC senza contatto e le finestre HRV non usabil
 both('una registrazione che non si salva non lascia niente; nascosta torna reimportandola', async (env, page) => {
   await importFiles(page, sample());
   const stored = (await env.dump(page)).sources.length;
-  assert.equal((await preview(page, band(Date.UTC(2026, 6, 1)))).code, 'NO_OVERLAP');
+  assert.deepEqual((await preview(page, band(Date.UTC(2026, 6, 1)))).result.nights, []);
   assert.equal((await attach(page, band(), '2026-12-19')).code, 'NO_OVERLAP');
   assert.match((await attach(page, replaced(band(), '008_rr.csv', 'timestamp_unix_ns,rr_ms\n1,x\n'))).message, /Invalid/);
   assert.equal((await env.dump(page)).sources.length, stored);
@@ -1125,7 +1125,7 @@ both('una notte esclusa in un\'altra scheda non si apre più, e la sua registraz
   await exclude(page, '2026-12-20');
   assert.equal((await call(other, 'getNight', '2026-12-20')).code, 'NO_NIGHT');
   assert.deepEqual(await recordings(other), []);
-  assert.equal((await preview(other, band())).code, 'NO_OVERLAP');
+  assert.deepEqual((await preview(other, band())).result.nights, []);
   await restore(page, '2026-12-20');
   assert.equal((await recordings(other)).length, 1);
   assert.equal((await call(other, 'getNight', '2026-12-20')).result.polar.length, 1);
@@ -1476,4 +1476,175 @@ only('browser', 'un archivio di versione 6 si converte tenendo note e registrazi
   const again = await open(env);
   assert.deepEqual(keys(await nights(again)), ['2026-12-20']);
   assert.equal((await notes(again)).length, 1);
+});
+
+// Scarto a mano (SG-23).
+const run = (page, method, ...args) => page.evaluate(([method, args]) => window.archive[method](...args)
+  .then(result => ({result}), ({code, message}) => ({code, message})), [method, args]);
+const shifted = (segments, ms) => segments.map(s => ({times: s.times.map(t => t + ms), values: s.values}));
+// Tutto ciò che si vede di una notte, per confrontare prima e dopo.
+const seenOf = async (page, shift = 0) => {
+  const night = await nightOf(page);
+  const windows = {};
+  for (const label of ['polar:hr', 'polar:rr', 'polar:hrv', 'polar:ecg', LABEL])
+    windows[label] = await read(page, label, T0 + shift + 1000, T0 + shift + 3000);
+  return {windows, polar: night.polar.map(r => [r.start, r.end]), sensors: night.sensors.map(r => [r.start, r.end, ...r.events.map(e => e.time)])};
+};
+
+both('uno scarto si prova, si conferma, si vede in lettura e si annulla', async (env, page) => {
+  await importFiles(page, sample());
+  const {result: band_} = await attach(page, band());
+  const {result: emg_} = await sensor(page, emg());
+  const first = await seenOf(page), sources = (await env.dump(page)).sources, revision = await revisionOf(page);
+  const {result: seen} = await run(page, 'previewAlignment', band_.id, 30000);
+  assert.deepEqual([seen.start - T0, seen.end - T0, seen.offset, seen.zone, seen.night, seen.nights.map(n => n.key)], [30000, 570000, 30000, 'Europe/Rome', '2026-12-20', ['2026-12-20']]);
+  assert.equal(await revisionOf(page), revision);
+
+  for (const id of [band_.id, emg_.id]) assert.equal((await run(page, 'alignRecording', id, {offset: 30000, night: '2026-12-20'})).message, undefined);
+  const moved = await seenOf(page, 30000);
+  for (const [label, segments] of Object.entries(first.windows)) assert.deepEqual(moved.windows[label], shifted(segments, 30000), label);
+  assert.deepEqual(moved.polar, first.polar.map(r => r.map(t => t + 30000)));
+  assert.deepEqual(moved.sensors, first.sensors.map(r => r.map(t => t + 30000)));
+  const [hr_, emg_sample] = (await run(page, 'getSamples', '2026-12-20', ['polar:hr', LABEL], T0 + 30031)).result;
+  assert.deepEqual([hr_.time - T0, emg_sample.time - T0, emg_sample.value], [30000, 30030, 1383]);
+
+  for (const id of [band_.id, emg_.id]) await run(page, 'alignRecording', id, {offset: -0, night: '2026-12-20'});
+  assert.deepEqual(await seenOf(page), first);
+  assert.deepEqual((await env.dump(page)).sources, sources);
+});
+
+both('con uno scarto grande l\'ECG legge i blocchi giusti', async (env, page) => {
+  await importFiles(page, sample());
+  const {result: row} = await attach(page, writePolar({night: 0, start: T0 - 3600000, fragments: 1, fragmentSeconds: 540, timeZone: 'Europe/Rome'}));
+  const before_ = await read(page, 'polar:ecg', T0 + 200000, T0 + 320000);
+  await run(page, 'alignRecording', row.id, {offset: 300000, night: '2026-12-20'});
+  await nightOf(page);
+  assert.deepEqual(await read(page, 'polar:ecg', T0 + 500000, T0 + 620000), shifted(before_, 300000));
+});
+
+// La stessa sessione riesportata con 19 secondi già applicati dall'esportatore.
+const exported = () => band(T0 - 3600000 + 19000).map(f => {
+  if (f.path !== 'session.json') return f;
+  const session = JSON.parse(String(f.data)), target = session.start_unix_ns;
+  return {path: f.path, data: Buffer.from(JSON.stringify({...session, time_shift_applied: true, time_shift_offset_ns: '19000000000',
+    time_shift_source_start_unix_ns: String(BigInt(target) - 19000000000n), time_shift_target_start_unix_ns: target}))};
+});
+
+both('il reimport tiene la correzione, e la azzera con avviso se i tempi di partenza cambiano', async (env, page) => {
+  await importFiles(page, sample());
+  const {result: first} = await attach(page, band());
+  await run(page, 'alignRecording', first.id, {offset: 19000, night: '2026-12-20'});
+  // Identico, e dopo averla nascosta.
+  assert.equal((await attach(page, band())).result.offset, 19000);
+  await page.evaluate(id => window.archive.hidePolar(id), first.id);
+  assert.deepEqual([(await preview(page, band())).result.offset, (await attach(page, band())).result.offset], [19000, 19000]);
+
+  const {result: zone} = await preview(page, band(), 'Europe/London');
+  assert.deepEqual([zone.offset, zone.dropped], [0, 19000]);
+  // Riesportata con lo stesso errore già corretto: non si somma due volte.
+  const {result: again} = await preview(page, exported());
+  assert.deepEqual([again.known, again.offset, again.dropped, again.start - T0, again.shift.offsetNs], [{night: '2026-12-20'}, 0, 19000, 19000, '19000000000']);
+  const {result: row} = await attach(page, exported());
+  assert.deepEqual([row.id, row.offset, row.start - T0], [first.id, 0, 19000]);
+  assert.equal((await nightOf(page)).polar[0].start - T0, 19000);
+  // Un file del logger più lungo è la stessa registrazione: la correzione resta.
+  const {result: log} = await sensor(page, logger());
+  await run(page, 'alignRecording', log.id, {offset: 5000, night: '2026-12-20'});
+  const {result: longer} = await sensor(page, logger({samples: 12}));
+  assert.deepEqual([longer.id, longer.offset], [log.id, 5000]);
+  assert.equal((await nightOf(page)).sensors[0].start - T0, 5000);
+});
+
+both('lo scarto permette un import, sposta la notte e non salva ciò che non si sovrappone', async (env, page) => {
+  await importFiles(page, [...sample(), pld(21, 600)]);
+  // In estate le 21 UTC sono le 23 a Roma.
+  const far = Date.UTC(2026, 6, 1, 21);
+  assert.deepEqual((await preview(page, band(far))).result.nights, []);
+  const july = Date.UTC(2026, 6, 1, 23);
+  const {result: seen} = await preview(page, band(far), 'Europe/Rome', {offset: T0 - july});
+  assert.deepEqual([seen.night, seen.start - T0, seen.offset], ['2026-12-20', 0, T0 - july]);
+  const {result: row} = await polar(page, 'importPolar', band(far), {zone: 'Europe/Rome', night: '2026-12-20', offset: T0 - july});
+  assert.equal((await nightOf(page)).polar.length, 1);
+
+  const revision = await revisionOf(page);
+  assert.equal((await run(page, 'alignRecording', row.id, {offset: 0, night: '2026-12-20'})).code, 'NO_OVERLAP');
+  assert.deepEqual((await run(page, 'previewAlignment', row.id, 0)).result.nights, []);
+  assert.equal((await run(page, 'alignRecording', row.id, {offset: null, night: '2026-12-20'})).code, 'OFFSET');
+  assert.equal((await run(page, 'previewAlignment', row.id, 1e300)).code, 'OFFSET');
+  assert.equal((await run(page, 'alignRecording', 'assente', {offset: 0, night: '2026-12-20'})).code, 'NO_RECORDING');
+  assert.equal(await revisionOf(page), revision);
+
+  const {result: moved} = await run(page, 'alignRecording', row.id, {offset: T0 - july + 86400000, night: '2026-12-21'});
+  assert.deepEqual([moved.night, moved.summary.overlapSeconds], ['2026-12-21', 540]);
+  assert.deepEqual([(await nightOf(page)).polar.length, (await nightOf(page, '2026-12-21')).polar.length], [0, 1]);
+  const trend = await page.evaluate(() => window.archive.getTrend({}, ['polar:hr']));
+  assert.deepEqual(trend.rows.map(r => [r.key, r['polar:hr']]).slice(1), [['2026-12-20', null], ['2026-12-21', 60]]);
+});
+
+both('al cambio d\'ora non si salva senza dire come si è comportato l\'orologio', async (env, page) => {
+  // La notte del 24 ottobre 2026, con dati del ventilatore fino alle 4.
+  const start = Date.UTC(2026, 9, 24, 23);
+  await importFiles(page, [{path: `DATALOG/20261024/${stamp(start)}_PLD.edf`, data: therapyFile('PLD', 0, start, 18000)}]);
+  const [{key}] = await nights(page);
+  const files = band(Date.UTC(2026, 9, 25, 0, 55), 9);
+  const {result: asked} = await preview(page, files);
+  assert.deepEqual([asked.zone, asked.change.before, asked.change.after, asked.change.choice], ['Europe/Rome', '+02:00', '+01:00', null]);
+  assert.equal((await attach(page, files, key)).code, 'CLOCK_CHANGE');
+  for (const method of ['previewPolar', 'importPolar'])
+    assert.match((await polar(page, method, files, {zone: 'Europe/Rome', night: key, clock: 'follow'})).message, /monotonic/);
+  const {result: row} = await polar(page, 'importPolar', files, {zone: 'Europe/Rome', night: key, clock: 'before'});
+  assert.deepEqual([row.zone, row.start - Date.UTC(2026, 9, 25, 2, 55)], ['+02:00', 0]);
+  assert.equal((await sensor(page, writeManifest({start: Date.UTC(2026, 9, 25, 1, 5)}), {night: key})).code, 'CLOCK_CHANGE');
+  const {result: external} = await sensor(page, writeManifest({start: Date.UTC(2026, 9, 25, 1, 5)}), {night: key, clock: 'after'});
+  assert.deepEqual([external.zone, external.start - Date.UTC(2026, 9, 25, 2, 5)], ['+01:00', 0]);
+});
+
+only('browser', 'un archivio di versione 7 si converte tenendo le registrazioni', async (env, page) => {
+  await page.evaluate(async () => {
+    window.archive.close();
+    await new Promise(resolve => { indexedDB.deleteDatabase('sleep-guardian').onsuccess = resolve; });
+    await new Promise(resolve => {
+      const request = indexedDB.open('sleep-guardian', 7);
+      request.onupgradeneeded = () => {
+        for (const [name, keyPath] of [['meta', 'id'], ['sources', ['operation', 'path']], ['glasgow', 'key'], ['excluded', 'key'], ['media', 'sha256'], ['annotations', 'id']])
+          request.result.createObjectStore(name, {keyPath});
+        request.result.createObjectStore('catalog', {keyPath: 'key'}).put({key: '2026-12-20', usage: 3, intervals: [], channels: {}});
+        request.result.createObjectStore('polar', {keyPath: 'id'}).put({id: 'x', night: '2026-12-20', hidden: false, start: 1, end: 2, files: []});
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+    });
+  });
+  const again = await open(env);
+  assert.deepEqual((await recordings(again)).map(r => r.id), ['x']);
+});
+
+both('una registrazione di prima del formato 8 tiene la correzione reimportandola', async (env, page) => {
+  await importFiles(page, sample());
+  const ids = [(await attach(page, band())).result, (await sensor(page, emg())).result];
+  // Com'erano le righe della versione 7: senza base e senza scarto.
+  if (env.name === 'portatile') {
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'));
+    db.exec("UPDATE polar SET payload = json_remove(payload, '$.base', '$.offset')");
+    db.close();
+  } else await page.evaluate(() => new Promise(resolve => {
+    const request = indexedDB.open('sleep-guardian');
+    request.onsuccess = () => {
+      const tx = request.result.transaction('polar', 'readwrite'), store = tx.objectStore('polar');
+      store.getAll().onsuccess = e => { for (const {base, offset, ...row} of e.target.result) store.put(row); };
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+    };
+  }));
+  for (const {id} of ids) await run(page, 'alignRecording', id, {offset: 19000, night: '2026-12-20'});
+  for (const seen of [(await preview(page, band())).result, (await look(page, emg())).result])
+    assert.deepEqual([seen.offset, seen.dropped], [19000, 0]);
+  // Con un altro fuso i tempi iniziali cambiano anche per una riga vecchia.
+  assert.equal((await preview(page, band(), 'Europe/London')).result.dropped, 19000);
+});
+
+both('un sensore riesportato con un altro inizio azzera la correzione', async (env, page) => {
+  await importFiles(page, sample());
+  const {result: row} = await sensor(page, emg());
+  await run(page, 'alignRecording', row.id, {offset: 19000, night: '2026-12-20'});
+  const {result: seen} = await look(page, writeManifest({start: T0 - 3600000 + 19000}));
+  assert.deepEqual([seen.offset, seen.dropped, seen.start - T0], [0, 19000, 19000]);
 });

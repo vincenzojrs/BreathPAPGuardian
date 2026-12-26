@@ -4,21 +4,19 @@
 import {prepare,channels} from '../engine/polar.js';
 import {packECG,selectBlocks,readECG,hex} from '../engine/polar-blocks.js';
 import {fail} from './archive.js';
+import {propose,aligned,clockChosen} from './alignment.js';
 
 export const PREFIX='POLAR/';
 export const KINDS={ecg:'µV',hr:'bpm',rr:'ms',hrv:'ms'};
 const kindOf=name=>name.match(/_(\w+)\.csv$/)?.[1];
 
+const later=(segments,ms)=>ms?segments.map(s=>({...s,start:s.start+ms,times:s.times.map(t=>t+ms),...(s.ends&&{ends:s.ends.map(t=>t+ms)})})):segments;
 const bytesOf=channel=>channel.segments.reduce((sum,s)=>sum+s.values.byteLength+s.times.byteLength+s.quality.byteLength+(s.ends?.byteLength??0),0);
 // Le etichette dei segnali presenti in una notte.
 export const labelsOf=list=>Object.entries(KINDS).filter(([kind])=>list.some(r=>r.files.some(f=>kindOf(f.name)===kind))).map(([kind,unit])=>({label:'polar:'+kind,unit}));
 
 // La tabella delle registrazioni tiene anche quelle dei sensori (type:'sensor').
 export const visible=(all,excluded,key)=>all.filter(r=>!r.hidden&&!excluded.has(r.night)&&(!key||r.night===key)).sort((a,b)=>a.start-b.start);
-// Le notti del catalogo che [start,end] sovrappone, con i secondi in comune.
-export const overlaps=async(backend,start,end)=>(await backend.catalog()).map(({key,intervals})=>({key,overlapSeconds:intervals.reduce((sum,[a,b])=>sum+Math.max(0,Math.min(b,end)-Math.max(a,start)),0)/1000}))
- .filter(n=>n.overlapSeconds>0);
-export const mostShared=nights=>nights.reduce((best,n)=>n.overlapSeconds>best.overlapSeconds?n:best).key;
 export function createPolar(backend,cache){
  // Una registrazione di una notte esclusa sparisce con lei.
  const rows=async key=>{
@@ -40,25 +38,29 @@ export function createPolar(backend,cache){
   const kind=label.slice('polar:'.length),segments=[];
   for(const row of await night(key))for(const file of row.files){
    if(kindOf(file.name)!==kind)continue;
-   const load=range=>backend.load(file.operation,`${PREFIX}${row.id}/${file.name}`,signal,range),name=`polar/${row.id}/${file.name}/${file.operation}/${row.zone}`;
+   // Lo scarto si somma una volta sola, quando i campioni entrano in cache.
+   const offset=row.offset??0,move=read=>({segments:later(read.segments,offset)});
+   const load=range=>backend.load(file.operation,`${PREFIX}${row.id}/${file.name}`,signal,range),name=`polar/${row.id}/${file.name}/${file.operation}/${row.zone}/${offset}`;
    if(kind==='ecg'){
-    const index=row.ecg.find(e=>e.name===file.name),range=selectBlocks(index,start,end);
-    if(range)segments.push(...(await cached(`${name}/${range}`,()=>readECG(index,row.zone,range,({at,length})=>load({at,length}),signal))).segments);
-   }else segments.push(...(await cached(name,async()=>(await channels({blobs:{[file.name]:new Blob([await load()])},zone:row.zone},[kind],signal))[kind])).segments);
+    // I blocchi dell'indice hanno i tempi iniziali.
+    const index=row.ecg.find(e=>e.name===file.name),range=selectBlocks(index,start-offset,end-offset);
+    if(range)segments.push(...(await cached(`${name}/${range}`,async()=>move(await readECG(index,row.zone,range,({at,length})=>load({at,length}),signal)))).segments);
+   }else segments.push(...(await cached(name,async()=>move((await channels({blobs:{[file.name]:new Blob([await load()])},zone:row.zone},[kind],signal))[kind]))).segments);
    signal?.throwIfAborted();
   }
   return {unit:KINDS[kind],polarType:kind,segments:segments.sort((a,b)=>a.start-b.start)};
  }
 
  // Legge l'intestazione della registrazione e trova le notti che sovrappone. Non scrive nulla.
- async function inspect(files,zone){
-  const record=await prepare(files,zone),{start,end,shift}=record.info;
-  const nights=await overlaps(backend,start,end);
-  if(!nights.length)throw fail('NO_OVERLAP','Nessuna notte dell\'archivio si sovrappone alla registrazione: non è stata salvata.');
-  const night=mostShared(nights);
-  return {record,found:{zone:record.info.zone,start,end,shift,night,nights}};
+ async function inspect(files,{zone,clock,offset}={}){
+  const record=await prepare(files,zone,clock),{info,session}=record,{shift}=info,change=info.change??null;
+  const id=await hex(new TextEncoder().encode(JSON.stringify([session.device_id||session.device_name||'',shift.originalStartNs])));
+  const previous=(await backend.polar()).find(r=>r.id===id),chosen=change?.zone??info.zone;
+  const base=JSON.stringify([chosen,shift.offsetNs,change?.choice??null]);
+  const found=await propose(backend,{previous,base,asked:offset,change,start:info.start,end:info.end});
+  return {record,id,previous,base,found:{zone:chosen,shift,change,...found}};
  }
- const preview=async(files,zone)=>(await inspect(files,zone)).found;
+ const preview=async(files,options)=>(await inspect(files,options)).found;
 
  const mean=(channel,count)=>{
   let sum=0,n=0;
@@ -66,12 +68,12 @@ export function createPolar(backend,cache){
   return {[count.mean]:n?sum/n:null,[count.count]:n};
  };
 
- async function add(files,{zone,night},onProgress){
-  const state=await backend.state(),{record,found}=await inspect(files,zone),chosen=found.nights.find(n=>n.key===night);
-  if(!chosen)throw fail('NO_OVERLAP',`La registrazione non si sovrappone alla notte ${night}.`);
+ async function add(files,{night,...options},onProgress){
+  const state=await backend.state(),{record,found,id,previous,base}=await inspect(files,options),chosen=found.nights.find(n=>n.key===night);
+  clockChosen(found.change);
+  if(!chosen)throw fail('NO_OVERLAP',found.nights.length?`La registrazione non si sovrappone alla notte ${night}.`:'Nessuna notte dell\'archivio si sovrappone alla registrazione: non è stata salvata.');
   const {session,info,blobs}=record,read=kinds=>channels({blobs:kinds,zone:info.zone},Object.keys(KINDS).filter(k=>Object.keys(kinds).some(n=>kindOf(n)===k)));
-  const id=await hex(new TextEncoder().encode(JSON.stringify([session.device_id||session.device_name||'',info.shift.originalStartNs])));
-  const previous=(await backend.polar()).find(r=>r.id===id),names=['session.json',...Object.keys(blobs).sort()];
+  const names=['session.json',...Object.keys(blobs).sort()];
 
   // Tutto si legge prima di scrivere: un errore non lascia niente.
   const others=Object.fromEntries(Object.entries(blobs).filter(([name])=>kindOf(name)!=='ecg')),summaries=await read(others);
@@ -94,7 +96,7 @@ export function createPolar(backend,cache){
   await read(edges);
 
   const fresh=stored.filter(s=>s.data);
-  const row={id,night,hidden:false,zone:info.zone,start:info.start,end:info.end,shift:info.shift,session,
+  const row={id,night,hidden:false,zone:info.zone,start:info.start,end:info.end,offset:found.offset,base,...(info.change&&{change:info.change}),shift:info.shift,session,
    summary:{...mean(summaries.hr,{mean:'meanHR',count:'hrCount'}),...mean(summaries.hrv,{mean:'meanRMSSD',count:'hrvCount'}),overlapSeconds:chosen.overlapSeconds},
    files:stored.map(s=>s.file),ecg};
   if(!fresh.length){await backend.savePolar(state.revision,row);return row;}
@@ -127,5 +129,6 @@ export function createPolar(backend,cache){
   if(row)await backend.savePolar(revision,{...row,hidden:true});
  }
 
- return {rows,night,forget,channel,preview,add,hide,nightMean};
+ const current=async key=>(await night(key)).map(aligned).sort((a,b)=>a.start-b.start);
+ return {rows,night,current,forget,channel,preview,add,hide,nightMean};
 }
