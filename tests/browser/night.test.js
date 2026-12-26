@@ -768,6 +768,59 @@ both('il grafico Glasgow si nasconde, si sposta e si ritrova; chi aveva già sce
   assert.deepEqual(await signals(page), ['Flow.40ms']);
 }, {files: [brp(21, 1)]});
 
+both('le curve Glasgow si scelgono e si ritrovano, e si interrompono nella pausa', async (page, env) => {
+  await glasgowDone(page);
+  await openNight(page, '2026-12-20');
+  await mapped(page);
+  const kind = page.getByLabel('Tipo di grafico Glasgow'), series = () => page.locator('.signal[data-signal="glasgow"] input:checked').evaluateAll(list => list.map(e => e.value));
+  await kind.selectOption('curves');
+  await settle(page);
+  assert.deepEqual(await series(), ['overall', 'flatTop', 'topHeavy']);
+  // Top Heavy a 1 e il totale a 3 su 9, da 270 px (zero) a 10 px (massimo). Nella pausa niente.
+  const at = (fraction, color) => curve(page, 'glasgow', fraction, color);
+  const reached = async (color, y, from, to) => { for (let f = from; f < to; f += 0.001) { const found = await at(f, color); if (found && Math.abs(found[0] - y) <= 4) return true; } return false; };
+  assert.ok(await reached('--glasgow-4', 10, 0.02, 0.04), 'Top Heavy');
+  assert.equal(await reached('--glasgow-3', 10, 0.02, 0.04), false, 'Flat Top ha gli stessi valori: sta sotto');
+  assert.ok(await reached('--glasgow-0', 183, 0.02, 0.04), 'totale');
+  for (const f of [0.2, 0.5, 0.8]) for (const color of ['--glasgow-0', '--glasgow-3', '--glasgow-4']) assert.equal(await at(f, color), null);
+  await page.getByLabel('Top Heavy').uncheck();
+  await settle(page);
+  assert.ok(await reached('--glasgow-3', 10, 0.02, 0.04), 'Flat Top');
+  await page.getByLabel('No Pause').check();
+  await openApp(page, env);
+  await openNight(page, '2026-12-20');
+  await page.waitForFunction(() => /^Ogni punto/.test(document.querySelector('.signal[data-signal="glasgow"] [role=status]')?.textContent));
+  assert.equal(await kind.inputValue(), 'curves');
+  assert.deepEqual(await series(), ['overall', 'flatTop', 'noPause']);
+  for (const name of ['Totale', 'Flat Top', 'No Pause']) await page.getByLabel(name).uncheck();
+  await settle(page);
+  assert.equal(await glasgowHint(page), 'Scegli almeno una curva.');
+  // Scelte salvate rovinate: si torna alla mappa.
+  await page.evaluate(() => localStorage.setItem('sleep-guardian:night', '{"shown":["glasgow"],"order":["glasgow"],"glasgow":{"mode":"x","series":["constructor"]}}'));
+  await openApp(page, env);
+  await openNight(page, '2026-12-20');
+  await mapped(page);
+}, {files: [brp(20, 1), brp(20, 0, 1)]});
+
+both('le statistiche per respiro sono della notte intera, anche con il grafico nascosto', async page => {
+  await glasgowDone(page);
+  await openNight(page, '2026-12-21');
+  const filled = () => page.waitForFunction(() => !document.getElementById('glasgow-breaths').hidden);
+  await filled();
+  // Onda a cima piatta: tre difetti in ogni inspirazione.
+  assert.deepEqual(await rows(page, 'glasgow-breaths'), [['Difetti per inspirazione', '3', '3', '3', '3', '3']]);
+  await page.locator('#span').selectOption('120');
+  await page.locator('#signals input[value="glasgow"]').uncheck();
+  await settle(page);
+  assert.deepEqual(await rows(page, 'glasgow-breaths'), [['Difetti per inspirazione', '3', '3', '3', '3', '3']]);
+  // Una notte di solo PLD non le ha.
+  await page.locator('#night-previous').click();
+  await page.waitForFunction(() => /0 h 10 min/.test(document.getElementById('night-summary').textContent));
+  await settle(page);
+  assert.equal(await page.locator('#glasgow-breaths').isVisible(), false);
+  assert.equal(await text(page, 'glasgow-breaths-note'), '');
+}, {files: [brp(21, 1), {path: `DATALOG/20261220/${stamp(START)}_PLD.edf`, data: therapyFile('PLD', 0, START, 600)}]});
+
 test('la mappa di uno zoom o di una notte di prima non entra in quella scelta dopo', async () => {
   await withNights('browser', async page => {
     await glasgowDone(page);
@@ -805,6 +858,7 @@ test('la mappa si riempie da sola quando arriva il calcolo della notte', async (
     await page.evaluate(() => { window.hold = false; window.held.splice(0).forEach(run => run()); });
     await mapped(page);
     assert.ok((await cell(page, 3, 0.5))[1] < 80);
+    await page.waitForFunction(() => !document.getElementById('glasgow-breaths').hidden);
   } finally { await env.close(); }
 });
 
@@ -821,6 +875,8 @@ test('un flusso perso dopo il calcolo: il totale resta, la mappa dice perché ma
     await page.waitForFunction(() => /manca/.test(document.querySelector('.signal[data-signal="glasgow"] [role=status]').textContent));
     assert.equal(await glasgowHint(page), 'Glasgow non disponibile: manca una parte del flusso.');
     assert.ok(await curve(page, 'Flow.40ms', 0.03));
+    assert.equal(await text(page, 'glasgow-breaths-note'), 'Statistiche per respiro non disponibili: manca una parte del flusso.');
+    assert.equal(await page.locator('#glasgow-breaths').isVisible(), false);
   }, {files: [brp(20, 1), brp(20, 0, 1)]});
 });
 

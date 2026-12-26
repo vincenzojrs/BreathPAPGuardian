@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Vista di una notte: richieste al worker, zoom, cursore, eventi, scelta e ordine dei segnali.
 import {createPlot} from './plot.js';
-import {createGlasgowPlot} from './glasgow-plot.js';
+import {createGlasgowPlot,chosen} from './glasgow-plot.js';
 import {createNotes} from './notes.js';
 import {number,duration,clock,eventName,unitName,glasgowText,shiftText,sensorName,NAMES} from './format.js';
 import {offsetText,clockText,milliseconds} from './alignment.js';
@@ -26,11 +26,11 @@ function button(text,label,onclick){const b=document.createElement('button');b.t
 
 function saved(){
  try{
-  const {shown,order}=JSON.parse(localStorage.getItem(STORE));
+  const {shown,order,glasgow}=JSON.parse(localStorage.getItem(STORE));
   // Le scelte salvate possono non conoscere i segnali iniziali dell'altra marca.
-  if(Array.isArray(shown)&&Array.isArray(order)){const added=FIRST.filter(l=>!order.includes(l));return {shown:new Set([...shown,...added]),order:[...order,...added]};}
+  if(Array.isArray(shown)&&Array.isArray(order)){const added=FIRST.filter(l=>!order.includes(l));return {shown:new Set([...shown,...added]),order:[...order,...added],choice:chosen(glasgow)};}
  }catch{}
- return {shown:new Set(FIRST),order:[...FIRST]};
+ return {shown:new Set(FIRST),order:[...FIRST],choice:chosen()};
 }
 
 // Domande al worker. Una annullata non risponde più, neanche se la risposta era già in viaggio.
@@ -54,7 +54,7 @@ function createClient(){
 }
 
 export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
- const ask=createClient(),{shown,order}=saved(),cards=new Map();
+ const ask=createClient(),{shown,order,choice}=saved(),cards=new Map();
  let keys=[],key=null,night=null,view=null,history=[],opening=new AbortController(),drawing=new AbortController(),cursor=null,answered=null,asking=false,figured,dragged=null,width=0,marks=[];
  const notes=createNotes({archive,
   // Un istante si guarda nei due minuti attorno, come un evento.
@@ -69,7 +69,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  // I segnali da chiedere: quelli scelti e l'EPAP da sovrapporre.
  const needed=list=>[...new Set([...list.filter(name=>name!==GLASGOW),...(list.some(pressures)?[EPAP]:[])])];
  const unitOf=name=>name===GLASGOW?'0-9':night.channels.find(c=>c.label===name).unit;
- const save=()=>{try{localStorage.setItem(STORE,JSON.stringify({shown:[...shown],order}));}catch{}};
+ const save=()=>{try{localStorage.setItem(STORE,JSON.stringify({shown:[...shown],order,glasgow:choice}));}catch{}};
 
  // La registrazione che si sta correggendo: {id, from: il pulsante, turn}. held: lo zoom da ritrovare dopo.
  let aligning=null,held=null;
@@ -147,7 +147,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   if(night.channels.length){
    $('night-body').hidden=false;
    meet();choices();events();arrange();
-   (keep?go(keep.start,keep.end-keep.start,false):go(night.origin,night.end-night.origin,false)).then(()=>settings(signal));
+   (keep?go(keep.start,keep.end-keep.start,false):go(night.origin,night.end-night.origin,false)).then(()=>{settings(signal);breaths(signal);});
   }else settings(signal);
  }
  function describe(){
@@ -217,8 +217,20 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
   figured=found;
   $('night-glasgow').hidden=false;
   $('glasgow-note').textContent=glasgowNote(found);
-  $('glasgow-parts').hidden=!ok;
+  $('glasgow-parts').hidden=!ok;$('glasgow-breaths').hidden=true;$('glasgow-breaths-note').textContent='';
   $('glasgow').tBodies[0].replaceChildren(...ok?COMPONENTS.map(([name,label])=>row('td',[label,number(found.components[name])])):[]);
+ }
+ // I difetti di ogni inspirazione non sono salvati: si ricalcolano, dopo i grafici.
+ async function breaths(signal){
+  if(signal.aborted||figured?.status!=='ok')return;
+  let found;
+  try{found=await ask(signal,'getGlasgowDetail',key);}
+  catch(e){found={reason:e.message};}
+  if(signal.aborted)return;
+  const {stats,reason}=found;
+  $('glasgow-breaths').hidden=!stats;
+  $('glasgow-breaths-note').textContent=stats?'':`Statistiche per respiro non disponibili: ${glasgowText(reason)}`;
+  if(stats)$('glasgow-breaths').tBodies[0].replaceChildren(row('td',['Difetti per inspirazione',...['min','med','p95','p995','mean'].map(k=>number(stats[k]))]));
  }
  // Il riepilogo della notte, o perché manca.
  function glasgowNote(found){
@@ -307,7 +319,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  function card(name){
   if(cards.has(name))return cards.get(name);
   const element=document.createElement('section'),header=document.createElement('header'),title=document.createElement('h3'),handle=document.createElement('span');
-  const handlers={onZoom:(from,to)=>go(from,to-from),onPan:start=>go(start,view.end-view.start,false),onCursor:time=>{cursor=time;follow();},onNote:time=>notes.add(time,time)},plot=name===GLASGOW?createGlasgowPlot(handlers):createPlot(handlers);
+  const handlers={onZoom:(from,to)=>go(from,to-from),onPan:start=>go(start,view.end-view.start,false),onCursor:time=>{cursor=time;follow();},onNote:time=>notes.add(time,time)},plot=name===GLASGOW?createGlasgowPlot({...handlers,choice,onChoice(){save();drawGlasgow();}}):createPlot(handlers);
   const step=(text,label,by)=>{const b=button(text,`${label}: ${nameOf(name)}`,()=>{const list=visible();move(name,list[list.indexOf(name)+by]);b.focus();});return b;};
   element.className='signal';element.dataset.signal=name;
   handle.className='handle';handle.textContent='::';handle.ariaHidden='true';handle.title='Trascina per riordinare';handle.draggable=true;
@@ -451,7 +463,7 @@ export function createNight({archive,onClose,glasgow,onHide,onExclude,onAlign}){
  return {
   open,
   // Arrivano i risultati di tutte le notti: si ridisegna solo se è cambiato quello di questa.
-  glasgow(){if(!night||glasgow(key,night.revision)===figured)return;figures();drawGlasgow();},
+  glasgow(){if(!night||glasgow(key,night.revision)===figured)return;figures();drawGlasgow();breaths(opening.signal);},
   // Notti nell'archivio dopo un avvio o un import. Quella aperta si rilegge.
   async load(list){
    keys=list;

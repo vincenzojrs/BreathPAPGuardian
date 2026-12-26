@@ -1,12 +1,14 @@
 /* Colori e spazi stanno solo qui: il design si sceglie con SG-42. */
-:root { --ink: #1c2b33; --paper: #fff; --line: #d5dee2; --selected: #e6eef2; --curve: #1f6f8b; --epap: #7a4fa3; --event: #b4581a; --note: #a3286b; --glasgow: rgb(105 56 170); --error: #a32020; --space: 0.5rem; }
+:root { --ink: #1c2b33; --paper: #fff; --line: #d5dee2; --selected: #e6eef2; --curve: #1f6f8b; --epap: #7a4fa3; --event: #b4581a; --note: #a3286b; --glasgow: rgb(105 56 170);
+  --glasgow-0: #087f7a; --glasgow-1: #8b4ac2; --glasgow-2: #d06024; --glasgow-3: #2274be; --glasgow-4: #bf3965; --glasgow-5: #658115; --glasgow-6: #6356cb; --glasgow-7: #a46528; --glasgow-8: #00839b; --glasgow-9: #536875;
+  --error: #a32020; --space: 0.5rem; }
 body { font-family: system-ui, sans-serif; color: var(--ink); background: var(--paper); margin: calc(var(--space) * 4); }
 table { border-collapse: collapse; margin-top: calc(var(--space) * 2); }
 th, td { border-bottom: 1px solid var(--line); padding: var(--space); text-align: right; }
 th:first-child, td:first-child { text-align: left; }
 td { white-space: nowrap; }
 summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
-#metrics, #signals, .filters, .bar { display: flex; flex-wrap: wrap; gap: var(--space) calc(var(--space) * 2); border: 0; padding: 0; margin: var(--space) 0; }
+#metrics, #signals, .series, .filters, .bar { display: flex; flex-wrap: wrap; gap: var(--space) calc(var(--space) * 2); border: 0; padding: 0; margin: var(--space) 0; }
 .swatch { display: inline-block; width: 0.8em; height: 0.8em; margin-right: 0.3em; background: hsl(calc(var(--i) * 137.508 + 195) 65% 36%); }
 #chart { overflow-x: auto; }
 #chart canvas { display: block; position: sticky; left: 0; height: 300px; }
@@ -40,7 +42,8 @@ summary { font-weight: 600; margin-top: calc(var(--space) * 2); }
 #note-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 #note-fields > label { display: block; margin: var(--space) 0; }
 #note-title, #note-text { display: block; width: 100%; box-sizing: border-box; }
-.hint { margin: 0 0 0 60px; }
+.hint, .signal .series { margin: 0 0 0 60px; }
+.series[hidden] { display: none; }
 .legend { display: flex; gap: calc(var(--space) * 2); margin: 0 0 0 60px; }
 .legend span::before { content: ""; display: inline-block; width: 1.2em; margin-right: 0.3em; vertical-align: middle; border-top: 3px solid var(--curve); }
 .legend .epap::before { border-color: var(--epap); }
