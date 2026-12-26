@@ -37,7 +37,8 @@ export async function createBackupPanel({archive,busy,done,failed}){
  async function render(){
   if(worker)return;
   clear();form=false;
-  const data=await archive.getRevision()>0;
+  let data;
+  try{data=await archive.getRevision()>0;}catch(e){return say(e.message);}
   say(data?'Il ripristino vale solo per un archivio vuoto: per provarlo usa un altro profilo del browser, o sul Mac un\'altra cartella dati (--data-dir).'
    :'Archivio vuoto: puoi ripristinare un backup.');
   if(data)return actions(button('Crea backup',start));
