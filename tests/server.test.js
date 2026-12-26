@@ -798,3 +798,85 @@ test('le versioni lasciate da parte si ricordano', () => withFolder(async server
   assert.equal((await call(server, 'POST', '/api/folder/aside', {body: [MANIFEST.slice(10)]})).status, 200);
   assert.deepEqual((await list(server)).aside, [MANIFEST.slice(10)]);
 }));
+
+const chooseBackup = server => call(server, 'POST', '/api/backup/choose', {body: {}});
+const backupFile = name => '/api/backup/file?path=' + encodeURIComponent(name);
+
+test('la cartella del backup riceve solo i file del formato e sta fuori dai dati e dalla cartella sincronizzata', () => withFolder(async (server, {folder, data, pick}) => {
+  assert.equal((await call(server, 'PUT', backupFile(BLOCK), {body: DATA})).json.code, 'NO_FOLDER');
+  await link(server);
+  for (const chosen of [data, folder, path.join(folder, 'dentro'), path.dirname(folder)]) {
+    fs.mkdirSync(chosen, {recursive: true});
+    fs.writeFileSync(pick, chosen);
+    assert.equal((await chooseBackup(server)).status, 409, chosen);
+  }
+  const target = fs.realpathSync(tempDir());
+  fs.writeFileSync(pick, target);
+  const chosen = (await chooseBackup(server)).json;
+  assert.deepEqual([chosen.folder, chosen.empty, chosen.free > 0], [target, true, true]);
+  assert.equal((await call(server, 'GET', backupFile('latest'))).status, 404);
+  assert.equal((await call(server, 'PUT', backupFile(BLOCK), {body: DATA})).status, 200);
+  assert.deepEqual((await call(server, 'GET', backupFile(BLOCK))).raw, DATA);
+  for (const bad of ['../fuori', 'altro', 'blocks/ab/../../x'])
+    assert.equal((await call(server, 'PUT', backupFile(bad), {body: DATA})).status, 400, bad);
+  assert.equal((await call(server, 'GET', '/api/backup')).json.empty, false);
+  // I blocchi del backup non contano tra quelli noti della cartella sincronizzata.
+  assert.deepEqual((await list(server)).intact, []);
+  fs.writeFileSync(pick, '');
+  assert.deepEqual((await chooseBackup(server)).json, {folder: null});
+}));
+
+const RESTORE = () => ({...REMOTE(), base: null, blocks: [], header: HEADER});
+
+test('il ripristino vale solo per un archivio vuoto, salva le chiavi e scollega la cartella', () => withFolder(async (server, {data}) => {
+  await link(server);
+  await imported(server);
+  const before = await catalog(server);
+  const refused = await adopt(server, RESTORE(), 0);
+  assert.deepEqual([refused.status, refused.json.code], [409, 'NOT_EMPTY']);
+  assert.deepEqual(await catalog(server), before);
+  const empty = tempDir();
+  await withServer(async second => {
+    assert.equal((await adopt(second, {...RESTORE(), header: {id: 'x'}}, 0)).status, 400);
+    assert.equal((await adopt(second, RESTORE(), 0)).status, 200);
+    assert.deepEqual((await catalog(second)).map(n => n.key), ['2026-12-21']);
+    const state = await folderState(second);
+    assert.deepEqual([state.folder, state.header, state.base, state.published, state.blocked], [null, HEADER, null, -1, false]);
+  }, {dir: empty});
+}));
+
+test('le chiavi si salvano senza cartella; con una collegata no', () => withFolder(async server => {
+  assert.equal((await call(server, 'POST', '/api/folder/keys', {body: {header: {id: '../x'}}})).status, 400);
+  assert.equal((await call(server, 'POST', '/api/folder/keys', {body: {header: HEADER}})).status, 200);
+  assert.deepEqual([(await folderState(server)).header, (await folderState(server)).folder], [HEADER, null]);
+  await link(server);
+  assert.equal((await call(server, 'POST', '/api/folder/keys', {body: {header: HEADER}})).json.code, 'CONFLICT');
+}));
+
+test('un ripristino scartato non lascia allegati; spazio e arresti non lasciano niente di visibile', () => withFolder(async (server, {data, options}) => {
+  const {json: {operation}} = await call(server, 'POST', '/api/import', {body: {expected: 0, size: 1, adopt: true}});
+  await call(server, 'PUT', `/api/media/${sha(PHOTO)}`, {body: PHOTO});
+  await call(server, 'DELETE', `/api/import/${operation}`);
+  assert.deepEqual(fs.readdirSync(path.join(data, 'media')), []);
+  // Spazio esaurito a metà copia.
+  await server.stop();
+  const full = PICKER + '\nimport os,errno\ndef full(fd): raise OSError(errno.ENOSPC,"pieno")\nos.fsync=full';
+  await withServer(async broken => {
+    const {json: {operation: second}} = await call(broken, 'POST', '/api/import', {body: {expected: 0, size: 1, adopt: true}});
+    assert.equal((await call(broken, 'PUT', source(second), {body: DATA})).json.code, 'NO_SPACE');
+    assert.deepEqual(await catalog(broken), []);
+  }, {...options, wrapper: full});
+  // Arresto durante la copia: si riparte da capo.
+  await withServer(async second => {
+    await call(second, 'POST', '/api/import', {body: {expected: 0, size: 1, adopt: true}});
+    await call(second, 'PUT', `/api/media/${sha(PHOTO)}`, {body: PHOTO});
+    await second.stop('SIGKILL');
+  }, options);
+  await withServer(async third => {
+    assert.deepEqual([await catalog(third), await revision(third)], [[], 0]);
+    assert.deepEqual(fs.readdirSync(path.join(data, 'media')), []);
+    assert.equal((await adopt(third, RESTORE(), 0)).status, 200);
+    await third.stop('SIGKILL');
+  }, options);
+  await withServer(async fourth => assert.deepEqual((await catalog(fourth)).map(n => n.key), ['2026-12-21']), options);
+}));
