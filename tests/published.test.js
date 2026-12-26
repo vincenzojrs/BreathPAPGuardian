@@ -191,7 +191,14 @@ test('se l\'archivio cambia durante la copia non si pubblica', async () => {
 });
 
 test('un originale o un allegato perso in locale ferma la copia e dice quale', async () => {
-  for (const [breakIt, name] of [[data => { data.rows[0].bytes = Buffer.from('altro'); }, 'DATALOG/20261219/A.EDF'], [data => { data.photo = Buffer.alloc(3); }, ATTACHED]]) {
+  const cases = [
+    [data => { data.rows[0].bytes = Buffer.from('altro'); }, 'DATALOG/20261219/A.EDF'],
+    // Stessa dimensione, contenuto diverso: lo scopre solo l'impronta.
+    [data => { data.rows[0].bytes = Buffer.alloc(data.rows[0].size); }, 'DATALOG/20261219/A.EDF'],
+    [data => { data.photo = Buffer.alloc(3); }, ATTACHED],
+    [data => { data.photo = Buffer.alloc(data.photo.length); }, ATTACHED],
+  ];
+  for (const [breakIt, name] of cases) {
     const data = source(), keys = await S.createKeys(), target = folder();
     breakIt(data);
     await assert.rejects(P.publish(data.backend, keys, target), error => error.code === 'MISSING' && error.message.includes(name));
