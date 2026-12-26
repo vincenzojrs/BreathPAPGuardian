@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {DatabaseSync} = require('node:sqlite');
 const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
@@ -117,7 +118,7 @@ const curve = (page, signal, fraction, color = '--curve') => plot(page, signal).
   return found.length ? [Math.round(found[0]), Math.round(found.at(-1))] : null;
 }, [fraction, color]);
 const near = (actual, expected, what) => assert.ok(actual && actual.every((v, i) => Math.abs(v - expected[i]) <= 2), `${what}: ${actual} invece di ${expected}`);
-const DEFAULTS = ['Flow.40ms', 'Press.2s', 'Leak.2s', 'FlowLim.2s'];
+const DEFAULTS = ['Flow.40ms', 'Press.2s', 'Leak.2s', 'FlowLim.2s', 'glasgow'];
 
 for (const scale of [1, 2]) both(`dalla barra al flusso, poi fino ai campioni, a densità ${scale}×`, async page => {
   assert.ok(await page.locator('#open-night').isDisabled());
@@ -221,7 +222,7 @@ test('il cursore dice il campione, le curve non si ridisegnano, nelle lacune res
     }
     // Lacuna tra le 23:00 e le 23:15.
     const gap = await hover(page, 'Press.2s', 4050 / 12600);
-    for (const signal of DEFAULTS) assert.match(gap[signal], signal === 'Press.2s' ? /^23:07:[23]\d · IPAP nessun dato · EPAP nessun dato$/ : /^23:07:[23]\d · nessun dato$/);
+    for (const signal of DEFAULTS) assert.match(gap[signal], signal === 'Press.2s' ? /^23:07:[23]\d · IPAP nessun dato · EPAP nessun dato$/ : signal === 'glasgow' ? /^23:07:[23]\d · nessuna inspirazione$/ : /^23:07:[23]\d · nessun dato$/);
     const lines = await page.locator('.cursor').evaluateAll(list => new Set(list.map(e => e.style.left)).size);
     assert.equal(lines, 1);
 
@@ -278,8 +279,8 @@ both('cambiando notte i grafici si svuotano e la risposta di prima non entra', a
   assert.equal(await page.evaluate(() => window.draws), drawn);
   assert.equal(await text(page, 'range'), '22:00:00 - 22:10:00');
   assert.match((await hover(page, 'Press.2s', 0.5))['Press.2s'], / · IPAP 9 cmH2O · EPAP 4 cmH2O$/);
-  // Nella notte del 21 il flusso non c'è, e tornando indietro ricompare al suo posto.
-  assert.deepEqual(await signals(page), DEFAULTS.slice(1));
+  // Nella notte del 21 il flusso non c'è, quindi nemmeno Glasgow, e tornando indietro ricompare al suo posto.
+  assert.deepEqual(await signals(page), DEFAULTS.slice(1, -1));
   assert.equal(await text(page, 'events-note'), 'Eventi non disponibili.');
   assert.ok(await page.locator('#night-next').isDisabled());
 
@@ -303,20 +304,20 @@ both('cambiando notte i grafici si svuotano e la risposta di prima non entra', a
 
 both('segnali scelti e riordinati si ritrovano alla riapertura', async (page, env) => {
   // Il trascinamento di prova vuole i due grafici nello schermo insieme.
-  await page.setViewportSize({width: 1200, height: 1100});
+  await page.setViewportSize({width: 1200, height: 1500});
   await openNight(page, '2026-12-20');
   // Trascinando la maniglia: la limitazione di flusso prende il posto del flusso.
   await page.locator('.signal[data-signal="FlowLim.2s"] .handle').dragTo(page.locator('.signal[data-signal="Flow.40ms"]'));
-  assert.deepEqual(await signals(page), ['FlowLim.2s', 'Flow.40ms', 'Press.2s', 'Leak.2s']);
+  assert.deepEqual(await signals(page), ['FlowLim.2s', 'Flow.40ms', 'Press.2s', 'Leak.2s', 'glasgow']);
   // Con i pulsanti, senza perdere il fuoco.
   const down = page.getByRole('button', {name: 'Sposta giù: Flusso', exact: true});
   await down.press('Enter');
-  assert.deepEqual(await signals(page), ['FlowLim.2s', 'Press.2s', 'Flow.40ms', 'Leak.2s']);
+  assert.deepEqual(await signals(page), ['FlowLim.2s', 'Press.2s', 'Flow.40ms', 'Leak.2s', 'glasgow']);
   assert.ok(await down.evaluate(e => e === document.activeElement));
   await page.locator('#signals input[value="Leak.2s"]').uncheck();
   await page.locator('#signals input[value="RespRate.2s"]').check();
   await settle(page);
-  const chosen = ['FlowLim.2s', 'Press.2s', 'Flow.40ms', 'RespRate.2s'];
+  const chosen = ['FlowLim.2s', 'Press.2s', 'Flow.40ms', 'glasgow', 'RespRate.2s'];
   assert.deepEqual(await signals(page), chosen);
   assert.match((await hover(page, 'RespRate.2s', 0.1))['RespRate.2s'], / · 15 bpm$/);
   // Un segnale tolto e rimesso dopo uno zoom mostra l'intervallo di adesso.
@@ -334,7 +335,7 @@ both('segnali scelti e riordinati si ritrovano alla riapertura', async (page, en
   await page.getByRole('button', {name: 'Sposta su: Frequenza respiratoria'}).click();
   await openApp(page, env);
   await openNight(page, '2026-12-20');
-  assert.deepEqual(await signals(page), ['FlowLim.2s', 'RespRate.2s', 'Press.2s', 'Flow.40ms']);
+  assert.deepEqual(await signals(page), ['FlowLim.2s', 'RespRate.2s', 'Press.2s', 'Flow.40ms', 'glasgow']);
 
   for (const broken of ['{', 'null', '{"shown":3}']) {
     await page.evaluate(value => localStorage.setItem('sleep-guardian:night', value), broken);
@@ -676,6 +677,7 @@ test('Philips: la notte dice perché non c\'è Glasgow', async () => {
   await withNights('browser', async page => {
     await openNight(page, '2024-01-01');
     assert.equal(await text(page, 'glasgow-note'), 'Glasgow non disponibile: richiede il flusso ResMed a 25 Hz, quello Philips è a 5 Hz.');
+    assert.equal(await page.locator('#signals input[value="glasgow"]').count(), 0);
   }, {files: philipsCard()});
 });
 
@@ -692,6 +694,135 @@ both('dopo un import in un\'altra scheda non mostra il Glasgow di prima', async 
   await openNight(page, '2026-12-20');
   assert.ok((await text(page, 'glasgow-note')).startsWith(`Glasgow ${itNumber(expected(brp(20, 2)).overall)} su 9`));
 }, {files: [brp(20), brp(21, 1)]});
+
+// Il colore al centro della striscia di una riga (0 il totale, poi le componenti), in una frazione dell'intervallo.
+const cell = (page, row, fraction) => plot(page, 'glasgow').evaluate((host, [row, fraction]) => {
+  const canvas = host.querySelector('canvas'), dpr = devicePixelRatio;
+  return [...canvas.getContext('2d').getImageData(Math.round((60 + fraction * (host.clientWidth - 72)) * dpr), Math.round((10 + row * 26 + 19) * dpr), 1, 1).data].slice(0, 3);
+}, [row, fraction]);
+const EMPTY = [230, 238, 242];
+const glasgowHint = page => page.locator('.signal[data-signal="glasgow"] [role=status]').textContent();
+const mapped = page => page.waitForFunction(() => /^Più scuro/.test(document.querySelector('.signal[data-signal="glasgow"] [role=status]')?.textContent));
+
+both('la mappa Glasgow: componenti colorate, pausa vuota, stesso intervallo e cursore dei segnali', async page => {
+  await glasgowDone(page);
+  await openNight(page, '2026-12-20');
+  await mapped(page);
+  // Prima ora: respiri a cima piatta. Poi una pausa, e un secondo tratto senza quel difetto. In ordine: totale, Skew, Spike, Flat Top.
+  assert.equal(await text(page, 'range'), '22:00:00 - 23:05:00');
+  const [flat, spike] = [await cell(page, 3, 0.03), await cell(page, 2, 0.03)];
+  assert.ok(flat[1] < 80, `Flat Top pieno: ${flat}`);
+  assert.ok(spike[1] > 235 && spike[1] < 250, `Spike a zero: ${spike}`);
+  assert.deepEqual(await cell(page, 3, 0.5), EMPTY);
+  assert.ok((await cell(page, 3, 0.96))[1] > 235, 'nel secondo tratto Flat Top è a zero');
+
+  // Stessa linea, senza ridisegni.
+  const draws = await page.evaluate(() => window.draws);
+  let labels = await hover(page, 'Flow.40ms', 0.03);
+  assert.match(labels.glasgow, /^22:01:5\d · Glasgow medio (2,\d+|3)$/);
+  labels = await hover(page, 'glasgow', 0.5);
+  assert.match(labels.glasgow, /nessuna inspirazione$/);
+  assert.match(labels['Flow.40ms'], /nessun dato$/);
+  const x = signal => plot(page, signal).evaluate(e => e.querySelector('.cursor').style.left);
+  assert.equal(await x('glasgow'), await x('Flow.40ms'));
+  assert.equal(await page.evaluate(() => window.draws), draws);
+
+  // Si ingrandisce dall'uno e dall'altro.
+  await drag(page, 'glasgow', 0, 0.05);
+  const range = await text(page, 'range');
+  assert.match(range, /^22:00:00 - 22:03:1\d$/);
+  assert.ok((await cell(page, 3, 0.5))[1] < 255 && await curve(page, 'Flow.40ms', 0.5));
+  // Da vicino, tra un respiro e l'altro non compaiono pause che non ci sono.
+  for (let i = 1; i < 20; i++) assert.notDeepEqual(await cell(page, 3, i / 20), EMPTY);
+  await page.locator('#span').selectOption('10');
+  await settle(page);
+  // Pochi decimi di secondo: può non iniziare nessuna inspirazione, e la pagina continua a funzionare.
+  for (let i = 0; i < 3; i++) await drag(page, 'Flow.40ms', 0.5, 0.55);
+  assert.equal(await glasgowHint(page), 'Nessuna inspirazione inizia in questo intervallo.');
+  await page.locator('#night-title').press('Escape');
+  await mapped(page);
+}, {files: [brp(20, 1), brp(20, 0, 1)]});
+
+both('il grafico Glasgow si nasconde, si sposta e si ritrova; chi aveva già scelto lo vede una volta', async (page, env) => {
+  await page.evaluate(() => localStorage.setItem('sleep-guardian:night', '{"shown":["Flow.40ms"],"order":["Flow.40ms","Press.2s","Leak.2s","FlowLim.2s"]}'));
+  await openApp(page, env);
+  await glasgowDone(page);
+  await openNight(page, '2026-12-21');
+  assert.deepEqual(await signals(page), ['Flow.40ms', 'glasgow']);
+  assert.equal(await page.locator('.signal[data-signal="glasgow"] .export').count(), 0);
+  await page.getByRole('button', {name: 'Sposta su: Glasgow'}).click();
+  assert.deepEqual(await signals(page), ['glasgow', 'Flow.40ms']);
+  await openApp(page, env);
+  await openNight(page, '2026-12-21');
+  await mapped(page);
+  assert.deepEqual(await signals(page), ['glasgow', 'Flow.40ms']);
+  assert.ok(await curve(page, 'Flow.40ms', 0.5));
+  // Da solo: il cursore si vede lo stesso.
+  await page.locator('#signals input[value="Flow.40ms"]').uncheck();
+  await settle(page);
+  assert.match((await hover(page, 'glasgow', 0.5)).glasgow, /Glasgow medio/);
+  await page.locator('#signals input[value="Flow.40ms"]').check();
+  await page.locator('#signals input[value="glasgow"]').uncheck();
+  await openApp(page, env);
+  await openNight(page, '2026-12-21');
+  assert.deepEqual(await signals(page), ['Flow.40ms']);
+}, {files: [brp(21, 1)]});
+
+test('la mappa di uno zoom o di una notte di prima non entra in quella scelta dopo', async () => {
+  await withNights('browser', async page => {
+    await glasgowDone(page);
+    await openNight(page, '2026-12-21');
+    await mapped(page);
+    await page.evaluate(() => { window.hold = ({method}) => method === 'getGlasgowBins'; });
+    await page.locator('#night-previous').click();
+    await page.waitForFunction(() => window.held.length === 1);
+    // I segnali non aspettano Glasgow, che intanto è vuoto.
+    assert.ok(await curve(page, 'Flow.40ms', 0.5));
+    assert.deepEqual(await cell(page, 3, 0.5), [0, 0, 0]);
+    await page.locator('#night-next').click();
+    await page.waitForFunction(() => window.held.length === 2);
+    const draws = await page.evaluate(() => window.draws);
+    await page.evaluate(() => window.held.shift()());
+    await settle(page);
+    assert.equal(await page.evaluate(() => window.draws), draws);
+    await page.evaluate(() => { window.hold = null; window.held.shift()(); });
+    await mapped(page);
+    assert.ok((await cell(page, 3, 0.5))[1] < 80);
+  }, {files: [brp(20), brp(21, 1)]});
+});
+
+test('la mappa si riempie da sola quando arriva il calcolo della notte', async () => {
+  const env = await BACKENDS.browser(browser);
+  try {
+    await env.context.addInitScript(holdGlasgow);
+    const page = await env.context.newPage();
+    await page.goto(env.origin + env.blank);
+    await store(page, env.module, [brp(21, 1)]);
+    await openApp(page, env);
+    await page.waitForFunction(() => window.held.length >= 2);
+    await openNight(page, '2026-12-21');
+    assert.equal(await glasgowHint(page), 'Glasgow in calcolo.');
+    await page.evaluate(() => { window.hold = false; window.held.splice(0).forEach(run => run()); });
+    await mapped(page);
+    assert.ok((await cell(page, 3, 0.5))[1] < 80);
+  } finally { await env.close(); }
+});
+
+test('un flusso perso dopo il calcolo: il totale resta, la mappa dice perché manca', async () => {
+  await withNights('portatile', async (page, env) => {
+    await glasgowDone(page);
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true});
+    const {sha256} = db.prepare('SELECT sha256 FROM sources WHERE path = ?').get(brp(20, 0, 1).path.toUpperCase());
+    db.close();
+    fs.rmSync(path.join(env.server.dir, 'sources', sha256));
+    await openApp(page, env);
+    await openNight(page, '2026-12-20');
+    assert.match(await text(page, 'glasgow-note'), /^Glasgow \d/);
+    await page.waitForFunction(() => /manca/.test(document.querySelector('.signal[data-signal="glasgow"] [role=status]').textContent));
+    assert.equal(await glasgowHint(page), 'Glasgow non disponibile: manca una parte del flusso.');
+    assert.ok(await curve(page, 'Flow.40ms', 0.03));
+  }, {files: [brp(20, 1), brp(20, 0, 1)]});
+});
 
 test('a calcolo in corso la media mobile di Glasgow è detta provvisoria', async () => {
   const env = await BACKENDS.browser(browser);

@@ -128,5 +128,5 @@ export function createPlot({onZoom,onPan,onCursor,onNote,height=180,paint=curves
  element.ondblclick=e=>{if(view)onNote(timeAt(e));};
 
  // Colonne in pixel del dispositivo.
- return {element,show,cursor,notes,clear,get pixels(){return Math.max(1,Math.round(width()*(devicePixelRatio||1)));}};
+ return {element,show,cursor,notes,clear,get width(){return width();},get pixels(){return Math.max(1,Math.round(width()*(devicePixelRatio||1)));}};
 }
