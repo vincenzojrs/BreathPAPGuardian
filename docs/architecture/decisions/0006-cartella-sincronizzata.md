@@ -30,7 +30,7 @@ Le versioni attuali sono i manifesti che nessun altro cita in `parents`. `latest
 | Più versioni attuali | qualunque | Divergenza |
 | `base` non c'è | qualunque | Cartella più vecchia o incompleta: non si pubblica |
 
-In una divergenza si pubblica prima la versione locale, così le versioni stanno tutte nella cartella. L'utente ne sceglie una e il nuovo manifesto cita in `parents` quelle che si sono potute mostrare.
+In una divergenza si pubblica prima la versione locale, così le versioni stanno tutte nella cartella. L'utente ne sceglie una e il nuovo manifesto cita in `parents` quelle mostrate per intero all'utente: una arrivata o completata dopo resta da scegliere. Se nella cartella alla versione di questo Mac mancano dei blocchi, prima di caricarne un'altra si riscrive.
 
 ### Continuare senza ciò che manca
 

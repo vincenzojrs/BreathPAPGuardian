@@ -110,6 +110,16 @@ export async function describe(backend,master,name){
   notes:(await version.table('annotations')).map(({id,night,title,text,start,end,revision,media})=>({id,night,title,text,start,end,revision,media:media.map(m=>m.sha256)}))};
 }
 
+// Le tabelle di una versione e tutti i blocchi che le servono, quelli di originali e allegati compresi.
+async function contents(source,master,name){
+ const version=await publishedBackend(source,master,name),tables={};
+ for(const table of TABLES)tables[table]=await version.table(table);
+ const media=tables.annotations.flatMap(n=>n.media);
+ const blocks=[...Object.values(version.manifest.tables).flatMap(groups=>Object.values(groups).flat()),
+  ...[...tables.sources,...media].flatMap(file=>file.chunks??[])];
+ return {version,tables,media,blocks};
+}
+
 // Sostituisce l'archivio locale con una versione: solo se c'è tutta, e tutta o niente.
 export async function load(backend,master,name,onProgress){
  const io=backend.folder,info=await io.info(),list=await io.list();
@@ -119,11 +129,7 @@ export async function load(backend,master,name,onProgress){
  // Solo di un blocco letto e autenticato si ricorda che è intero.
  const read=new Set();
  const source={async read(path){const bytes=await io.read(path);if(path.startsWith('blocks/'))read.add(blockName(path));return bytes;}};
- const version=await publishedBackend(source,master,name),tables={};
- for(const table of TABLES)tables[table]=await version.table(table);
- const media=tables.annotations.flatMap(n=>n.media);
- const blocks=[...Object.values(version.manifest.tables).flatMap(groups=>Object.values(groups).flat()),
-  ...[...tables.sources,...media].flatMap(file=>file.chunks??[])];
+ const {version,tables,media,blocks}=await contents(source,master,name);
  const present=new Set(list.blocks);
  if(blocks.some(block=>!present.has(block)))throw late();
 
@@ -151,20 +157,33 @@ export async function load(backend,master,name,onProgress){
  }
 }
 
-// L'utente sceglie una versione: la si carica se non è la sua, e il nuovo manifesto le cita tutte.
-export async function resolve(backend,master,choice,onProgress){
+// Nella cartella non manca niente di questa versione.
+async function whole(backend,master,name){
+ try{
+  const {blocks}=await contents(backend.folder,master,name),intact=new Set((await backend.folder.list()).intact);
+  return blocks.every(block=>intact.has(block));
+ }catch(e){
+  if(!['MISSING','DAMAGED'].includes(e.code))throw e;
+  return false;
+ }
+}
+
+// L'utente sceglie una versione: la si carica se non è la sua, e il nuovo manifesto cita quelle che ha visto.
+// shown: le versioni mostrate per intero. Una arrivata o completata dopo resta da scegliere.
+export async function resolve(backend,master,choice,shown,onProgress){
  // Prima la versione locale nella cartella: dopo il caricamento non ci sarebbe più.
  await sync(backend,master);
- const before=await look(backend,master);
+ let before=await look(backend,master);
  // Solo se le versioni sono ancora lì tutte, la locale compresa.
- if(stateOf(before)!=='diverged')throw fail('CONFLICT','La cartella è cambiata nel frattempo: ricontrolla le versioni.');
- if(!before.heads.includes(choice))throw fail('CONFLICT','La cartella è cambiata nel frattempo: ricontrolla le versioni.');
- if(choice!==before.info.base)await load(backend,master,choice,onProgress);
- // Si citano solo le versioni che si sono potute mostrare: una non ancora arrivata resta da scegliere.
- const shown=[];
- for(const name of before.heads)
-  try{await describe(backend,master,name);shown.push(name);}
-  catch(e){if(!['MISSING','DAMAGED'].includes(e.code))throw e;}
- const {missing}=await write(backend,master,await look(backend,master),shown);
+ if(stateOf(before)!=='diverged'||!before.heads.includes(choice))throw fail('CONFLICT','La cartella è cambiata nel frattempo: ricontrolla le versioni.');
+ const {base}=before.info;
+ if(choice!==base){
+  // Il cloud può aver tolto dei blocchi alla versione di questo Mac: si riscrive finché c'è ancora l'originale.
+  if(base&&!await whole(backend,master,base))await write(backend,master,before,[base]);
+  await load(backend,master,choice,onProgress);
+  before=await look(backend,master);
+ }
+ const cited=new Set([...shown,choice,base]);
+ const {missing}=await write(backend,master,before,before.heads.filter(name=>cited.has(name)));
  return {...await status(backend,master),published:true,missing};
 }

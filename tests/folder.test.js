@@ -148,7 +148,7 @@ test('due modifiche insieme: due versioni nella cartella, si sceglie e il confli
     const shown = await Promise.all(split.heads.map(head => F.describe(a.backend, master, head)));
     assert.deepEqual(shown.map(v => v.notes.map(n => n.title).filter(t => t.startsWith('solo'))).flat().sort(), ['solo A', 'solo B']);
     const choice = pick === 'mine' ? a.data.base : split.heads.find(h => h !== a.data.base);
-    const done = await F.resolve(a.backend, master, choice);
+    const done = await F.resolve(a.backend, master, choice, split.heads);
     assert.deepEqual([done.state, done.heads.length], ['same', 1]);
     assert.deepEqual(notes(a), ['di A', pick === 'mine' ? 'solo A' : 'solo B']);
     const other = await F.sync(b.backend, master);
@@ -168,7 +168,7 @@ test('tre versioni attuali: la scelta le cita tutte', async () => {
   for (const m of [a, b, c]) await F.sync(m.backend, master);
   const found = await F.status(a.backend, master);
   assert.deepEqual([found.state, found.heads.length], ['diverged', 3]);
-  assert.equal((await F.resolve(a.backend, master, found.heads[0])).heads.length, 1);
+  assert.equal((await F.resolve(a.backend, master, found.heads[0], found.heads)).heads.length, 1);
 });
 
 test('il caricamento interrotto prima del manifesto finale si ripete senza perdere versioni', async () => {
@@ -179,11 +179,11 @@ test('il caricamento interrotto prima del manifesto finale si ripete senza perde
   const split = await F.sync(a.backend, master);
   const choice = split.heads.find(h => h !== a.data.base);
   a.failWrite = path => path.startsWith('revisions/');
-  await assert.rejects(F.resolve(a.backend, master, choice), /interrotto/);
+  await assert.rejects(F.resolve(a.backend, master, choice, split.heads), /interrotto/);
   a.failWrite = null;
   const again = await F.status(a.backend, master);
   assert.deepEqual([again.state, again.heads.length], ['diverged', 2]);
-  assert.equal((await F.resolve(a.backend, master, choice)).state, 'same');
+  assert.equal((await F.resolve(a.backend, master, choice, split.heads)).state, 'same');
 });
 
 test('una versione arrivata a metà non si carica né si pubblica; poi arriva', async () => {
@@ -266,7 +266,7 @@ test('ciò che si scrive dopo aver visto le versioni finisce nella cartella prim
   await F.sync(b.backend, master);
   const split = await F.sync(a.backend, master);
   writeNote(a, 'ultima');
-  await F.resolve(a.backend, master, split.heads.find(h => h !== a.data.base));
+  await F.resolve(a.backend, master, split.heads.find(h => h !== a.data.base), split.heads);
   assert.ok(!notes(a).includes('ultima'));
   const found = [];
   for (const path of shared.files.keys())
@@ -301,7 +301,7 @@ test('se la versione di questo Mac sparisce, la scelta dell\'altra si ferma', as
   const split = await F.sync(a.backend, master);
   shared.files.delete('revisions/' + a.data.base);
   writeNote(a, 'ultima');
-  await assert.rejects(F.resolve(a.backend, master, split.heads.find(h => h !== a.data.base)), code('CONFLICT'));
+  await assert.rejects(F.resolve(a.backend, master, split.heads.find(h => h !== a.data.base), split.heads), code('CONFLICT'));
   assert.deepEqual(notes(a), ['di A', 'solo A', 'ultima']);
 });
 
@@ -381,7 +381,7 @@ test('scegliendo la propria, la versione non ancora arrivata resta da scegliere'
   // Manifesto arrivato, blocchi no.
   await F.republish(b.backend, master);
   const mine = b.data.base;
-  const done = await F.resolve(b.backend, master, mine);
+  const done = await F.resolve(b.backend, master, mine, [mine]);
   assert.ok(done.heads.includes(theirs), 'la versione di A non è stata scavalcata');
   for (const [path, bytes] of late) shared.files.set(path, bytes);
   assert.deepEqual((await noteTitles(a, master, shared)).filter(t => t === 'lavoro di A').length > 0, true);
@@ -396,4 +396,33 @@ test('con il solo manifesto rovinato un Mac nuovo aspetta, e non c\'è niente da
   assert.deepEqual([first.state, first.pending], ['waiting', 1]);
   const carried = await F.republish(c.backend, keys.master);
   assert.deepEqual([carried.state, carried.pending, carried.blocked], ['waiting', 0, true]);
+});
+
+test('una versione arrivata dopo che le versioni sono state mostrate resta da scegliere', async () => {
+  const {a, b, shared, master} = await pair();
+  writeNote(a, 'A1');
+  await F.sync(a.backend, master);
+  writeNote(b, 'B1');
+  const split = await F.sync(b.backend, master);
+  writeNote(a, 'A2 mai mostrata');
+  await F.sync(a.backend, master);
+  const unseen = a.data.base;
+  const done = await F.resolve(b.backend, master, b.data.base, split.heads);
+  assert.deepEqual([done.state, done.heads.includes(unseen)], ['diverged', true]);
+  assert.equal((await F.status(a.backend, master)).state, 'diverged');
+  assert.ok(notes(a).includes('A2 mai mostrata'));
+});
+
+test('se la propria versione nella cartella ha perso dei blocchi, si riscrive prima di sostituirla', async () => {
+  const {a, b, shared, master} = await pair();
+  const before = new Set(shared.files.keys());
+  writeNote(a, 'solo A');
+  await F.sync(a.backend, master);
+  const lost = [...shared.files.keys()].filter(p => p.startsWith('blocks/') && !before.has(p));
+  writeNote(b, 'solo B');
+  const split = await F.sync(b.backend, master);
+  for (const path of lost) shared.files.delete(path);
+  await F.resolve(a.backend, master, b.data.base, split.heads);
+  assert.deepEqual(notes(a), ['di A', 'solo B']);
+  assert.ok((await noteTitles(a, master, shared)).includes('solo A'));
 });

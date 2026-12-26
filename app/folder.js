@@ -70,7 +70,7 @@ export async function createFolderPanel({archive,busy,done,failed}){
     if(version.broken)return element('li',`${who}: versione non ancora arrivata per intero. Resta nella cartella.`);
     const li=element('li',`${who}, ${when(version.created)}, ${version.nights.length} notti. ${onlyIn(version,versions.filter(v=>v!==version&&!v.broken))} `);
     // Se è l'unica arrivata per intero ed è già la propria, non c'è niente da scegliere.
-    if(version.name!==result.base||versions.some(v=>v!==version&&!v.broken))li.append(button('Scegli questa',()=>work('resolve',[version.name],'Versione scelta.')));
+    if(version.name!==result.base||versions.some(v=>v!==version&&!v.broken))li.append(button('Scegli questa',()=>work('resolve',[version.name,versions.filter(v=>!v.broken).map(v=>v.name)],'Versione scelta.')));
     return li;
    }));
    actions(dirty&&publish,chooseAgain());
