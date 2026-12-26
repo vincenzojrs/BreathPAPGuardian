@@ -78,6 +78,7 @@ const prepare = (page, {zip, recovery}) => page.evaluate(async ([zip, recovery])
   const file = new File([Uint8Array.from(atob(zip), c => c.charCodeAt(0))], 'b.zip');
   const source = await M.openSource([{path: 'b.zip', file}]);
   const header = JSON.parse(new TextDecoder().decode(await source.read('archive.json')));
+  window.header = header;
   window.restore = async ({key = recovery, damage, abort, meanwhile} = {}) => {
     try {
       const master = await M.unlock(header, key), [version] = await window.archive.backup.versions(master, source);
@@ -138,6 +139,9 @@ for (const name of Object.keys(BACKENDS)) {
       await prepare(second, backup);
       assert.equal(await restore(second), 'fatto');
       assert.deepEqual(JSON.parse(await look(second)), JSON.parse(seen));
+      // La chiave dell'archivio resta: il backup dopo usa la stessa.
+      assert.deepEqual(await second.evaluate(async () => [await window.archive.backup.header(), window.header].map(h => h && h.id + h.key)),
+        await second.evaluate(() => [window.header, window.header].map(h => h.id + h.key)));
     } finally { await from.close(); await to.close(); }
   });
 
