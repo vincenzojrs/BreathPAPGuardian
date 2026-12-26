@@ -419,3 +419,27 @@ test('i blocchi ricompongono il file byte per byte e uno alterato non si legge',
   await assert.rejects(readBlock(packed.slice(0, blocks[0].length - 4), blocks[0].sha256, 'int16'), /alterato/);
   await assert.rejects(readBlock(packed.slice(0, blocks[0].length), blocks[1].sha256, 'int16'), /alterato/);
 });
+
+test('lettore e validatore concordano sui numeri scritti in altro modo', async t => {
+  const same = async (files, valid) => {
+    const what = files[0].data.toString();
+    assert.equal(validate(t, files).code === 0, valid, what);
+    assert.equal((await read(files, {})).channels[0].error === undefined, valid, what);
+  };
+  // 1000.0 è lo stesso numero di 1000: molti serializzatori lo scrivono così.
+  const text = (from, to) => { const files = writeRegular(); files[0].data = Buffer.from(files[0].data.toString().replace(from, to)); return files; };
+  await same(text('"num":1000', '"num":1000.0'), true);
+  await same(text('"count":2000', '"count":2000.0'), true);
+  await same(text('"num":1000', '"num":10000000000000000000'), false);
+  await same(damaged(c => { c.dtype = ['int16']; }), false);
+  await same(damaged((c, f) => { f.start_unix_ns = '١'; }), false);
+  await same(damaged(c => { c.valid_range = [false, 5]; }), false);
+});
+
+test('un tratto che inizia sull\'ultimo campione del precedente si legge', async () => {
+  const from = 1796936400000152019n;
+  const files = writeRegular({rate: {num: 3000, den: 1}, pieces: [{at: 0, count: 111}, {at: 100, count: 111}],
+    change: m => { m.channels[0].files.forEach((f, i) => { f.start_unix_ns = String(from + BigInt(i) * 36666667n); }); return m; }});
+  const got = await read(files, {});
+  assert.deepEqual([got.channels[0].error, got.pauses.count], [undefined, 0]);
+});

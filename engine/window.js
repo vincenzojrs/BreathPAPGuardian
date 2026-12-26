@@ -72,6 +72,8 @@ export function signalWindow(channel,start,end,pixels){
    if(a<b)segments.push({start:s.times[a],dt:s.dt,times:s.times.slice(a,b),...(s.ends&&{ends:s.ends.slice(a,b)}),points:!!channel.points||channel.polarType==='rr',values:Float64Array.from(s.values.subarray(a,b),v=>v*m)});
    continue;
   }
+  // Un riassunto senza gruppi nella vista non ha campioni.
+  if(s.bins)continue;
   const from=s.step?first:Math.max(0,Math.ceil((start-s.start)/step)-1),to=s.step?last+1:Math.min(s.values.length,Math.floor((end-s.start)/step)+2);
   if(from>=to)continue;
   // Infinito nei float è un'assenza.

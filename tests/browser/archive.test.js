@@ -1786,3 +1786,31 @@ only('browser', 'un archivio di versione 8 si converte tenendo le registrazioni'
   const again = await open(env);
   assert.deepEqual((await recordings(again)).map(r => r.id), ['x']);
 });
+
+both('correggere il tipo e reimportare rifà i blocchi', async (env, page) => {
+  await importFiles(page, sample());
+  const right = () => binary({seconds: 200, dtype: 'int32', value: i => i});
+  // Il produttore dichiara int16 un file int32, con il doppio dei campioni.
+  const wrong = () => {
+    const files = right(), manifest = JSON.parse(files[0].data);
+    manifest.channels[0].dtype = 'int16';
+    manifest.channels[0].files[0].count *= 2;
+    return [{path: 'manifest.json', data: Buffer.from(JSON.stringify(manifest))}, files[1]];
+  };
+  assert.equal((await sensor(page, wrong())).message, undefined);
+  assert.equal((await sensor(page, right())).message, undefined);
+  await nightOf(page);
+  for (const at of [40000, 70000, 150000]) assert.equal((await windowOfSensor(page, T0 + at, T0 + at + 2)).segments[0].values[1], at);
+});
+
+both('due registrazioni sovrapposte con lo stesso canale restano due linee', async (env, page) => {
+  await importFiles(page, sample());
+  const of = (id, at) => writeRegular({start: T0 - 3600000 + at, seconds: 100, change: m => ({...m, id})});
+  await sensor(page, of('prima', 0));
+  await sensor(page, of('dopo', 60000));
+  await nightOf(page);
+  const got = await page.evaluate(([label, start]) => window.archive.getSignalWindow('2026-12-20', label, start, start + 6100, 8000)
+    .then(w => w.segments.map(s => [s.start, s.values.length])), [LABEL, T0 + 59900]);
+  // I due blocchi della prima restano un tratto solo, poi la seconda.
+  assert.deepEqual(got.map(([at, n]) => [at - T0, n]), [[59899, 6103], [60000, 6002]]);
+});

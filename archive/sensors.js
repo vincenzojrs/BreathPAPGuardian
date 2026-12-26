@@ -68,13 +68,16 @@ export function createSensors(backend){
   const {rate,range,regular:{dtype,pieces}}=row.channels[at],period=1000/rate,offset=row.offset??0,segments=[];
   const wide=pixels&&(end-start)*rate/1000/pixels>=BIN;
   const envelopes=wide&&(await index(row,signal))[at].envelopes;
+  // L'ultimo tratto messo: un tratto prosegue solo quello che lo precede, se c'è.
+  let last;
   for(const [i,piece] of pieces.entries()){
-   const from=piece.start+offset,joined=piece.joined&&{joined:true};
+   const from=piece.start+offset,joined=piece.joined&&(wide||last===i-1)&&{joined:true};
    if(wide){segments.push({start:from,dt:BIN/rate,bins:envelopes[i],...joined});continue;}
    if(end<from-period||start>from+piece.count*period)continue;
    // Campioni del file, con uno in più per lato.
    const file=row.files.find(f=>f.name===piece.file),stop=piece.first+piece.count;
    const low=piece.first+Math.max(0,Math.floor((start-from)/period)-1),high=piece.first+Math.min(piece.count-1,Math.ceil((end-from)/period)+1);
+   last=i;
    for(let n=Math.floor(low/BLOCK),first=true;n*BLOCK<=high;n++,first=false){
     const values=await block(row,file,n,dtype,signal),a=Math.max(n*BLOCK,piece.first),b=Math.min((n+1)*BLOCK,stop);
     segments.push({start:from+(a-piece.first)*period,dt:1/rate,values:values.subarray(a-n*BLOCK,b-n*BLOCK),...(range&&{range}),...(first?joined:{joined:true})});
@@ -85,7 +88,8 @@ export function createSensors(backend){
  // I tratti di un canale in una notte: un taglio interrompe la linea. pixels manca per il cursore.
  async function channel(key,label,start,end,pixels,signal){
   const segments=[];let first=null;
-  for(const row of await night(key)){
+  // Registrazione per registrazione, in ordine di inizio: mescolando i tratti, joined legherebbe due registrazioni.
+  for(const row of [...await night(key)].sort((a,b)=>a.start+(a.offset??0)-b.start-(b.offset??0))){
    const at=row.channels.findIndex(c=>labelOf(c)===label);
    if(at<0)continue;
    first??=row.channels[at];
@@ -99,7 +103,7 @@ export function createSensors(backend){
   if(!first)return {segments:[]};
   const {unit,rate}=first;
   // Il cursore cerca entro un periodo e mezzo; senza frequenza, entro un secondo.
-  return {unit,sensor:true,points:!rate,near:rate?1500/rate:1000,segments:segments.sort((a,b)=>a.start-b.start)};
+  return {unit,sensor:true,points:!rate,near:rate?1500/rate:1000,segments};
  }
 
  async function inspect(files,{offset,...options}){
@@ -136,8 +140,8 @@ export function createSensors(backend){
    await onProgress?.({done,total:parts.length});
    const bytes=await blob.arrayBuffer(),sha256=await hex(bytes);
    const old=(name===INDEX?previous?.index:previous?.files.find(f=>f.name===name)),dtype=binary.get(name);
-   // Un file salvato intero non serve a un canale regolare: va rifatto a blocchi.
-   if(old?.sha256===sha256&&!!old.blocks===!!dtype){stored.push({file:{...old,size:bytes.byteLength}});continue;}
+   // I blocchi dipendono dal tipo: un file salvato intero, o a blocchi di un altro tipo, va rifatto.
+   if(old?.sha256===sha256&&old.dtype===dtype){stored.push({file:{...old,size:bytes.byteLength}});continue;}
    let data,blocks;
    if(dtype){
     const packed=await packBlocks(bytes,dtype);
@@ -147,7 +151,7 @@ export function createSensors(backend){
     // L'originale resta solo compresso: prima di salvarlo si controlla che torni identico.
     if(await hex(await inflate(data))!==sha256)throw fail('SENSOR','La compressione non restituisce l\'originale. Niente è stato salvato.');
    }
-   stored.push({file:{name,sha256,size:bytes.byteLength,...(blocks&&{blocks})},data});
+   stored.push({file:{name,sha256,size:bytes.byteLength,...(blocks&&{blocks,dtype})},data});
   }
   const built=stored.map(s=>s.file);
   const row={type:'sensor',id:record.id,night:chosen.key,hidden:false,kind:record.kind,zone:record.zone,start:record.start,end:record.end,offset:found.offset,base,...(record.change&&{change:record.change}),shift:record.shift,source:record.source,

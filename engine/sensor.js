@@ -110,7 +110,7 @@ const limitOf=rate=>rate?1000/rate+Math.max(5,500/rate):Infinity;
 async function regular(entries,spec,c){
  const stop=error=>finish({...c,error},new Float64Array(0),[]);
  const {dtype,rate,files}=spec,whole=n=>Number.isSafeInteger(n)&&n>0;
- if(!Object.hasOwn(DTYPES,dtype))return stop(`dtype è uno tra ${Object.keys(DTYPES).join(', ')}.`);
+ if(typeof dtype!=='string'||!Object.hasOwn(DTYPES,dtype))return stop(`dtype è uno tra ${Object.keys(DTYPES).join(', ')}.`);
  if(!whole(rate?.num)||!whole(rate?.den))return stop('rate è una frazione {"num":…,"den":…} di interi positivi.');
  if(!Array.isArray(files)||!files.length)return stop('Manca l\'elenco dei file.');
  c.rate=rate.num/rate.den;
@@ -337,7 +337,8 @@ function wallPieces(c,clock,at){
    const piece={file:p.file,first,count,start:clock(p.start+first*1000/c.rate)},before=out.at(-1);
    if(before){
     const gap=piece.start-lastOf(before,c.rate);
-    if(gap<0)throw fail(REPEATED);
+    // I decimali di millisecondo si arrotondano: un tratto sull'ultimo campione non torna indietro.
+    if(gap<-.01)throw fail(REPEATED);
     if(gap<=limitOf(c.rate))piece.joined=true;
    }
    out.push(piece);

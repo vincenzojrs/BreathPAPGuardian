@@ -207,3 +207,11 @@ test('il cursore sul canale regolare dà il campione, lo dice escluso, e nella p
   assert.deepEqual(sampleAt(channel, T), {time: T, value: 0, excluded: true});
   assert.equal(sampleAt(channel, T + 500), null);
 });
+
+test('una vista larga fuori dai dati del sensore è vuota, senza errori', async () => {
+  const {bins} = await regular([1, 2, 3]);
+  for (const [from, to] of [[3600000, 4200000], [-600000, -1000]]) {
+    const got = signalWindow(emg([bins]), T + from, T + to, 800);
+    assert.deepEqual([got.lo, got.segments], [null, []]);
+  }
+});

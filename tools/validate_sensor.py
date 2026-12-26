@@ -14,8 +14,8 @@ import zipfile
 import zoneinfo
 from pathlib import Path
 
-NUMBER = re.compile(r'[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\Z')
-INTEGER = re.compile(r'-?\d+\Z')
+NUMBER = re.compile(r'[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\Z', re.ASCII)
+INTEGER = re.compile(r'-?\d+\Z', re.ASCII)
 SHOWN = 20
 LIMIT = 128 * 1024 * 1024
 # Come il lettore dell'app: oltre il 2100 un istante è un errore di scrittura.
@@ -114,12 +114,14 @@ def part(files, entry, required, optional, check, problems, where):
 
 
 def whole(value):
-    return type(value) is int and value > 0
+    # Come il lettore dell'app: 1000.0 è un intero, oltre 2^53 non lo è con certezza.
+    return type(value) in (int, float) and 0 < value < 2 ** 53 and value == int(value)
 
 
 def regular(files, channel, problems, where):
     """Un canale regolare: tipo, frequenza e tratti binari in ordine di tempo."""
-    size, rate = DTYPES.get(str(channel.get('dtype'))), channel.get('rate')
+    dtype, rate = channel.get('dtype'), channel.get('rate')
+    size = DTYPES.get(dtype) if isinstance(dtype, str) else None
     if size is None:
         problems.append(f'{where}: dtype è uno tra {", ".join(DTYPES)}')
     if not (isinstance(rate, dict) and whole(rate.get('num')) and whole(rate.get('den'))):
@@ -143,9 +145,9 @@ def regular(files, channel, problems, where):
             problems.append(f'{path}: start_unix_ns è un intero in nanosecondi, scritto come stringa')
             continue
         start = int(start)
-        if previous and rate and (start - previous[0]) * rate['num'] < (previous[1] - 1) * rate['den'] * 1_000_000_000:
+        if previous and rate and (start - previous[0]) * int(rate['num']) < (previous[1] - 1) * int(rate['den']) * 1_000_000_000:
             problems.append(f'{path}: i tratti si sovrappongono o non sono in ordine di tempo')
-        previous = (start, count)
+        previous = (start, int(count))
         data = files.get(path)
         if data is None:
             problems.append(f'{path}: file mancante')
@@ -153,8 +155,8 @@ def regular(files, channel, problems, where):
         data = data()
         if hashlib.sha256(data).hexdigest() != entry.get('sha256'):
             problems.append(f'{path}: l\'impronta sha256 non corrisponde')
-        elif size and len(data) != count * size:
-            problems.append(f'{path}: attesi {count * size} byte, trovati {len(data)}')
+        elif size and len(data) != int(count) * size:
+            problems.append(f'{path}: attesi {int(count) * size} byte, trovati {len(data)}')
 
 
 def validate(files):
@@ -192,7 +194,7 @@ def validate(files):
         if rate is not None and not (isinstance(rate, (int, float)) and rate > 0):
             problems.append(f'{where}: rate_hz è un numero positivo')
         if valid is not None and not (isinstance(valid, list) and len(valid) == 2
-                                      and all(isinstance(v, (int, float)) for v in valid) and valid[0] < valid[1]):
+                                      and all(type(v) in (int, float) for v in valid) and valid[0] < valid[1]):
             problems.append(f'{where}: valid_range è [minimo, massimo]')
         if channel.get('kind') == 'regular':
             regular(files, channel, problems, where)
