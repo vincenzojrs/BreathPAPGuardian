@@ -519,6 +519,11 @@ class Store:
                 raise ValueError('Nella cartella c\'è un collegamento simbolico: non si segue.')
         return path
 
+    def same_backup(self, folder):
+        # Un'altra scheda può aver scelto intanto un'altra destinazione: un backup non cambia posto a metà.
+        if folder != str(self.backup):
+            raise Refused(409, 'NO_FOLDER', 'La destinazione del backup è cambiata, forse da un\'altra scheda: sceglila di nuovo.')
+
     def folder_read(self, name, place='synced'):
         path = self.folder_path(name, place)
         if not path.is_file():
@@ -789,8 +794,10 @@ class Handler(BaseHTTPRequestHandler):
             self.store.remember_header(self.request_json()['header'])
             return self.json({})
         if command == 'GET' and path == '/api/backup/file':
+            self.store.same_backup(query['folder'])
             return self.reply(200, self.store.folder_read(query['path'], 'backup'), 'application/octet-stream')
         if command == 'PUT' and path == '/api/backup/file':
+            self.store.same_backup(query['folder'])
             self.store.folder_write(query['path'], self.body(), 'backup')
             return self.json({})
         if command == 'POST' and path == '/api/import':

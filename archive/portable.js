@@ -53,10 +53,10 @@ export function openPortable({dataDir,docker,picker}){
    ...received,
    info:()=>json('GET','/api/backup'),
    remember:header=>json('POST','/api/backup/header',{header}),
-   ...(picker&&!docker&&{choose:()=>json('POST','/api/backup/choose',{}),target:{
-    read:path=>bytes('/api/backup/file',{path}).catch(e=>{if(e.code==='MISSING')return null;throw e;}),
-    write:(path,data)=>api('PUT','/api/backup/file?'+new URLSearchParams({path}),data)
-   }})
+   ...(picker&&!docker&&{choose:()=>json('POST','/api/backup/choose',{}),target:folder=>({
+    read:path=>bytes('/api/backup/file',{folder,path}).catch(e=>{if(e.code==='MISSING')return null;throw e;}),
+    write:(path,data)=>api('PUT','/api/backup/file?'+new URLSearchParams({folder,path}),data)
+   })})
   },
   // I giorni del file partono con la conclusione: in un indirizzo lo STR non ci starebbe.
   save:(operation,{path,name,sha256,reader,imported},bytes)=>api('PUT',source(operation,{path,name,sha256,reader,imported}),bytes),

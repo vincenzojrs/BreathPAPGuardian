@@ -143,7 +143,7 @@ export async function openArchive(name='sleep-guardian'){
      const have=new Set([...files.map(key=>key.join('/')),...media]);
      const wanted=[...tables.sources.map(r=>[r.sha256,r.operation+'/'+r.path]),...tables.annotations.flatMap(n=>n.media).map(m=>[m.sha256,m.sha256])];
      if(wanted.some(([sha256,key])=>!gone.has(sha256)&&!have.has(key)))throw fail('MISSING','Manca un file del backup: riprova il ripristino.');
-     for(const row of tables.sources)if(gone.has(row.sha256))store('sources').put(row);
+     for(const row of tables.sources)if(!have.has(row.operation+'/'+row.path))store('sources').put(row);
      for(const name of stores.slice(1,-1))for(const row of tables[name])store(name).put(row);
      for(const key of tables.excluded)store('excluded').put({key});
      store('meta').put({id:'archive',revision:revision+1,operation,device,serial,imported});

@@ -401,7 +401,7 @@ export function createArchive(backend){
   describe:(master,name)=>synced.describe(backend,master,name),
   ...Object.fromEntries(['status','sync','republish','load','resolve'].map(name=>[name,(...args)=>writing(()=>synced[name](backend,...args))]))
  };
- // Il backup indipendente (ADR 0007). Anche leggere lo spazio aspetta: toglie i resti di un ripristino interrotto.
+ // Il backup indipendente (ADR 0007). Anche leggere lo spazio aspetta: nel browser toglie i resti di un ripristino interrotto.
  const backup=backend.backup&&{
   choose:backend.backup.choose,target:backend.backup.target,versions:backups.versions,inspect:backups.inspect,
   info:()=>writing(backend.backup.info),remember:header=>writing(()=>backend.backup.remember(header)),

@@ -12,6 +12,12 @@ const text=bytes=>new TextDecoder().decode(bytes);
 const distinct=files=>[...new Map(files.map(f=>[f.sha256,f])).values()];
 const total=files=>distinct(files).reduce((sum,f)=>sum+f.size,0);
 
+// Un file che il disco non riesce più a leggere vale come mancante: si riscrive. Se manca la cartella intera, ci si ferma.
+const readable=target=>async path=>{
+ try{return await target.read(path);}
+ catch(e){if(['SERVER_GONE','NO_FOLDER'].includes(e.code)||!/^(blocks|revisions)\//.test(path))throw e;return null;}
+};
+
 async function latest(target){
  const found=await target.read('latest'),name=found&&text(found).trim();
  return name&&NAME.test(name)?name:undefined;
@@ -19,7 +25,7 @@ async function latest(target){
 
 // Quanti byte ha ciò che il backup non contiene ancora, prima della compressione.
 export async function needed(backend,target,{master}){
- const known=await publishedFiles(target,master,await latest(target));
+ const known=await publishedFiles({read:readable(target)},master,await latest(target));
  const files=[...await backend.sources(),...(await backend.annotations()).flatMap(n=>n.media)];
  return total(files.filter(f=>!known.has(f.sha256)));
 }
@@ -27,12 +33,12 @@ export async function needed(backend,target,{master}){
 export async function exportBackup(backend,keys,target,{onProgress}={}){
  const seal=await openSeal(keys.header,keys.master),sound=new Map(),missing=[];
  const checked={
-  read:path=>target.read(path),
+  read:readable(target),
   async write(path,bytes){await target.write(path,bytes);sound.set(path,true);},
   // Un blocco già presente si riusa solo se si legge e si autentica.
   async has(path){
    if(!sound.has(path)){
-    const found=await target.read(path);
+    const found=await checked.read(path);
     sound.set(path,!!found&&await seal.open(BLOCK,path.split('/').at(-1),found).then(()=>true,()=>false));
    }
    return sound.get(path);

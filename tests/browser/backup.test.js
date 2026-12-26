@@ -285,3 +285,75 @@ test('la destinazione con un altro archivio o file estranei è rifiutata; la car
     assert.deepEqual(a.errors, []);
   } finally { await a.close(); }
 });
+
+test('un\'altra scheda che sceglie un altro posto non sposta il backup pronto', async () => {
+  const a = await device('portatile');
+  try {
+    await seed(a);
+    const page = await a.open();
+    await firstBackup(a);
+    const before = files(a.disk);
+    await press(page, 'Scegli dove salvare');
+    await status(page, 'Servono al massimo');
+    const other = tempDirWith('tesi.txt');
+    fs.writeFileSync(a.pick, other);
+    const second = await a.open();
+    await press(second, 'Scegli dove salvare');
+    await problem(second, 'non è vuota');
+    await press(page, 'Fai il backup');
+    await status(page, 'destinazione del backup è cambiata');
+    assert.deepEqual([files(other), files(a.disk)], [['tesi.txt'], before]);
+    assert.deepEqual(a.errors, []);
+  } finally { await a.close(); }
+});
+
+test('poco spazio avvisa ma lascia provare, si chiede di conservare i dati, e un server fermo si dice', async () => {
+  const a = await device('portatile'), b = await device('browser');
+  try {
+    await seed(a);
+    await a.open();
+    const key = await firstBackup(a), folder = await exported(a), page = await b.open();
+    await page.evaluate(() => {
+      const {estimate} = navigator.storage;
+      window.real = () => { navigator.storage.estimate = estimate; };
+      navigator.storage.estimate = async () => ({quota: 1000, usage: 0});
+      navigator.storage.persist = async () => { window.asked = true; return false; };
+    });
+    await pickBackup(page, folder, key);
+    await problem(page, 'potrebbe non bastare');
+    await page.evaluate(() => window.real());
+    await press(page, 'Ripristina');
+    await status(page, 'Backup ripristinato. Il browser non garantisce');
+    assert.equal(await page.evaluate(() => window.asked), true);
+
+    await press(a.page, 'Scegli dove salvare');
+    await status(a.page, 'Servono al massimo');
+    await a.server.stop('SIGKILL');
+    await press(a.page, 'Fai il backup');
+    await status(a.page, 'non risponde');
+    await a.page.getByRole('button', {name: 'Riprova', exact: true}).waitFor();
+    assert.deepEqual([...a.errors, ...b.errors], []);
+  } finally { await a.close(); await b.close(); }
+});
+
+test('browser: di due copie dello stesso file, una persa, quella buona si ripristina', async () => {
+  const b = await device('browser');
+  try {
+    const page = await opened(b);
+    const found = await page.evaluate(async () => {
+      const {createKeys} = await import('/archive/seal.js'), {publish} = await import('/archive/published.js'), {openArchive} = await import('/archive/browser.js');
+      const bytes = new TextEncoder().encode('originale'), hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), x => x.toString(16).padStart(2, '0')).join('');
+      const row = {operation: 'op', name: 'A.EDF', size: bytes.length, sha256: hash, reader: 'r', imported: 1, revision: 1, keys: []};
+      const none = async () => [], stored = new Map(), keys = await createKeys();
+      const target = {read: async p => stored.get(p) ?? null, write: async (p, d) => { stored.set(p, d); }};
+      const name = await publish({state: async () => ({revision: 1, device: '', serial: ''}), catalog: async () => [{key: '2026-12-20', usage: 1, intervals: [], channels: {}}],
+        sources: async () => [{...row, path: 'PERSO.EDF'}, {...row, path: 'SANO.EDF'}], glasgow: none, polar: none, excluded: none, annotations: none,
+        load: async (operation, path) => { if (path === 'PERSO.EDF') throw Error('perso'); return bytes.buffer; }}, keys, target);
+      await (await openArchive()).backup.restoreBackup({...target, list: async () => [...stored.keys()]}, keys.master, name);
+      const db = await new Promise(r => { const q = indexedDB.open('sleep-guardian'); q.onsuccess = () => r(q.result); });
+      const rows = await new Promise(r => { const q = db.transaction('sources').objectStore('sources').getAll(); q.onsuccess = () => r(q.result); });
+      return Promise.all(rows.map(async s => [s.path, s.blob ? await s.blob.text() : null]));
+    });
+    assert.deepEqual(found, [['PERSO.EDF', null], ['SANO.EDF', 'originale']]);
+  } finally { await b.close(); }
+});

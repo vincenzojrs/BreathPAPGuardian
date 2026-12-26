@@ -211,3 +211,18 @@ test('da una cartella sincronizzata si recupera anche una versione non più attu
   await B.restoreBackup(b.backend, d.source, keys.master, first);
   assert.deepEqual(tables(b), old);
 });
+
+test('un blocco che il disco non legge si riscrive; se la cartella non c\'è più ci si ferma', async () => {
+  const keys = await S.createKeys(), a = full(), d = disk(), {read} = d.target;
+  await B.exportBackup(a.backend, keys, d.target);
+  for (const victim of blocks(d)) {
+    let sick = true;
+    const target = {read: async path => { if (path === victim && sick) throw Object.assign(Error('Errno 5'), {code: 'SERVER'}); return read(path); },
+      write: async (path, bytes) => { if (path === victim) sick = false; return d.target.write(path, bytes); }};
+    await B.needed(a.backend, target, keys);
+    await B.exportBackup(a.backend, keys, target);
+    assert.equal(sick, false, victim);
+  }
+  const gone = {...d.target, read: async path => { if (path.startsWith('blocks/')) throw Object.assign(Error('staccato'), {code: 'NO_FOLDER'}); return read(path); }};
+  await assert.rejects(B.exportBackup(a.backend, keys, gone), code('NO_FOLDER'));
+});

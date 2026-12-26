@@ -34,7 +34,13 @@ export async function createBackupPanel({archive,busy,done,failed}){
 
  async function render(text){
   form=false;
-  const [{free},revision]=await Promise.all([backup.info(),archive.getRevision()]);
+  let free,revision;
+  try{[{free},revision]=await Promise.all([backup.info(),archive.getRevision()]);}
+  catch(e){
+   if(form||running)return;
+   say(text&&text!==e.message?`${text} ${e.message}`:e.message);actions(button('Riprova',()=>{problems([]);render();}));
+   return;
+  }
   // Intanto si è aperta una scelta: non si ridisegna.
   if(form||running)return;
   const room=` Spazio libero per l'archivio: ${size(free)}.`;
@@ -58,7 +64,7 @@ export async function createBackupPanel({archive,busy,done,failed}){
   try{await run(...args);}
   catch(e){
    if(e.name==='AbortError')return render();
-   await render();problems([e.message]);
+   problems([e.message]);await render();
   }
  };
 
@@ -115,10 +121,10 @@ export async function createBackupPanel({archive,busy,done,failed}){
  async function choose(){
   let handle,chosen,read;
   if(backup.choose){
-   say('Scegli la cartella nella finestra del Mac.');
+   say('Scegli la cartella nella finestra del Mac.');actions();
    chosen=await backup.choose();
    if(!chosen.folder)return render();
-   read=backup.target.read;
+   read=backup.target(chosen.folder).read;
   }else{
    handle=await showDirectoryPicker({id:'sleep-guardian-backup',mode:'readwrite'});
    const target=directoryTarget(handle);
@@ -130,13 +136,13 @@ export async function createBackupPanel({archive,busy,done,failed}){
   if(!found&&!chosen.empty)throw Error('La cartella non è vuota e non contiene un backup: scegline una vuota.');
   const ready=async header=>{
    say('Calcolo dello spazio.');actions();
-   const bytes=await call('needed',{header,handle});
+   const bytes=await call('needed',{header,handle,folder:chosen.folder});
    say(`Servono al massimo ${size(bytes)}. `+(chosen.free===undefined?'Il browser non dice quanto spazio è libero nella destinazione.':`Nella destinazione sono liberi ${size(chosen.free)}.`));
    problems([bytes>chosen.free&&'Lo spazio potrebbe non bastare. I backup di prima restano comunque.',
     chosen.same_disk&&'La cartella è sullo stesso disco dell\'archivio: un guasto li perderebbe entrambi.'].filter(Boolean));
    // Con la cartella sincronizzata la chiave è la sua; in un posto con altri backup è quella di quei backup.
    const lost=!found&&!folder&&button('Non ho più la chiave di recupero: creane una nuova',()=>attempt(newKey)(ready));
-   actions(button('Fai il backup',()=>work('exportBackup',{header,handle},'Backup',({missing})=>(
+   actions(button('Fai il backup',()=>work('exportBackup',{header,handle,folder:chosen.folder},'Backup',({missing})=>(
     {text:`Backup concluso il ${when(new Date().toISOString())}.`+(missing.length?` ${missing.length} file erano già persi e non ci sono.`:''),
      errors:missing.map(m=>`Perso e non nel backup: ${m.path}. ${m.message}`)}))),lost,cancel());
   };
@@ -156,28 +162,35 @@ export async function createBackupPanel({archive,busy,done,failed}){
    const pick=document.createElement('select');pick.id='backup-version';
    pick.append(...versions.map(v=>Object.assign(element('option',when(v.created)),{value:v.name})));
    const label=element('label','Versione del ');label.append(pick);
-   const apply=button('Ripristina',()=>work('restoreBackup',{header,files,name:pick.value},'Ripristino',({lost})=>(
-    {text:'Backup ripristinato.',errors:lost.map(path=>`Era già perso quando è stato fatto il backup: ${path}`)})));
+   const apply=button('Ripristina',async()=>{
+    apply.disabled=true;
+    const persisted=await archive.persist();
+    await work('restoreBackup',{header,files,name:pick.value},'Ripristino',({lost})=>(
+    {text:'Backup ripristinato.'+(persisted?'':' Il browser non garantisce di conservare i dati.'),errors:lost.map(path=>`Era già perso quando è stato fatto il backup: ${path}`)}));
+   }),stop=cancel();
    const look=attempt(async()=>{
-    pick.disabled=apply.disabled=true;say('Lettura della versione.');
+    pick.disabled=apply.disabled=stop.disabled=true;say('Lettura della versione.');
     let text,notes=broken?[`${broken} versioni non si leggono.`]:[];
     try{
      const {nights,notes:count,bytes,complete}=await call('inspect',{header,files,name:pick.value}),{free}=await backup.info();
      text=`${nights.length} notti, ${count} note. Servono ${size(bytes)}, sono liberi ${size(free)}.`;
      if(!complete)notes.push('In questa versione mancano dei file: scegline un\'altra.');
-     else if(bytes>free)notes.push('Lo spazio non basta.');
-     else apply.disabled=false;
+     else{
+      // Lo spazio vero lo controlla l'inizio del ripristino, dopo aver tolto i resti di uno interrotto.
+      if(bytes>free)notes.push('Lo spazio potrebbe non bastare. Se non basta, l\'archivio resta vuoto.');
+      apply.disabled=false;
+     }
     }catch(e){text='Questa versione non si legge.';notes.push(e.message);}
-    pick.disabled=false;say(text);problems(notes);
+    pick.disabled=stop.disabled=false;say(text);problems(notes);
    });
    pick.onchange=look;
-   actions(label,apply,cancel());
+   actions(label,apply,stop);
    await look();
   });
  }
 
  return {
   // Durante il proprio lavoro resta attivo "Annulla".
-  disabled(value){$('backup').disabled=value&&!running;if(!value&&!form&&!running)render().catch(e=>say(e.message));}
+  disabled(value){$('backup').disabled=value&&!running;if(!value&&!form&&!running)render();}
  };
 }

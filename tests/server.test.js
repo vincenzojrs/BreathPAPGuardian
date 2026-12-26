@@ -800,28 +800,28 @@ test('le versioni lasciate da parte si ricordano', () => withFolder(async server
 }));
 
 // Il backup indipendente (ADR 0007).
-const backupUrl = name => '/api/backup/file?path=' + encodeURIComponent(name);
+const backupUrl = (name, folder) => '/api/backup/file?' + new URLSearchParams({path: name, folder: fs.existsSync(folder) ? fs.realpathSync(folder) : folder});
 const chooseBackup = server => call(server, 'POST', '/api/backup/choose', {body: {}});
 const HEADER2 = {...HEADER, id: 'b'.repeat(32)};
 
 test('il backup va nella cartella scelta, solo con i file del formato, e mostra lo spazio', () => withFolder(async (server, {folder, pick, data}) => {
-  assert.equal((await call(server, 'PUT', backupUrl('latest'), {body: DATA})).status, 409);
+  assert.equal((await call(server, 'PUT', backupUrl('latest', folder), {body: DATA})).status, 409);
   const chosen = (await chooseBackup(server)).json;
   assert.deepEqual([chosen.folder, chosen.empty, chosen.same_disk, chosen.free > 0], [fs.realpathSync(folder), true, true, true]);
-  assert.equal((await call(server, 'PUT', backupUrl(BLOCK), {body: DATA})).status, 200);
-  assert.deepEqual((await call(server, 'GET', backupUrl(BLOCK))).raw, DATA);
-  assert.equal((await call(server, 'GET', backupUrl('latest'))).status, 404);
+  assert.equal((await call(server, 'PUT', backupUrl(BLOCK, folder), {body: DATA})).status, 200);
+  assert.deepEqual((await call(server, 'GET', backupUrl(BLOCK, folder))).raw, DATA);
+  assert.equal((await call(server, 'GET', backupUrl('latest', folder))).status, 404);
   for (const bad of ['../fuori', '/etc/passwd', 'altro']) {
-    assert.equal((await call(server, 'PUT', backupUrl(bad), {body: DATA})).status, 400, bad);
-    assert.equal((await call(server, 'GET', backupUrl(bad))).status, 400, bad);
+    assert.equal((await call(server, 'PUT', backupUrl(bad, folder), {body: DATA})).status, 400, bad);
+    assert.equal((await call(server, 'GET', backupUrl(bad, folder))).status, 400, bad);
   }
   fs.symlinkSync(tempDir(), path.join(folder, 'revisions'));
-  assert.equal((await call(server, 'PUT', backupUrl(MANIFEST), {body: DATA})).status, 400);
+  assert.equal((await call(server, 'PUT', backupUrl(MANIFEST, folder), {body: DATA})).status, 400);
   // La cartella sincronizzata scelta intanto non sposta il backup.
   const synced = tempDir();
   fs.writeFileSync(pick, synced);
   await link(server);
-  assert.equal((await call(server, 'PUT', backupUrl('latest'), {body: DATA})).status, 200);
+  assert.equal((await call(server, 'PUT', backupUrl('latest', folder), {body: DATA})).status, 200);
   assert.deepEqual([fs.existsSync(path.join(folder, 'latest')), fs.readdirSync(synced)], [true, []]);
   assert.deepEqual((await list(server)).intact, []);
   // Né la cartella sincronizzata né quella dei dati.
@@ -830,8 +830,18 @@ test('il backup va nella cartella scelta, solo con i file del formato, e mostra 
     fs.writeFileSync(pick, refused);
     assert.equal((await chooseBackup(server)).status, 409, refused);
   }
+  // Un'altra scheda sceglie un altro posto: il backup di prima si ferma, senza scrivere lì.
+  const other = tempDir();
+  fs.writeFileSync(pick, other);
+  await chooseBackup(server);
+  assert.equal((await call(server, 'PUT', backupUrl(BLOCK, folder), {body: DATA})).json.code, 'NO_FOLDER');
+  assert.equal((await call(server, 'GET', backupUrl(BLOCK, folder))).json.code, 'NO_FOLDER');
+  assert.deepEqual(fs.readdirSync(other), []);
+  fs.writeFileSync(pick, folder);
+  await chooseBackup(server);
+  const place = fs.realpathSync(folder);
   fs.renameSync(folder, folder + '-staccato');
-  assert.equal((await call(server, 'PUT', backupUrl('latest'), {body: DATA})).json.code, 'NO_FOLDER');
+  assert.equal((await call(server, 'PUT', backupUrl('latest', place), {body: DATA})).json.code, 'NO_FOLDER');
 }));
 
 test('la chiave del backup resta dopo il riavvio e non sostituisce quella della cartella sincronizzata', () => withFolder(async (server, {options}) => {
@@ -887,7 +897,7 @@ test('disco del backup pieno: NO_SPACE e nessun file a metà', async () => {
   fs.writeFileSync(pick, folder);
   await withServer(async server => {
     await chooseBackup(server);
-    assert.equal((await call(server, 'PUT', backupUrl('latest'), {body: DATA})).json.code, 'NO_SPACE');
+    assert.equal((await call(server, 'PUT', backupUrl('latest', folder), {body: DATA})).json.code, 'NO_SPACE');
     assert.deepEqual(fs.readdirSync(folder), []);
   }, {env: {SG_PICK: pick}, wrapper: PICKER + '\nimport errno\ndef full(fd): raise OSError(errno.ENOSPC,"pieno")\nos.fsync=full'});
 });

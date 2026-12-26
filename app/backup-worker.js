@@ -5,7 +5,7 @@ import {loadKey} from '../archive/keys.js';
 import {directoryTarget,fileSource} from '../archive/backup.js';
 
 let cancelled=false;
-onmessage=async({data:{cancel,action,header,handle,files,name}})=>{
+onmessage=async({data:{cancel,action,header,handle,folder,files,name}})=>{
  // Ci si ferma tra un file e l'altro, così chi scrive toglie ciò che ha lasciato a metà.
  if(cancel){cancelled=true;return;}
  const onProgress=progress=>{
@@ -15,7 +15,7 @@ onmessage=async({data:{cancel,action,header,handle,files,name}})=>{
  try{
   const {backup}=await openArchive(),master=await loadKey(header.id);
   if(!master)throw Object.assign(Error('Serve la chiave di recupero.'),{code:'LOCKED'});
-  const target=handle?directoryTarget(handle):backup.target,source=files&&fileSource(files);
+  const target=handle?directoryTarget(handle):folder&&backup.target(folder),source=files&&fileSource(files);
   const result=await {
    needed:()=>backup.needed(target,{header,master}),
    exportBackup:()=>backup.exportBackup({header,master},target,{onProgress}),
