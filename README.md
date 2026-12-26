@@ -34,7 +34,9 @@ Per Philips si sceglie la cartella che contiene `PROP.TXT` o `PROP.BIN`, o una c
 
 Gli archivi di prova dei formati da 2 a 7 (prima di SG-23) si convertono da soli, senza toccare originali e catalogo; dopo non si aprono più con le versioni precedenti. Quelli ancora più vecchi non si convertono: l'app li segnala senza toccarli. Spostare la cartella dell'archivio (sul Mac), eliminare il volume (Docker) o cancellare i dati del sito (browser), poi reimportare.
 
-I dati non sono cifrati: **usa dati sintetici** finché la 2.0 non è rilasciata.
+Esiste la **copia cifrata** dell'archivio ([ADR 0005](docs/architecture/decisions/0005-formato-pubblicato.md)): blocchi cifrati con nomi illeggibili, che si riaprono in sola lettura su un altro dispositivo, anche offline, con la chiave di recupero di 56 caratteri. **Dalla pagina non si usa ancora**: cartella sincronizzata, schermata della chiave e cambio di Mac arrivano con i ticket successivi. L'archivio locale resta in chiaro.
+
+I dati dell'archivio locale non sono cifrati: **usa dati sintetici** finché la 2.0 non è rilasciata.
 
 **Sul Mac.** Serve Python 3.9 o successivo, senza altre installazioni. Doppio clic su `Avvia-SleepGuardian.command`, oppure dalla radice:
 
@@ -66,7 +68,7 @@ Il secondo comando confronta il motore nuovo con la v1 sugli stessi dati sinteti
 
 Dati sintetici di carico e misure sulla v1 (solo in locale, con `npm ci`): vedi il [rapporto](docs/benchmarks/2026-12-v1.md).
 
-`archive/` contiene i due archivi (browser e portatile; `reader.js` sceglie il lettore), `local/` il server, `app/` la pagina (`chart.js` e `trend.js` per l'andamento, `glasgow.js` per il calcolo in sottofondo, `polar.js` per l'import della fascia, `sensors.js` per quello degli altri sensori, `notes.js` per le note, `plot.js`, `night.js` e `settings.js` per la notte). `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2), PolarPAP (cartella o ZIP) e dei sensori esterni, i blocchi compressi dell'ECG, la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili, i riepiloghi per notte e le finestre di segnale.
+`archive/` contiene i due archivi (browser e portatile; `reader.js` sceglie il lettore) e la copia cifrata (`seal.js` cifratura, `published.js` scrittura e lettura, `keys.js` chiavi del dispositivo), `local/` il server, `app/` la pagina (`chart.js` e `trend.js` per l'andamento, `glasgow.js` per il calcolo in sottofondo, `polar.js` per l'import della fascia, `sensors.js` per quello degli altri sensori, `notes.js` per le note, `plot.js`, `night.js` e `settings.js` per la notte). `engine/` contiene il motore dati, in moduli ES: per ora i lettori ResMed, Philips (DreamStation 1 e 2), PolarPAP (cartella o ZIP) e dei sensori esterni, i blocchi compressi dell'ECG, la costruzione delle notti, il calcolo Glasgow, le statistiche, le medie mobili, i riepiloghi per notte e le finestre di segnale.
 
 Nella repository entrano solo dati sintetici. L'esplorazione dei dati non è una diagnosi.
 
