@@ -5,7 +5,7 @@ import {createArchive,fail} from './archive.js';
 const result=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
 const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('Salvataggio annullato'));});
 export async function openArchive(name='sleep-guardian'){
- const opening=indexedDB.open(name,8);let old=false;
+ const opening=indexedDB.open(name,9);let old=false;
  opening.onupgradeneeded=({oldVersion})=>{
   // Gli archivi di prova della versione 1 non si convertono e non si toccano.
   if(oldVersion===1){old=true;opening.transaction.abort();return;}
@@ -27,6 +27,7 @@ export async function openArchive(name='sleep-guardian'){
   }
   // Versione 7: nessuno spazio nuovo, ma tra le registrazioni ci sono quelle dei sensori.
   // Versione 8: nessuno spazio nuovo, ma le registrazioni hanno uno scarto che il codice precedente ignorerebbe.
+  // Versione 9: nessuno spazio nuovo, ma ci sono canali regolari che il codice precedente non sa leggere.
  };
  const db=await result(opening).catch(e=>{
   if(old)throw fail('ARCHIVE_OLD','L\'archivio di questo browser è di una versione di prova precedente: non viene toccato. Per ricominciare cancella i dati del sito e reimporta la scheda SD.');

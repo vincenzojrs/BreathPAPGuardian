@@ -11,7 +11,7 @@ const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, summaryFile, stamp} = require('../synthetic/sample-night.js');
 const {writePolar} = require('../synthetic/polar.js');
-const {writeManifest, writeLogger, sha256: digest, csv} = require('../synthetic/sensor.js');
+const {writeManifest, writeLogger, writeRegular, sha256: digest, csv} = require('../synthetic/sensor.js');
 const {zip} = require('../synthetic/zip.js');
 const S = require('../synthetic/signals.js');
 const {writeEVE} = require('../synthetic/edf.js');
@@ -281,7 +281,7 @@ only('browser', 'senza spazio non si salva nulla', async (env, page) => {
 only('browser', 'un archivio di una versione più recente non si apre e non si tocca', async (env, page) => {
   await page.evaluate(() => new Promise(resolve => {
     window.archive.close();
-    const request = indexedDB.open('sleep-guardian', 9);
+    const request = indexedDB.open('sleep-guardian', 10);
     request.onsuccess = () => { request.result.close(); resolve(); };
   }));
   const error = await page.evaluate(async () => (await import('/archive/browser.js')).openArchive().then(() => null, e => e.code));
@@ -1647,4 +1647,142 @@ both('un sensore riesportato con un altro inizio azzera la correzione', async (e
   await run(page, 'alignRecording', row.id, {offset: 19000, night: '2026-12-20'});
   const {result: seen} = await look(page, writeManifest({start: T0 - 3600000 + 19000}));
   assert.deepEqual([seen.offset, seen.dropped, seen.start - T0], [0, 19000, 19000]);
+});
+
+// Canali regolari binari (SG-24): dieci minuti a 1 kHz dalle 22, il campione i vale i % 1000.
+const binary = (options = {}) => writeRegular({start: T0 - 3600000, seconds: 600, ...options});
+const windowOfSensor = (page, start = T0, end = T0 + 2000, pixels = 2000) => page.evaluate(([label, start, end, pixels]) => window.archive.getSignalWindow('2026-12-20', label, start, end, pixels)
+  .then(w => ({extremes: w.extremes && Array.from(w.extremes), lo: w.lo, hi: w.hi, segments: (w.segments ?? []).map(s => ({start: s.start, values: Array.from(s.values)}))})), [LABEL, start, end, pixels]);
+// Quante letture a tratti fa l'archivio mentre gira fn.
+const ranges = async (page, fn) => {
+  await page.evaluate(() => {
+    window.ranges ??= {count: 0, slice: Blob.prototype.slice, fetch: window.fetch};
+    window.ranges.count = 0;
+    Blob.prototype.slice = function (...a) { window.ranges.count++; return window.ranges.slice.apply(this, a); };
+    window.fetch = (url, o) => { if (/[?&]at=/.test(url)) window.ranges.count++; return window.ranges.fetch.call(window, url, o); };
+  });
+  await fn();
+  return page.evaluate(() => { Blob.prototype.slice = window.ranges.slice; window.fetch = window.ranges.fetch; return window.ranges.count; });
+};
+// I byte del file di una registrazione come sono conservati, senza decomprimerli; write li sostituisce.
+const stored = async (env, page, row, name, write) => {
+  const source = `SENSOR/${row.id}/${name}`, {operation} = row.files.find(f => f.name === name);
+  if (env.name === 'portatile') {
+    const db = new DatabaseSync(path.join(env.server.dir, 'archive.sqlite'), {readOnly: true});
+    const {sha256} = db.prepare('SELECT sha256 FROM sources WHERE operation = ? AND path = ?').get(operation, source);
+    db.close();
+    const file = path.join(env.server.dir, 'sources', sha256);
+    if (write) fs.writeFileSync(file, write);
+    return fs.readFileSync(file);
+  }
+  return Buffer.from(await page.evaluate(async ([key, write]) => {
+    const db = await new Promise(resolve => { const request = indexedDB.open('sleep-guardian'); request.onsuccess = () => resolve(request.result); });
+    const store = () => db.transaction('sources', 'readwrite').objectStore('sources');
+    const found = await new Promise(resolve => { store().get(key).onsuccess = e => resolve(e.target.result); });
+    if (write) store().put({...found, blob: new Blob([new Uint8Array(write)])});
+    const bytes = Array.from(new Uint8Array(await found.blob.arrayBuffer()));
+    db.close();
+    return bytes;
+  }, [[operation, source], write && Array.from(write)]));
+};
+const unpacked = async (env, page, row, name) => {
+  const bytes = await stored(env, page, row, name), {blocks} = row.files.find(f => f.name === name);
+  return Buffer.concat(blocks.map(b => zlib.inflateSync(bytes.subarray(b.at, b.at + b.length))));
+};
+
+both('un canale binario si rilegge uguale al file, e la finestra apre solo i blocchi che tocca', async (env, page) => {
+  await importFiles(page, sample());
+  const {result: row, message} = await sensor(page, binary());
+  assert.equal(message, undefined);
+  assert.deepEqual([row.channels[0].rate, row.channels[0].regular.dtype, row.channels[0].summary.count, row.pauses.count], [1000, 'int16', 600000, 0]);
+  assert.deepEqual(await unpacked(env, page, row, 'emg-0.bin'), binary()[1].data);
+  assert.ok((await env.dump(page)).sources.every(s => s.actual === s.sha256));
+  await page.close();
+  const again = await open(env);
+  // Due minuti: due o tre blocchi da 65 secondi, non i dieci della registrazione.
+  let near;
+  const opened = await ranges(again, async () => { near = await windowOfSensor(again, T0 + 60000, T0 + 180000); });
+  assert.ok(opened >= 2 && opened <= 3, String(opened));
+  assert.equal(near.hi, 999);
+  // A cavallo di due blocchi la linea resta una.
+  const close = await windowOfSensor(again, T0 + 65535, T0 + 65537);
+  assert.deepEqual(close.segments.map(s => [s.start - T0, s.values]), [[65534, [534, 535, 536, 537, 538]]]);
+  // La notte intera si disegna dal riassunto, senza leggere campioni.
+  let far;
+  assert.equal(await ranges(again, async () => { far = await windowOfSensor(again, T0, T0 + 600000, 800); }), 0);
+  assert.deepEqual([far.lo, far.hi, far.extremes.length], [0, 999, 1600]);
+  const [cursor] = await again.evaluate(([t, label]) => window.archive.getSamples('2026-12-20', [label], t), [T0 + 123456, LABEL]);
+  assert.deepEqual([cursor.time - T0, cursor.value], [123456, 456]);
+});
+
+both('un canale binario reimportato non duplica, anche sopra un originale salvato intero', async (env, page) => {
+  await importFiles(page, sample());
+  const count = (await env.dump(page)).sources.length;
+  // Come in SG-22: il canale binario allora non era letto e il suo file si salvava intero.
+  const both_ = change => {
+    const data = csv(['timestamp_unix_ns,value', ...[0, 60000].map(ms => `${BigInt(T0 - 3600000 + ms) * 1000000n},1`)]);
+    return [...binary({change: m => { m.channels.push({id: 'b', name: 'Altro', unit: 'g', kind: 'series', files: [{path: 'b.csv', sha256: digest(data), rows: 2}]}); change?.(m); return m; }}), {path: 'b.csv', data}];
+  };
+  const {result: old} = await sensor(page, both_(m => { m.channels[0].kind = 'poi'; }));
+  assert.equal(old.files.find(f => f.name === 'emg-0.bin').blocks, undefined);
+  const {result: row, message} = await sensor(page, both_());
+  assert.deepEqual([message, row.id, row.channels.length], [undefined, old.id, 2]);
+  assert.deepEqual(await unpacked(env, page, row, 'emg-0.bin'), binary()[1].data);
+  assert.equal((await windowOfSensor(page)).hi, 999);
+  const after = (await env.dump(page)).sources.length;
+  await sensor(page, both_());
+  assert.equal((await env.dump(page)).sources.length, after);
+  assert.equal((await nightOf(page)).sensors.length, 1);
+  assert.ok(after > count);
+});
+
+both('lo scarto sposta campioni, cursore e pause di un canale binario, e si annulla', async (env, page) => {
+  await importFiles(page, sample());
+  const {result: row} = await sensor(page, binary({pieces: [{at: 0, count: 1000}, {at: 5000, count: 1000}]}));
+  const seen = async shift => {
+    const [night, w] = [await nightOf(page), await windowOfSensor(page, T0 + shift, T0 + shift + 10)];
+    const [cursor] = await page.evaluate(([t, label]) => window.archive.getSamples('2026-12-20', [label], t), [T0 + shift + 5003, LABEL]);
+    return [night.sensors[0].pauses.list.map(p => [p.start - T0 - shift, p.end - T0 - shift]), w.segments[0].start - T0 - shift, cursor.value];
+  };
+  const before = await seen(0);
+  assert.deepEqual(before, [[[999, 5000]], 0, 3]);
+  for (const offset of [19000, -500]) {
+    assert.equal((await run(page, 'alignRecording', row.id, {offset, night: '2026-12-20'})).message, undefined);
+    assert.deepEqual(await seen(offset), before);
+  }
+  await run(page, 'alignRecording', row.id, {offset: 0, night: '2026-12-20'});
+  assert.deepEqual(await seen(0), before);
+});
+
+both('un blocco alterato dice perché, e gli altri restano leggibili', async (env, page) => {
+  await importFiles(page, sample());
+  const {result: row} = await sensor(page, binary());
+  const bytes = Buffer.from(await stored(env, page, row, 'emg-0.bin'));
+  bytes[10] ^= 255;
+  await stored(env, page, row, 'emg-0.bin', bytes);
+  await page.close();
+  const again = await open(env);
+  await nightOf(again);
+  await assert.rejects(windowOfSensor(again), /alterato/);
+  assert.equal((await windowOfSensor(again, T0 + 70100, T0 + 70110)).hi, 110);
+  assert.notEqual(await again.evaluate(() => window.archive.getSignalWindow('2026-12-20', 'Press.2s', 0, 1e14, 800).then(w => w.lo)), null);
+});
+
+only('browser', 'un archivio di versione 8 si converte tenendo le registrazioni', async (env, page) => {
+  await page.evaluate(async () => {
+    window.archive.close();
+    await new Promise(resolve => { indexedDB.deleteDatabase('sleep-guardian').onsuccess = resolve; });
+    await new Promise(resolve => {
+      const request = indexedDB.open('sleep-guardian', 8);
+      request.onupgradeneeded = () => {
+        for (const [name, keyPath] of [['meta', 'id'], ['sources', ['operation', 'path']], ['glasgow', 'key'], ['excluded', 'key'], ['media', 'sha256'], ['annotations', 'id']])
+          request.result.createObjectStore(name, {keyPath});
+        request.result.createObjectStore('catalog', {keyPath: 'key'}).put({key: '2026-12-20', usage: 3, intervals: [], channels: {}});
+        request.result.createObjectStore('polar', {keyPath: 'id'}).put({id: 'x', night: '2026-12-20', hidden: false, start: 1, end: 2, files: []});
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+    });
+  });
+  const again = await open(env);
+  assert.deepEqual((await recordings(again)).map(r => r.id), ['x']);
 });

@@ -21,7 +21,8 @@ export const clockChosen=change=>{
 export function aligned(row){
  const o=row.offset??0;
  return {...row,offset:o,start:row.start+o,end:row.end+o,
-  ...(row.events&&{events:row.events.map(e=>({...e,time:e.time+o,...(e.end!==undefined&&{end:e.end+o})}))})};
+  ...(row.events&&{events:row.events.map(e=>({...e,time:e.time+o,...(e.end!==undefined&&{end:e.end+o})}))}),
+  ...(row.pauses&&{pauses:{...row.pauses,list:row.pauses.list.map(p=>({start:p.start+o,end:p.end+o}))}})};
 }
 
 // Lo scarto da proporre all'import. base: ciò da cui dipendono i tempi iniziali; se è cambiato la correzione di prima

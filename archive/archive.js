@@ -322,15 +322,15 @@ export function createArchive(backend){
    return {vendor:'ResMed',settings:night.settings,summary:night.summary};
   }catch(e){signal?.throwIfAborted();throw Error(`${source.path}: ${e.message}`);}
  }
- async function channelOf(key,label,start,end,signal){
+ async function channelOf(key,label,start,end,signal,pixels){
   if(label.startsWith('polar:'))return polar.channel(key,label,start,end,signal);
-  if(label.startsWith('sensor:'))return sensors.channel(key,label,signal);
+  if(label.startsWith('sensor:'))return sensors.channel(key,label,start,end,pixels,signal);
   const {channels}=await openNight(key,signal);
   return channels[label]??{segments:[]};
  }
  async function getSignalWindow(key,label,start,end,pixels,signal){
   signal?.throwIfAborted();
-  return signalWindow(await channelOf(key,label,start,end,signal),start,end,pixels);
+  return signalWindow(await channelOf(key,label,start,end,signal,pixels),start,end,pixels);
  }
  async function getSamples(key,labels,time){
   return Promise.all(labels.map(async label=>{
