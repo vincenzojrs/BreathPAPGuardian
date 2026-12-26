@@ -171,7 +171,7 @@ test('spazio insufficiente all\'inizio, su un file o alla conclusione: NO_SPACE 
 });
 
 test('un archivio di un\'altra versione non parte e non viene toccato', async () => {
-  for (const [version, message] of [[9, /più recente/], [1, /versione di prova/]]) {
+  for (const [version, message] of [[10, /più recente/], [1, /versione di prova/]]) {
     const dir = tempDir(), file = path.join(dir, 'archive.sqlite');
     const db = new DatabaseSync(file);
     db.exec('PRAGMA user_version=' + version);
@@ -393,7 +393,7 @@ test('un archivio di versione 3 si converte senza toccare il resto', async () =>
     assert.deepEqual(await catalog(server), [NIGHT]);
   }, {dir});
   db = new DatabaseSync(file, {readOnly: true});
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
   db.close();
 });
 
@@ -422,7 +422,7 @@ sqlite3.connect=lambda *a,**k:real(*a,factory=Broken,**k)`;
   await assert.rejects(startServer({dir, wrapper}), e => /interrotta/.test(e.output));
   assert.deepEqual(read(), before);
   await withServer(async server => assert.deepEqual(await saved(server), []), {dir});
-  assert.deepEqual(read(), [...before.slice(0, 3), 8, 4]);
+  assert.deepEqual(read(), [...before.slice(0, 3), 9, 4]);
 });
 
 const excluded = async server => (await call(server, 'GET', '/api/excluded')).json;
@@ -580,6 +580,6 @@ test('un archivio di versione 7 si converte senza toccare il resto', async () =>
   db.close();
   await withServer(async server => assert.deepEqual(await catalog(server), [NIGHT]), {dir});
   db = new DatabaseSync(file, {readOnly: true});
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
   db.close();
 });

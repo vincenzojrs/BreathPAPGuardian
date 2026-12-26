@@ -9,7 +9,7 @@ const path = require('node:path');
 const {chromium} = require('playwright');
 const {encode, BACKENDS} = require('./helpers.js');
 const {sampleNight, therapyFile, stamp} = require('../synthetic/sample-night.js');
-const {writeManifest, writeLogger, csv} = require('../synthetic/sensor.js');
+const {writeManifest, writeLogger, writeRegular, csv} = require('../synthetic/sensor.js');
 const {writePolar} = require('../synthetic/polar.js');
 
 const NIGHT = '2026-12-20', T0 = Date.UTC(2026, 11, 20, 22), UTC = T0 - 3600000;
@@ -78,7 +78,7 @@ async function hover(page, signal, fraction) {
   return page.locator(`.signal[data-signal="${signal}"] .cursor`).textContent();
 }
 const signals = page => page.locator('.signal').evaluateAll(list => list.map(e => e.dataset.signal));
-const EMG = 'sensor:mV:EMG massetere';
+const BINARY = 'sensor:mV:EMG massetere';
 
 both('un manifest passa dall\'anteprima al grafico, con nome e unità scelti, eventi e cursore', async (page, choose) => {
   await choose(writeManifest({start: UTC}));
@@ -316,4 +316,57 @@ both('uno scarto scritto mentre l\'anteprima legge resta, e due clic sulla confe
   await status(page, /Scarto salvato/);
   await settle(page);
   assert.equal(await text(page, 'range'), range);
+});
+
+// Canale binario a 1 kHz (SG-24): due tratti di due minuti, con due secondi di buco.
+const binary = at => writeRegular({start: UTC, pieces: [{at: 0, count: 120000}, {at, count: 120000}]});
+
+both('un canale binario si importa, mostra panorama e dettaglio e porta alla pausa', async (page, choose) => {
+  // I file binari si scelgono anche dalla finestra del sistema.
+  assert.equal(await page.locator('#sensor-files').getAttribute('accept'), null);
+  await choose(binary(122000));
+  await ready(page);
+  assert.match(await text(page, 'sensor-times'), /pause: 1/);
+  await confirm(page);
+  await openNight(page);
+  assert.ok((await signals(page)).includes(BINARY) && (await signals(page)).includes('Press.2s'));
+  const pause = page.getByRole('button', {name: /pausa di 2 s/});
+  assert.match(await pause.textContent(), /^22:01:59/);
+  await page.locator('#span').selectOption('all');
+  await settle(page);
+  assert.match(await hover(page, BINARY, 0), /\d mV/);
+  await pause.press('Enter');
+  await settle(page);
+  assert.equal(await text(page, 'range'), '22:00:59 - 22:02:59');
+  assert.match(await hover(page, BINARY, .5), /nessun dato|mV/);
+  assert.equal(await page.locator('#night-status').textContent(), '');
+});
+
+both('il confine tra due file contigui non è una pausa', async (page, choose) => {
+  await choose(binary(120000));
+  await ready(page);
+  assert.doesNotMatch(await text(page, 'sensor-times'), /pause/);
+  await confirm(page);
+  await openNight(page);
+  assert.equal(await page.getByRole('button', {name: /pausa/}).count(), 0);
+});
+
+test('il grafico non stacca la linea tra un tratto e quello che lo prosegue', async () => {
+  await withPage('browser', async page => {
+    // Quante volte la penna si posa, disegnando due tratti di due campioni.
+    const moves = joined => page.evaluate(async joined => {
+      const {createPlot} = await import('/app/plot.js');
+      const plot = createPlot({onZoom() {}, onPan() {}, onCursor() {}, onNote() {}});
+      document.body.append(plot.element);
+      let count = 0;
+      const moveTo = CanvasRenderingContext2D.prototype.moveTo;
+      CanvasRenderingContext2D.prototype.moveTo = function (...a) { count++; return moveTo.apply(this, a); };
+      const part = (start, more) => ({start, dt: .001, values: Float64Array.of(1, 2), ...more});
+      plot.show({start: 0, end: 10, overlay: null, events: [], notes: [], window: {lo: 1, hi: 2, segments: [part(0), part(5, joined && {joined: true})]}});
+      CanvasRenderingContext2D.prototype.moveTo = moveTo;
+      plot.element.remove();
+      return count;
+    }, joined);
+    assert.deepEqual([await moves(true), await moves(false)], [1, 2]);
+  });
 });

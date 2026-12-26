@@ -76,6 +76,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {generate} = require('../tools/generate.js');
+const {spawnSync} = require('node:child_process');
 
 const contents = dir => fs.readdirSync(dir, {recursive: true}).sort()
   .filter(p => fs.statSync(path.join(dir, p)).isFile()).map(p => [p, fs.readFileSync(path.join(dir, p)).toString('base64')]);
@@ -90,6 +91,10 @@ test('il generatore è ripetibile e rifiuta cartelle piene o dentro la repo', t 
   const paths = contents(a).map(([p]) => p);
   for (const [suffix, count] of [['_BRP.edf', 2], ['_EVE.edf', 2], ['STR.edf', 1], ['session.json', 2], ['.i16', 1]])
     assert.equal(paths.filter(p => p.endsWith(suffix)).length, count, suffix);
+  // L'EMG è una registrazione a 1 kHz nel formato di scambio.
+  const emg = path.join(a, 'emg', paths.find(p => p.endsWith('.i16')).split(path.sep)[1]);
+  const run = spawnSync('python3', [path.join(__dirname, '..', 'tools', 'validate_sensor.py'), emg], {encoding: 'utf8'});
+  assert.equal(run.stdout, 'valido\n');
   assert.throws(() => generate(a, 2, {seconds: 120}), /non è vuota/);
   assert.throws(() => generate(path.join(__dirname, 'uscita'), 2, {seconds: 120}), /dentro la repository/);
   assert.equal(fs.existsSync(path.join(__dirname, 'uscita')), false);

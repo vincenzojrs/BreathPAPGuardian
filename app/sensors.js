@@ -61,7 +61,7 @@ export function createSensorImport({run,status,busy,done,failed}){
  const open=()=>!!found.change&&!found.change.choice;
  function ready(){$('sensor-confirm').disabled=!current||!found.nights.length||open()||!selected().length;}
  function render(){
-  const {kind,zone,start,end,shift,anchor,needsStart,warnings,events,channels,nights,night,known,columns,time,change,offset,dropped}=found;
+  const {kind,zone,start,end,shift,anchor,needsStart,warnings,events,pauses,channels,nights,night,known,columns,time,change,offset,dropped}=found;
   const manual=anchor.kind==='manual';
   $('sensor-times').textContent=[KINDS[kind],
    needsStart?'manca l\'ora: scrivi quando è iniziata la registrazione':start===null?'nessun campione leggibile':`orologio del ventilatore: dalle ${clock(start)} alle ${clock(end)}`,
@@ -69,6 +69,7 @@ export function createSensorImport({run,status,busy,done,failed}){
    !needsStart&&manual?'ora inserita a mano':'',
    anchor.deviationMs?`le due ore del logger differiscono di ${number(anchor.deviationMs)} ms: vale la prima`:'',
    events?`eventi: ${events}`:'',
+   pauses.count?`pause: ${pauses.count}`:'',
    known?`già collegata alla notte del ${known.night}: si aggiorna`:''].filter(Boolean).join(' · ');
   fields.show(found);
   $('sensor-warnings').replaceChildren(...warnings.map(item));

@@ -4,11 +4,12 @@
 import {lines} from './csv.js';
 import {zoneClock,clockChange,applyChange} from './polar.js';
 import {zipEntries} from './zip.js';
+import {DTYPES,decode,envelope,excluded} from './regular.js';
 
 export const LIMIT=128*1024**2;
 const SHOWN=20,EVENTS=['marcatore','wifi_spento'];
 const NUMBER=/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/,INTEGER=/^-?\d+$/;
-const TOO_LARGE=`Una registrazione fa al massimo ${LIMIT/1048576} MB: per frequenze alte servirà il formato binario (SG-24).`;
+const TOO_LARGE=`Una registrazione fa al massimo ${LIMIT/1048576} MB: dividila, togli canali o usa il canale regolare binario.`;
 const fail=message=>Object.assign(Error(message),{code:'SENSOR'});
 const hex=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
 const fields=text=>text.split(',').map(f=>f.length>1&&f.startsWith('"')&&f.endsWith('"')?f.slice(1,-1):f);
@@ -79,26 +80,60 @@ function push(c,text,flag,line){
  }
  c.values.push(value);c.quality.push(flag==='0'?0:1);
 }
-// Valori in Float64Array, riepilogo ed eventuale errore del canale.
-function finish(c,times,breaks){
- const values=Float64Array.from(c.values),quality=Uint8Array.from(c.quality),summary={count:0,excluded:0,absent:0,min:null,max:null,mean:null};
+// Riepilogo di più vettori. Un campione che raggiunge un limite dichiarato non ci entra, e in quality resta segnato.
+function summarize(arrays,range,quality){
+ const summary={count:0,excluded:0,absent:0,min:null,max:null,mean:null};
  let sum=0;
- for(let i=0;i<values.length;i++){
+ for(const values of arrays)for(let i=0;i<values.length;i++){
   const v=values[i];
-  if(Number.isNaN(v)){summary.absent++;continue;}
-  // Un campione che raggiunge un limite dichiarato non entra nel riepilogo.
-  if(c.range&&(v<=c.range[0]||v>=c.range[1]))quality[i]=0;
-  if(!quality[i]){summary.excluded++;continue;}
+  if(!Number.isFinite(v)){summary.absent++;continue;}
+  if(quality&&excluded(v,range))quality[i]=0;
+  if(quality?!quality[i]:excluded(v,range)){summary.excluded++;continue;}
   summary.count++;sum+=v;
-  if(!(summary.min<=v)||summary.min===null)summary.min=v;
-  if(!(summary.max>=v)||summary.max===null)summary.max=v;
+  if(summary.min===null||v<summary.min)summary.min=v;
+  if(summary.max===null||v>summary.max)summary.max=v;
  }
  if(summary.count)summary.mean=sum/summary.count;
- const error=c.error??(summary.count+summary.excluded?undefined:'Nessun valore leggibile.');
+ return summary;
+}
+const unreadable=summary=>summary.count+summary.excluded?undefined:'Nessun valore leggibile.';
+// Valori in Float64Array, riepilogo ed eventuale errore del canale.
+function finish(c,times,breaks){
+ const values=Float64Array.from(c.values),quality=Uint8Array.from(c.quality),summary=summarize([values],c.range,quality);
+ const error=c.error??unreadable(summary);
  return {...c,times,breaks,values,quality,summary,...(error&&{error})};
 }
 // Oltre il periodo più il margine la linea si interrompe.
 const limitOf=rate=>rate?1000/rate+Math.max(5,500/rate):Infinity;
+
+// Un canale binario: tratti di campioni a frequenza fissa. data: i campioni di ogni file, finché servono al riassunto.
+async function regular(entries,spec,c){
+ const stop=error=>finish({...c,error},new Float64Array(0),[]);
+ const {dtype,rate,files}=spec,whole=n=>Number.isSafeInteger(n)&&n>0;
+ if(typeof dtype!=='string'||!Object.hasOwn(DTYPES,dtype))return stop(`dtype è uno tra ${Object.keys(DTYPES).join(', ')}.`);
+ if(!whole(rate?.num)||!whole(rate?.den))return stop('rate è una frazione {"num":…,"den":…} di interi positivi.');
+ if(!Array.isArray(files)||!files.length)return stop('Manca l\'elenco dei file.');
+ c.rate=rate.num/rate.den;
+ const size=DTYPES[dtype].BYTES_PER_ELEMENT,pieces=[],data=new Map();
+ for(const part of files){
+  const path=part?.path;
+  if(typeof path!=='string'||/[\/\\]/.test(path)||path==='..'||path==='.')return stop('Il percorso non è valido: serve un nome di file, senza cartelle.');
+  const {count,start_unix_ns:stamp}=part;
+  if(!whole(count))return stop(path+': count è un intero positivo.');
+  if(typeof stamp!=='string'||!INTEGER.test(stamp)||!inRange(Number(BigInt(stamp)/1000000n)))return stop(path+': start_unix_ns è un intero in nanosecondi, scritto come stringa.');
+  const ns=BigInt(stamp),start=Number(ns/1000000n)+Number(ns%1000000n)/1e6,before=pieces.at(-1);
+  // Il confronto è intero: un tratto non inizia prima dell'ultimo campione del precedente.
+  if(before&&(ns-before.ns)*BigInt(rate.num)<BigInt(before.count-1)*BigInt(rate.den)*1000000000n)return stop(path+': i tratti si sovrappongono o non sono in ordine di tempo.');
+  if(!entries.has(path))return stop(path+': file mancante.');
+  const bytes=await(await entries.get(path).blob()).arrayBuffer();
+  if(await hex(bytes)!==part.sha256)return stop(path+': l\'impronta sha256 non corrisponde.');
+  if(bytes.byteLength!==count*size)return stop(`${path}: attesi ${count*size} byte, trovati ${bytes.byteLength}.`);
+  data.set(path,decode(bytes,dtype));
+  pieces.push({file:path,first:0,count,start,ns});
+ }
+ const summary=summarize(pieces.map(p=>data.get(p.file)),c.range),error=unreadable(summary);
+ return {...c,summary,...(error&&{error}),regular:{dtype,pieces:pieces.map(({ns,...p})=>p)},data};
+}
 
 // Un canale del manifest: i suoi file, uno dopo l'altro.
 async function series(entries,spec,channelName){
@@ -112,6 +147,7 @@ async function series(entries,spec,channelName){
  const stop=error=>finish({...c,error},Float64Array.from(times),breaks);
  if(badRate)return stop('rate_hz è un numero positivo.');
  if(badRange)return stop('valid_range è [minimo, massimo].');
+ if(spec.kind==='regular')return regular(entries,spec,c);
  if(spec.kind!=='series')return stop(`Tipo ${spec.kind} non ancora supportato.`);
  if(!Array.isArray(spec.files)||!spec.files.length)return stop('Manca l\'elenco dei file.');
  for(const part of spec.files){
@@ -287,21 +323,46 @@ async function plainRecord(file,options){
 
 // Dagli istanti UTC all'orologio del ventilatore. Un'ora scritta a mano è già la sua.
 // Il cambio d'ora si decide sulla registrazione intera; qui anche le interruzioni della linea oltre il periodo.
+const usableOf=channels=>channels.filter(c=>!c.error&&(c.regular||c.times.length));
+const lastOf=(piece,rate)=>piece.start+(piece.count-1)*1000/rate;
+const firstTime=c=>c.regular?c.regular.pieces[0].start:c.times[0];
+const lastTime=c=>c.regular?lastOf(c.regular.pieces.at(-1),c.rate):c.times.at(-1);
+const REPEATED='L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.';
+// I tratti sull'orologio del ventilatore. Seguendo il cambio d'ora, quello che lo attraversa si divide sul campione.
+function wallPieces(c,clock,at){
+ const out=[];
+ for(const p of c.regular.pieces){
+  const k=at===undefined?0:Math.ceil((at-p.start)*c.rate/1000);
+  for(const [first,count] of k>0&&k<p.count?[[0,k],[k,p.count-k]]:[[0,p.count]]){
+   const piece={file:p.file,first,count,start:clock(p.start+first*1000/c.rate)},before=out.at(-1);
+   if(before){
+    const gap=piece.start-lastOf(before,c.rate);
+    // I decimali di millisecondo si arrotondano: un tratto sull'ultimo campione non torna indietro.
+    if(gap<-.01)throw fail(REPEATED);
+    if(gap<=limitOf(c.rate))piece.joined=true;
+   }
+   out.push(piece);
+  }
+ }
+ c.regular.pieces=out;
+ c.envelopes=out.map(p=>envelope(c.data.get(p.file).subarray(p.first,p.first+p.count),c.range));
+}
 function toWall(record,choice){
- const usable=record.channels.filter(c=>!c.error&&c.times.length),manual=record.anchor.kind==='manual';
+ const usable=usableOf(record.channels),manual=record.anchor.kind==='manual';
  let clock=t=>t,change=null,zone=record.zone;
  if(!manual&&usable.length){
   clockOf(zone);
-  const applied=applyChange(clockChange(Math.min(...usable.map(c=>c.times[0])),Math.max(...usable.map(c=>c.times.at(-1))),zone),zone,choice);
+  const applied=applyChange(clockChange(Math.min(...usable.map(firstTime)),Math.max(...usable.map(lastTime)),zone),zone,choice);
   ({zone,change}=applied);clock=clockOf(applied.shown);
  }else if(!manual)clockOf(zone);
  // Canali con gli stessi tempi continuano a condividerli.
  const done=new Map();
  for(const c of usable){
+  if(c.regular){wallPieces(c,clock,change?.choice==='follow'?change.at:undefined);delete c.data;continue;}
   if(!done.has(c.times)){
    const times=c.times.map(clock),breaks=new Set(c.breaks),limit=limitOf(c.rate);
    for(let i=1;i<times.length;i++){
-    if(times[i]<times[i-1])throw fail('L\'ora si è ripetuta sull\'orologio del ventilatore: dividi la registrazione al cambio d\'ora.');
+    if(times[i]<times[i-1])throw fail(REPEATED);
     if(times[i]-times[i-1]>limit)breaks.add(i);
    }
    done.set(c.times,{times,breaks:[...breaks].sort((a,b)=>a-b)});
@@ -326,6 +387,17 @@ async function recognize(files){
  return {kind:fields(header??'').slice(0,2).join()==='campione,tempo_ms'?'logger':'plain',entries,file};
 }
 
+// Le interruzioni che durano: oltre la soglia, contate una volta anche se più canali le condividono. Le prime 20.
+function pausesOf(channels){
+ const found=new Map(),add=(start,end)=>found.set(start+'/'+end,{start,end});
+ for(const c of usableOf(channels)){
+  if(c.regular)c.regular.pieces.forEach((p,i,all)=>{if(i&&!p.joined)add(lastOf(all[i-1],c.rate),p.start);});
+  else for(const i of c.breaks)if(c.times[i]-c.times[i-1]>limitOf(c.rate))add(c.times[i-1],c.times[i]);
+ }
+ const list=[...found.values()].sort((a,b)=>a.start-b.start);
+ return {count:list.length,list:list.slice(0,SHOWN)};
+}
+
 // -> {kind, id, zone, start, end, shift, source, anchor, needsStart, change, channels, events, warnings, files}
 export async function readSensor(files,options={},signal){
  const {kind,entries,file}=await recognize(files);
@@ -333,9 +405,12 @@ export async function readSensor(files,options={},signal){
  signal?.throwIfAborted();
  toWall(record,options.clock);
  // Orari e cambio d'ora vengono da tutti i canali: toglierne uno non li sposta.
- const usable=record.channels.filter(c=>!c.error&&c.times.length);
- const start=usable.length?Math.min(...usable.map(c=>c.times[0])):null,end=usable.length?Math.max(...usable.map(c=>c.times.at(-1))):null;
+ const usable=usableOf(record.channels);
+ const start=usable.length?Math.min(...usable.map(firstTime)):null,end=usable.length?Math.max(...usable.map(lastTime)):null;
  if(options.channels){const chosen=new Set(options.channels.map(c=>c.column));record.channels=record.channels.filter(c=>chosen.has(c.column));}
+ record.pauses=pausesOf(record.channels);
+ // Un canale regolare rifiutato non lascia campioni in giro.
+ for(const c of record.channels)delete c.data;
  // Due canali con lo stesso nome nella stessa unità si distinguono.
  const seen=new Map();
  for(const c of record.channels){
@@ -353,11 +428,13 @@ export async function readSensor(files,options={},signal){
 }
 
 // Indice binario: tempi una volta per gruppo, valori nel tipo più piccolo che li conserva identici.
+// Di un canale regolare ci sono solo i riassunti: i campioni stanno nell'originale.
 // [uint32 lunghezza][JSON][riempimento a 8][vettori, allineati a 8]
 export function packIndex(channels){
  const seen=[],groups=[],parts=[];let at=0;
  const put=array=>{const where=at;parts.push({where,array});at+=Math.ceil(array.byteLength/8)*8;return where;};
  const listed=channels.map(c=>{
+  if(c.regular)return {envelopes:c.envelopes.map(e=>({at:put(e),n:e.length}))};
   let group=seen.indexOf(c.times);
   if(group<0){group=seen.push(c.times)-1;groups.push({n:c.times.length,at:put(c.times),breaks:c.breaks});}
   const small=c.values.every(v=>Number.isInteger(v)&&v>=-32768&&v<=32767&&!Object.is(v,-0));
@@ -375,7 +452,8 @@ export function unpackIndex(bytes){
  // Copia allineata: il blocco può arrivare in mezzo a un buffer più grande.
  const data=buffer.slice(offset+base);
  const times=groups.map(g=>({times:new Float64Array(data,g.at,g.n),breaks:g.breaks}));
- return channels.map(({group,type,values,quality})=>{
+ return channels.map(({group,type,values,quality,envelopes})=>{
+  if(envelopes)return {envelopes:envelopes.map(({at,n})=>new Float64Array(data,at,n))};
   const {n}=groups[group];
   return {...times[group],values:new(type==='i16'?Int16Array:Float64Array)(data,values,n),quality:new Uint8Array(data,quality,n)};
  });

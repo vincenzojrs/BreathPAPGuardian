@@ -33,4 +33,22 @@ function writeLogger({start = Date.UTC(2026, 11, 10, 21), samples = 8, anchor = 
   return [{path: 'emg.csv', data: csv(lines)}];
 }
 
-module.exports = {writeManifest, writeLogger, sha256, csv};
+// Canale regolare binario. pieces: tratti {at, count} in ms dall'inizio; value(i) sul campione i del canale.
+const ARRAYS = {int16: Int16Array, uint16: Uint16Array, int32: Int32Array, float32: Float32Array, float64: Float64Array};
+function writeRegular({start = Date.UTC(2026, 11, 10, 21), seconds = 2, rate = {num: 1000, den: 1}, dtype = 'int16',
+  pieces = [{at: 0, count: Math.round(seconds * rate.num / rate.den)}], value = i => i % 1000, range, change = m => m} = {}) {
+  let done = 0;
+  const data = pieces.map(({count}) => {
+    const samples = new ARRAYS[dtype](count);
+    for (let i = 0; i < count; i++) samples[i] = value(done + i);
+    done += count;
+    return Buffer.from(samples.buffer);
+  });
+  const manifest = change({format: 'sleep-guardian-sensor', version: 1, id: 'emg-binario', source: {name: 'Logger binario', version: '1.0'},
+    time_zone: 'Europe/Rome', channels: [{id: 'masseter', name: 'EMG massetere', unit: 'mV', kind: 'regular', dtype, rate,
+      ...(range && {valid_range: range}),
+      files: pieces.map(({at}, i) => ({path: `emg-${i}.bin`, sha256: sha256(data[i]), start_unix_ns: String(BigInt(start + at) * 1000000n), count: data[i].length / ARRAYS[dtype].BYTES_PER_ELEMENT}))}]});
+  return [{path: 'manifest.json', data: Buffer.from(JSON.stringify(manifest))}, ...data.map((d, i) => ({path: `emg-${i}.bin`, data: d}))];
+}
+
+module.exports = {writeManifest, writeLogger, writeRegular, sha256, csv};

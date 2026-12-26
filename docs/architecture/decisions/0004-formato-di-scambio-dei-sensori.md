@@ -13,7 +13,7 @@ Chi costruisce un sensore deve sapere cosa scrivere e poterlo controllare. Esist
 
 - Solo il formato con manifest: il logger richiederebbe una conversione a ogni notte.
 - Solo il CSV del logger: un altro produttore non avrebbe un contratto.
-- Binario subito: serve per frequenze alte, rinviato a SG-24.
+- Binario subito: serve per frequenze alte, aggiunto con SG-24.
 
 ## Scelta
 
@@ -43,7 +43,12 @@ Cartella o ZIP senza sottocartelle. `manifest.json`:
 | `events` | Facoltativo |
 
 - **Serie** (`kind:"series"`): colonne `timestamp_unix_ns,value` e `quality` facoltativa (0 o 1). Il tempo è un intero in nanosecondi, letto senza passare da numeri a virgola mobile, e non torna indietro. Un valore vuoto è un'assenza, mai zero.
-- **Canale regolare** (`kind:"regular"`): campioni little-endian. Per canale: `unit`, `dtype`, `rate` come frazione `{"num":…,"den":…}`; per tratto: `path`, `sha256`, `start_unix_ns` come stringa, `count`. Lettura e validazione arrivano con SG-24: oggi il canale è mostrato come non ancora supportato e gli altri si confermano.
+- **Canale regolare** (`kind:"regular"`): campioni binari little-endian, già nell'unità del canale, senza fattori di conversione.
+  - Per canale: `unit`; `dtype` tra `int16`, `uint16`, `int32`, `float32` e `float64`; `rate` come frazione `{"num":1000,"den":1}` di interi positivi, in campioni al secondo; `valid_range` facoltativo.
+  - Per tratto: `path`, `sha256`, `start_unix_ns` come stringa, `count`. Il file è lungo `count` per la dimensione del tipo.
+  - I tratti sono in ordine di tempo: uno che inizia prima dell'ultimo campione del precedente fa rifiutare il canale.
+  - Nei tipi float NaN e infinito sono assenze, mai zero. Non c'è una qualità per campione.
+  - Tra due campioni, anche di tratti diversi, c'è una pausa solo oltre la soglia delle regole comuni: un confine tra file contigui non lo è.
 - **Eventi:** colonne `start_unix_ns,type` e, facoltative, `end_unix_ns,value,quality,segment`. Intervalli semiaperti.
 
 Controllo del produttore: `python3 tools/validate_sensor.py <cartella|zip>`.
@@ -84,7 +89,8 @@ Il logger funziona com'è, e chi arriva dopo ha un contratto controllabile. L'in
 
 ## Conseguenze
 
-- Le registrazioni portano l'archivio al formato 7, lo scarto a mano al formato 8.
+- Le registrazioni portano l'archivio al formato 7, lo scarto a mano al formato 8, i canali regolari al formato 9.
+- L'originale di un canale regolare si conserva a blocchi compressi da 65.536 campioni, con un riassunto ogni 128 per la vista larga.
 - Gli originali si conservano compressi senza perdita; i campioni indicizzati si possono rigenerare da quelli.
 
 ## Test

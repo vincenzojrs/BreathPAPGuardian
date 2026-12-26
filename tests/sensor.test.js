@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const {writeManifest, writeLogger, sha256, csv} = require('./synthetic/sensor.js');
+const {writeManifest, writeLogger, writeRegular, sha256, csv} = require('./synthetic/sensor.js');
 const {zip} = require('./synthetic/zip.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -41,7 +41,7 @@ test('il validatore dice cosa non va, una riga per problema', t => {
     [edit(m => { m.channels[0].files[0].rows = 7; }), /attese 7 righe, trovate 6/],
     [edit(m => { m.channels[0].files[0].path = '../x.csv'; }), /percorso/],
     [edit(m => { m.channels[0].files[0].path = 'assente.csv'; }), /file mancante/],
-    [edit(m => { m.channels[0].kind = 'regular'; }), /non ancora supportato/],
+    [edit(m => { m.channels[0].kind = 'altro'; }), /non ancora supportato/],
     [withSeries(['timestamp_unix_ns,value', '1766000000000.5,1'], 1), /riga 2: .*intero/],
     [withSeries(['timestamp_unix_ns,value', '2,1', '1,1'], 2), /riga 3: .*torna indietro/],
     [withSeries(['timestamp_unix_ns,value', '1,1,7'], 1), /riga 2: .*colonne/],
@@ -78,7 +78,7 @@ test('il manifest segnala gli stessi difetti del validatore', async () => {
   await broken(edit(m => { m.channels[0].files[0].rows = 7; }), /attese 7 righe, trovate 6/);
   await broken(edit(m => { m.channels[0].files[0].path = '../x.csv'; }), /percorso/);
   await broken(edit(m => { m.channels[0].files[0].path = 'assente.csv'; }), /file mancante/);
-  await broken(edit(m => { m.channels[0].kind = 'regular'; }), /non ancora supportato/);
+  await broken(edit(m => { m.channels[0].kind = 'altro'; }), /non ancora supportato/);
   await broken(withSeries(['timestamp_unix_ns,value', '1766000000000.5,1', '1766000000001000000,1'], 2), /riga 2: .*intero/);
   await broken(withSeries(['timestamp_unix_ns,value', '1766000000002000000,1', '1766000000001000000,1'], 2), /riga 3: .*torna indietro/);
   await broken(withSeries(['timestamp_unix_ns,value', '1766000000001000000,1,7', '1766000000002000000,1'], 2), /riga 2: .*colonne/);
@@ -302,4 +302,144 @@ test('revisione: togliere un canale non cambia il cambio d\'ora né gli orari', 
   const [whole, one] = [await read(all, {clock: 'after'}), await read(all, {clock: 'after', channels: [{column: 'masseter', name: 'EMG', unit: 'mV'}]})];
   assert.deepEqual([one.start, one.end, one.zone, one.change], [whole.start, whole.end, whole.zone, whole.change]);
   assert.deepEqual([one.channels.length, one.channels[0].times[0]], [1, whole.channels[0].times[0]]);
+});
+
+// Canali regolari binari (SG-24). Ogni difetto parte da una registrazione valida.
+const damaged = change => writeRegular({change: m => { change(m.channels[0], m.channels[0].files[0]); return m; }});
+const twoPieces = at => writeRegular({pieces: [{at: 0, count: 100}, {at, count: 100}]});
+const BROKEN_REGULAR = [
+  [damaged(c => { c.dtype = 'int8'; }), /dtype/],
+  [damaged(c => { c.rate = {num: 1000, den: 0}; }), /rate è una frazione/],
+  [damaged(c => { delete c.rate; }), /rate è una frazione/],
+  [damaged((c, f) => { f.sha256 = '0'.repeat(64); }), /impronta/],
+  [damaged((c, f) => { f.count = 1999; }), /attesi 3998 byte, trovati 4000/],
+  [damaged((c, f) => { f.start_unix_ns = '1.5'; }), /start_unix_ns/],
+  [damaged((c, f) => { f.path = '../emg.bin'; }), /percorso/],
+  [damaged(c => { c.files = []; }), /elenco dei file/],
+  // Il secondo tratto inizia prima dell'ultimo campione del primo, che sta a 99 ms.
+  [twoPieces(98), /sovrappongono/],
+];
+
+test('il validatore accetta otto ore a 1 kHz', t => {
+  const files = writeRegular({seconds: 28800});
+  assert.equal(JSON.parse(files[0].data).channels[0].files[0].count, 28800000);
+  assert.deepEqual(validate(t, files), {code: 0, out: 'valido\n'});
+});
+
+test('il validatore accetta i tipi ammessi, i tratti contigui e lo ZIP', t => {
+  for (const dtype of ['int16', 'uint16', 'int32', 'float32', 'float64']) assert.equal(validate(t, writeRegular({dtype})).code, 0, dtype);
+  for (const at of [99, 100, 5000]) assert.equal(validate(t, twoPieces(at)).code, 0, String(at));
+  assert.equal(validate(t, writeRegular(), true).code, 0);
+});
+
+test('il validatore dice cosa non va in un canale regolare', t => {
+  for (const [files, pattern] of BROKEN_REGULAR) {
+    const {code, out} = validate(t, files);
+    assert.equal(code, 1, String(pattern));
+    assert.match(out, pattern);
+  }
+});
+
+test('lettore e validatore rifiutano gli stessi canali regolari', async () => {
+  for (const [files, pattern] of BROKEN_REGULAR) assert.match((await read(files, {})).channels[0].error, pattern);
+});
+
+const pieceStarts = c => c.regular.pieces.map(p => p.start - WALL);
+
+test('otto ore a 1 kHz: frequenza, durata e riepilogo senza limiti e assenze', async () => {
+  const got = await read(writeRegular({seconds: 28800, range: [0, 999]}), {});
+  const [emg] = got.channels;
+  assert.deepEqual([emg.rate, got.end - got.start, got.start - WALL, emg.error], [1000, 28799999, 0, undefined]);
+  // value = i % 1000: ogni mille campioni, lo 0 e il 999 toccano i limiti.
+  assert.deepEqual([emg.summary.count, emg.summary.excluded, emg.summary.min, emg.summary.max], [28800000 - 57600, 57600, 1, 998]);
+  assert.deepEqual([emg.regular.dtype, emg.regular.pieces.length, emg.regular.pieces[0].count, emg.envelopes[0].length], ['int16', 1, 28800000, 4 * 225000]);
+  const gaps = await read(writeRegular({dtype: 'float32', value: i => i === 3 ? NaN : i === 4 ? Infinity : i}), {});
+  assert.deepEqual([gaps.channels[0].summary.absent, gaps.channels[0].summary.count], [2, 1998]);
+});
+
+test('un confine tra file contigui non è una pausa, un buco sì', async () => {
+  for (const at of [100, 103]) {
+    const got = await read(twoPieces(at), {});
+    assert.deepEqual([got.pauses.count, got.channels[0].regular.pieces.map(p => !!p.joined)], [0, [false, true]], String(at));
+  }
+  const got = await read(twoPieces(2099), {});
+  assert.deepEqual([got.pauses.count, got.pauses.list.map(p => [p.start - WALL, p.end - WALL]), pieceStarts(got.channels[0]), !!got.channels[0].regular.pieces[1].joined],
+    [1, [[99, 2099]], [0, 2099], false]);
+});
+
+test('le pause di una serie e del logger si contano come le altre', async () => {
+  const data = csv(['timestamp_unix_ns,value', ...[0, 10, 2010].map(ms => `${BigInt(Date.UTC(2026, 11, 10, 21) + ms) * 1000000n},1`)]);
+  const series = writeManifest({change: m => { m.channels[0].files[0] = {path: 'masseter.csv', sha256: sha256(data), rows: 3}; delete m.events; return m; }});
+  series[1].data = data;
+  assert.deepEqual((await read(series, {})).pauses.list.map(p => [p.start - WALL, p.end - WALL]), [[10, 2010]]);
+  const logger = await read(writeLogger({columns: ['mV', 'b'], value: i => [1, 2], time: i => 6000 + i * 10 + (i > 3 ? 500 : 0)}), {});
+  // Due colonne con gli stessi tempi: una pausa sola.
+  assert.deepEqual([logger.pauses.count, logger.pauses.list[0].end - logger.pauses.list[0].start], [1, 510]);
+  const many = await read(writeLogger({samples: 30, time: i => 6000 + i * 100}), {});
+  assert.deepEqual([many.pauses.count, many.pauses.list.length], [29, 20]);
+});
+
+test('una frequenza non intera non accumula deriva su otto ore', async () => {
+  const got = await read(writeRegular({rate: {num: 1000, den: 3}, seconds: 28800}), {});
+  assert.ok(Math.abs(got.end - got.start - (9600000 - 1) * 3) < 1e-3, String(got.end - got.start));
+});
+
+test('canale regolare al cambio d\'ora: tre scelte', async () => {
+  const two = Date.UTC(2026, 9, 25, 2), autumnFile = () => writeRegular({start: CHANGE, seconds: .05});
+  const asked = await read(autumnFile(), {});
+  assert.equal(asked.change.choice, null);
+  assert.equal((await read(autumnFile(), {clock: 'before'})).start - two, 1000 * 3600 - 30);
+  assert.equal((await read(autumnFile(), {clock: 'after'})).start - two, -30);
+  await assert.rejects(() => read(writeRegular({start: CHANGE, seconds: .06}), {clock: 'follow'}), /ripetuta/);
+  // In primavera il tratto si divide sul campione giusto e resta il vuoto di un'ora.
+  const spring = Date.UTC(2026, 2, 29, 1);
+  const got = await read(writeRegular({start: spring - 30, seconds: .06}), {clock: 'follow'});
+  const {pieces} = got.channels[0].regular;
+  assert.deepEqual([pieces.map(p => [p.first, p.count]), pieces[1].start - pieces[0].start, got.pauses.count], [[[0, 30], [30, 30]], 3600030, 1]);
+});
+
+test('l\'indice conserva anche i riassunti', async () => {
+  const {packIndex, unpackIndex} = await import('../engine/sensor.js');
+  const got = await read(writeRegular({seconds: 1, range: [0, 500], pieces: [{at: 0, count: 300}, {at: 5000, count: 700}]}), {});
+  const [back] = unpackIndex(packIndex(got.channels));
+  assert.deepEqual(back.envelopes.map(e => Array.from(e)), got.channels[0].envelopes.map(e => Array.from(e)));
+  assert.equal(back.envelopes[0].length, 12);
+  // Primo gruppo: campioni 0..127, estremi di tutti e dei soli validi.
+  assert.deepEqual(Array.from(back.envelopes[0].subarray(0, 4)), [0, 127, 1, 127]);
+});
+
+test('i blocchi ricompongono il file byte per byte e uno alterato non si legge', async () => {
+  const {packBlocks, readBlock, BLOCK} = await import('../engine/regular.js');
+  const original = Int16Array.from({length: BLOCK * 2 + 5}, (_, i) => i % 3000).buffer;
+  const {stored, blocks} = await packBlocks(original, 'int16'), packed = await stored.arrayBuffer();
+  assert.equal(blocks.length, 3);
+  const values = [];
+  for (const b of blocks) values.push(...await readBlock(packed.slice(b.at, b.at + b.length), b.sha256, 'int16'));
+  assert.deepEqual(Buffer.from(Int16Array.from(values).buffer), Buffer.from(original));
+  await assert.rejects(readBlock(packed.slice(0, blocks[0].length - 4), blocks[0].sha256, 'int16'), /alterato/);
+  await assert.rejects(readBlock(packed.slice(0, blocks[0].length), blocks[1].sha256, 'int16'), /alterato/);
+});
+
+test('lettore e validatore concordano sui numeri scritti in altro modo', async t => {
+  const same = async (files, valid) => {
+    const what = files[0].data.toString();
+    assert.equal(validate(t, files).code === 0, valid, what);
+    assert.equal((await read(files, {})).channels[0].error === undefined, valid, what);
+  };
+  // 1000.0 è lo stesso numero di 1000: molti serializzatori lo scrivono così.
+  const text = (from, to) => { const files = writeRegular(); files[0].data = Buffer.from(files[0].data.toString().replace(from, to)); return files; };
+  await same(text('"num":1000', '"num":1000.0'), true);
+  await same(text('"count":2000', '"count":2000.0'), true);
+  await same(text('"num":1000', '"num":10000000000000000000'), false);
+  await same(damaged(c => { c.dtype = ['int16']; }), false);
+  await same(damaged((c, f) => { f.start_unix_ns = '١'; }), false);
+  await same(damaged(c => { c.valid_range = [false, 5]; }), false);
+});
+
+test('un tratto che inizia sull\'ultimo campione del precedente si legge', async () => {
+  const from = 1796936400000152019n;
+  const files = writeRegular({rate: {num: 3000, den: 1}, pieces: [{at: 0, count: 111}, {at: 100, count: 111}],
+    change: m => { m.channels[0].files.forEach((f, i) => { f.start_unix_ns = String(from + BigInt(i) * 36666667n); }); return m; }});
+  const got = await read(files, {});
+  assert.deepEqual([got.channels[0].error, got.pauses.count], [undefined, 0]);
 });

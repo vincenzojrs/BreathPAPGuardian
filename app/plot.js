@@ -43,8 +43,10 @@ export function createPlot({onZoom,onPan,onCursor,onNote}){
     }
    }else{
     ctx.beginPath();
+    let pen=false;
     for(const s of segments){
-     let pen=false;
+     // Un tratto che prosegue il precedente (blocco o file contiguo) non stacca la linea.
+     pen&&=!!s.joined;
      // Polar ha l'orario di ogni campione; le finestre HRV anche la fine, gli R-R sono punti.
      const at=i=>s.times?s.times[i]:s.start+i*s.dt*1000;
      if(s.ends){s.values.forEach((v,i)=>{ctx.moveTo(xOf(at(i)),y(v));ctx.lineTo(xOf(s.ends[i]),y(v));});continue;}
