@@ -720,6 +720,26 @@ test('il caricamento sostituisce l\'archivio in un colpo solo, e solo se non è 
   assert.deepEqual((await list(server)).intact, [NAME]);
 }));
 
+test('se la base non si può segnare, il caricamento non cambia niente', () => withFolder(async (server, {data, options}) => {
+  await link(server);
+  await imported(server);
+  const before = await catalog(server), state = await folderState(server);
+  await server.stop();
+  const wrapper = PICKER + `
+import sqlite3
+real=sqlite3.connect
+class Broken(sqlite3.Connection):
+ def execute(self,sql,*a):
+  if sql.startswith('UPDATE publication SET base'): raise sqlite3.OperationalError('interrotta')
+  return super().execute(sql,*a)
+sqlite3.connect=lambda *a,**k:real(*a,factory=Broken,**k)`;
+  await withServer(async broken => {
+    assert.equal((await adopt(broken, REMOTE())).status, 500);
+    assert.deepEqual(await catalog(broken), before);
+    assert.deepEqual(await folderState(broken), state);
+  }, {...options, wrapper});
+}));
+
 test('il caricamento interrotto lascia l\'archivio di prima', () => withFolder(async (server, {data, options}) => {
   await link(server);
   await imported(server);

@@ -244,3 +244,31 @@ test('un file perso si elenca, a meno che sia stato tolto proprio allora', async
   a.backend.load = async (...args) => { a.data.changes++; return load(...args); };
   await assert.rejects(F.sync(a.backend, keys.master), code('CONFLICT'));
 });
+
+test('una nota scritta mentre si pubblica resta da pubblicare', async () => {
+  const {a, master} = await pair();
+  writeNote(a, 'prima');
+  const write = a.backend.folder.write;
+  a.backend.folder.write = async (path, bytes) => {
+    if (path === 'latest') writeNote(a, 'durante');
+    return write(path, bytes);
+  };
+  assert.equal((await F.sync(a.backend, master)).dirty, true);
+  a.backend.folder.write = write;
+  assert.equal((await F.sync(a.backend, master)).published, true);
+});
+
+test('ciò che si scrive dopo aver visto le versioni finisce nella cartella prima della scelta', async () => {
+  const {a, b, shared, master} = await pair();
+  writeNote(a, 'solo A');
+  writeNote(b, 'solo B');
+  await F.sync(b.backend, master);
+  const split = await F.sync(a.backend, master);
+  writeNote(a, 'ultima');
+  await F.resolve(a.backend, master, split.heads.find(h => h !== a.data.base));
+  assert.ok(!notes(a).includes('ultima'));
+  const found = [];
+  for (const path of shared.files.keys())
+    if (path.startsWith('revisions/')) found.push(...(await F.describe(a.backend, master, path.slice(10))).notes.map(n => n.title));
+  assert.ok(found.includes('ultima'));
+});
