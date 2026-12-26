@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {DatabaseSync} = require('node:sqlite');
-const {startServer} = require('../server-helpers.js');
+const {startServer, PICKER} = require('../server-helpers.js');
 
 const ROOT = path.resolve(__dirname, '../..');
 const ORIGIN = 'http://localhost:8766';
@@ -50,7 +50,8 @@ const BACKENDS = {
       close: () => context.close()};
   },
   portatile: async browser => {
-    const server = await startServer();
+    // La finestra del Mac sostituita: la pagina fa le stesse richieste su ogni sistema, anche nella CI su Linux.
+    const server = await startServer({wrapper: PICKER});
     const context = await browser.newContext();
     const env = {context, origin: server.origin, server, blank: '/app/style.css', module: '/archive/open.js',
       async dump() {
@@ -66,7 +67,7 @@ const BACKENDS = {
       // Chiude a forza il server e lo riavvia sugli stessi dati.
       async restart() {
         await env.server.stop('SIGKILL');
-        env.server = await startServer({dir: env.server.dir});
+        env.server = await startServer({dir: env.server.dir, wrapper: PICKER});
         env.origin = env.server.origin;
       },
       async close() { await context.close(); await env.server.stop(); }};
